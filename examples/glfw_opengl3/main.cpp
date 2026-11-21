@@ -1,0 +1,76 @@
+// Tessera demo host: GLFW + OpenGL 3 (Windows, Linux, macOS).
+// The whole integration is the three ts:: calls marked below; everything else is the stock
+// Dear ImGui GLFW/OpenGL3 setup.
+#include "imgui.h"
+#include "imgui_impl_glfw.h"
+#include "imgui_impl_opengl3.h"
+#include <tessera/tessera.h>
+#include "demo.h"
+
+#include <cstdio>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#if defined(__APPLE__)
+#include <OpenGL/gl3.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#include <GL/gl.h>
+#else
+#include <GL/gl.h>
+#endif
+
+int main() {
+    if (!glfwInit()) return 1;
+#if defined(__APPLE__)
+    const char* glsl = "#version 150";
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+#else
+    const char* glsl = "#version 130";
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+#endif
+    GLFWwindow* window = glfwCreateWindow(1280, 800, "Tessera - GLFW + OpenGL 3", nullptr, nullptr);
+    if (!window) return 1;
+    glfwMakeContextCurrent(window);
+    glfwSwapInterval(1);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init(glsl);
+
+    ts::Options opt;                                   // 1. after the ImGui context and backends
+    opt.language_dir = TESSERA_EXAMPLES_DIR "/lang";
+    ts::init(opt);
+    demo_build(TESSERA_EXAMPLES_DIR "/layout.json");
+
+    while (!glfwWindowShouldClose(window)) {
+        glfwPollEvents();
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+
+        demo_frame();
+        ts::render();                                  // 2. every frame, between NewFrame and Render
+
+        ImGui::Render();
+        int w, h;
+        glfwGetFramebufferSize(window, &w, &h);
+        glViewport(0, 0, w, h);
+        glClearColor(0.09f, 0.11f, 0.15f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        glfwSwapBuffers(window);
+    }
+
+    ts::shutdown();                                    // 3. before destroying the ImGui context
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+    glfwDestroyWindow(window);
+    glfwTerminate();
+    return 0;
+}

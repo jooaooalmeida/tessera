@@ -1,0 +1,267 @@
+# Tessera
+
+A small, modern menu framework for [Dear ImGui](https://github.com/ocornut/imgui).
+Sidebar tabs, sliding subtabs, animated custom widgets, search, notifications, on-screen
+overlay widgets and a compact config system. It only talks to ImGui and `ImDrawList`, so
+it works with every backend.
+
+![Tessera](docs/screenshots/01_aim.png)
+
+## Features
+
+- **Widgets:** toggle, checkbox, slider (float/int, click the value to type), range slider,
+  combo, multi-combo, select list, segmented control, colour picker (SV square, hue, alpha, hex,
+  plus rainbow / pulse / two-colour gradient animation), keybind (hold / toggle / always, with
+  modifier combinations like Ctrl+Shift+X), text input, list editor (add, remove, drag to
+  reorder), curve editor (cubic bezier), preview canvas, button, text, separator, raw ImGui.
+- **Key binds, one place for all of them:** right-click any setting and choose *Key binds*.
+  A toggle's activation key (`.keybind()`, "only on while M4 is held") lives there, next to value
+  binds like "hold Alt: FOV = 10", "toggle V: 110" or "press K: next option". A small key icon
+  after a label shows a setting has binds and lights up while one is active. Binds travel with
+  configs, show in the keybind list, and never leak a temporary value into a saved config or the
+  undo history.
+- **Attachments:** a toggle can carry a colour swatch on its row.
+- **Layout:** tabs with icons and badges, subtabs, group cards in two masonry columns, an optional
+  switch in a card's header that turns the whole group on or off, collapsible sidebar.
+- **Undo / redo** with Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y). A slider drag, a config load or a
+  group paste is one step.
+- **Responsive top bar:** as the menu narrows, search becomes an icon, the title steps aside,
+  subtabs tighten and finally turn into a dropdown. Resize from the corner or the right and
+  bottom edges.
+- **Resolution independent placement:** the menu and every overlay remember where they sit as a
+  fraction of the free screen space, so after a resolution change a widget on the right edge is
+  still on the right edge and a centred one is still centred.
+- **Groups:** right-click a card's header (or its ... button) to reset, copy or paste the whole
+  group. A group's settings copy as a short line of text, like configs.
+- **Search** (Ctrl+F) across every tab, by any words in any order. Matches are highlighted,
+  results show where they live (Aim > General), arrow keys pick one and Enter jumps to it.
+- **Notifications:** info / success / warning / error toasts that stack, pause on hover, close on click.
+- **Popups** animate in and out, close on an outside click or Esc, and the control that opened one
+  closes it again.
+- **Overlays** drawn even when the menu is closed: watermark (user, fps, ping, clock), live graph,
+  keybind list, spectator list, or your own. Drag them while the menu is open; hold Shift to snap.
+- **Configs** (always present): save / load / delete / rename files, copy and paste as text,
+  reset, unsaved-changes indicator. Theme, accent, scale, menu key and overlay positions are
+  per-machine and save themselves.
+- **Themes:** six presets (Graphite, Midnight, Carbon, Paper, Sand, Mist), an editor for every
+  neutral of both the dark and the light palette, a runtime accent (which can also be animated),
+  and theme files you can save, load and share as text.
+- **Interface scale** from 75% to 200%. Fonts are re-rasterised at the new size (ImGui 1.92's
+  dynamic fonts), so text stays sharp on 1440p and 4K screens.
+- **Accessibility:** reduce motion (fades instead of slides and zooms) and high contrast.
+- **Translations** from files keyed by setting id (`aim.general.fov = Sichtfeld`), as plain text
+  or JSON, picked in Settings > Interface. The embedded font covers Latin, Greek and Cyrillic.
+- **Quality of life:** right-click any setting to reset it, copy its value or paste one; a dot
+  marks values changed from their defaults; disabled settings say why on hover; arrow keys nudge
+  a hovered slider (Shift = x10); Ctrl+S saves the loaded config; the window resizes from its corner.
+- **Fonts:** Inter (digits remapped to tabular figures, so numbers don't jitter) and 2,400+
+  Lucide icons, embedded, rasterised with FreeType.
+
+| | |
+|---|---|
+| ![Visuals](docs/screenshots/02_visuals.png) | ![Theme](docs/screenshots/03_theme.png) |
+| ![Search](docs/screenshots/06_search.png) | ![Portuguese at 125%](docs/screenshots/07_portuguese_125.png) |
+
+## Build
+
+```sh
+brew install freetype cmake ninja        # FreeType is optional but recommended
+cmake -S . -B build -G Ninja
+cmake --build build
+./build/tessera_demo                     # GLFW + Metal (macOS); Insert toggles the menu
+./build/tessera_demo_gl3                 # GLFW + OpenGL 3 (Windows, Linux, macOS)
+./build/tessera_tests && ./build/tessera_smoke
+```
+
+Demo hosts, all sharing `examples/demo.cpp`:
+
+| host | folder | platforms |
+|---|---|---|
+| GLFW + Metal (with the headless screenshot mode) | `examples/glfw_metal` | macOS |
+| GLFW + OpenGL 3 | `examples/glfw_opengl3` | Windows, Linux, macOS |
+| Win32 + Direct3D 11 | `examples/win32_dx11` | Windows |
+| SDL3 + OpenGL 3 (`-DTESSERA_EXAMPLE_SDL3=ON`, downloads SDL3) | `examples/sdl3_opengl3` | Windows, Linux, macOS |
+
+CMake options: `TESSERA_BUILD_IMGUI` (use the vendored ImGui, or turn off and provide your
+own `imgui` target), `TESSERA_FREETYPE`, `TESSERA_JSON`, `TESSERA_BUILD_EXAMPLES`,
+`TESSERA_EXAMPLE_SDL3`, `TESSERA_BUILD_TESTS`.
+
+Requires C++17 and Dear ImGui 1.92 or newer (master or docking).
+
+### Single header
+
+`single_include/tessera.h` is the whole library in one file (regenerated by the build, or run
+`python3 tools/amalgamate.py`). Drop it into any ImGui project:
+
+```cpp
+// in exactly one .cpp, before any ImGui header:
+#define TESSERA_IMPLEMENTATION
+#include "tessera.h"
+```
+
+Everywhere else just `#include "tessera.h"`. JSON layouts and JSON language files are opt-in
+there: define `TESSERA_JSON` and have `nlohmann/json.hpp` on the include path. The text language
+format works without it.
+
+## Usage
+
+```cpp
+#include <tessera/tessera.h>
+
+ImGui::CreateContext();
+// ... init your platform + renderer backends ...
+ts::init();                                         // loads fonts, builds the Settings tab
+
+auto& aim = ts::tab("Aim", TS_ICON_CROSSHAIR);
+auto& g   = aim.subtab("General").group("Targeting");
+
+auto enabled = g.toggle("enabled", "Enabled").keybind(ImGuiMod_Ctrl | ImGuiKey_F).color();
+auto fov     = g.slider("fov", "Field of view", 1.f, 180.f, 90.f, "%.0f°").hotkey(ImGuiKey_LeftAlt, 10.f);
+auto bone    = g.combo("bone", "Target bone", {"Head", "Neck", "Chest"});
+auto style   = g.segmented("style", "Box style", {"2D", "Corners", "3D"}).badge("NEW");
+auto curve   = g.curve("curve", "Smoothing curve");
+auto friends = g.list("friends", "Never target", {}, "Add a name");
+g.color("tint", "Tint", ImVec4(1, 1, 1, 1)).enabled_if([=] { return *enabled; }, "Turn on Enabled first");
+
+auto& esp = aim.subtab("General").group("ESP");
+auto esp_on = esp.header_toggle("esp_enabled");     // a switch in the card header
+esp.preview(200.f, [](ImDrawList* dl, ImVec2 a, ImVec2 b) { /* draw a live preview */ });
+
+auto& speed = ts::overlay::graph("speed", "Speed", "u/s");
+ts::overlay::spectators([] { return std::vector<ts::Spectator>{{"kite", "Free cam"}}; });
+ts::overlay::watermark_ping([] { return my_ping_ms(); });
+
+// every frame
+ImGui::NewFrame();
+speed.push(current_speed);
+ts::render();
+ImGui::Render();
+
+if (enabled.active())                               // enabled AND its key condition holds
+    aim_at(*bone, *fov, ts::bezier(*curve, t));
+draw_box(ts::live(enabled.color_var(), height01));  // animated colours: the colour right now
+```
+
+Builders return `ts::Ref<T>`: a stable handle (`*fov`, `fov.set(…)`) with chainable options:
+`tooltip`, `badge`, `visible_if`, `enabled_if(fn, reason)`, `on_change`, `bind(&my_var)`,
+`local()`, `hotkey(key, value)`, and for toggles `color()` / `keybind()` / `active()`. You can
+also look values up by path: `ts::get<float>("aim.general.fov")`.
+
+Other calls: `ts::notify(title, body, ts::Toast::Success)`, `ts::select("Aim")`,
+`ts::undo()` / `ts::redo()`, `ts::set_scale(1.25f)`, `ts::set_dark(false)`, `ts::set_accent(color)`,
+`ts::overlay::custom(id, name, draw_fn)`, `ts::config::save/load/export_clipboard/import_clipboard/reset`,
+`ts::theme::save/load/export_text/import_text/reset`, `Tab::badge("BETA")`.
+
+## Translations
+
+```
+# lang/pt.lang
+_name = Português
+aim = Mira
+aim.general.targeting.title = Alvo
+aim.general.fov = Campo de visão
+aim.general.fov.tooltip = ...
+aim.general.bone.options = Cabeça | Pescoço | Peito
+ui.search_placeholder = Pesquisar definições
+```
+
+Your own text follows the language too. `ts::tr(key, fallback)` is resolved where you call it
+(call it every frame, e.g. for spectator details), and `ts::text(key, fallback, {args})` keeps a
+key with `{0}`-style arguments for things Tessera shows for you, like the profile line:
+
+```cpp
+ts::set_user("nova", ts::text("plan.lifetime", "Lifetime access"));
+ts::set_user("nova", ts::text("plan.expires", "Expires {0}", {ts::date(expiry)}));   // pt: plan.expires = Expira em {0}
+```
+
+`ts::date()` uses the language's `ui.date_format`. Graph titles and units translate by
+`settings.overlays.<id>` and `settings.overlays.<id>.unit`, badges by `<key>.badge`.
+
+Keys are the ids you already use: tab `aim`, subtab `aim.general`, group title
+`aim.general.targeting.title`, setting `aim.general.fov` (plus `.tooltip` and `.options`), buttons
+and text `<group>.<slug of the English text>`, and `ui.*` for Tessera's own strings. JSON works
+too, with nested objects joined by dots (`"_"` is an object's own text); see `examples/lang`.
+`ts::export_language_template("en.lang")` (or `tessera_demo --export-lang en.lang`) writes every
+key with its English text. Files in `Options::language_dir` appear in Settings > Interface >
+Language; `ts::load_language(path)` loads one directly. Missing keys fall back to English, and a
+translated `ui.*` string whose `%d` / `%s` placeholders differ from the English one is ignored, so a
+bad file can't crash the formatter.
+
+## JSON layouts
+
+```jsonc
+{ "tabs": [ { "name": "Misc", "icon": "layout-grid", "badge": "NEW", "subtabs": [ { "name": "General",
+  "groups": [ { "name": "Game", "toggle": { "id": "game_enabled", "default": true }, "items": [
+    { "type": "toggle", "id": "crosshair", "label": "Custom crosshair", "color": "#10B981",
+      "keybind": { "key": "Ctrl+C", "mode": "toggle" } },
+    { "type": "segmented", "id": "style", "label": "Crosshair", "options": ["Dot", "Cross"],
+      "enabled_if": "misc.general.crosshair", "reason": "Turn on Custom crosshair first" },
+    { "type": "slider", "id": "fov", "label": "FOV", "min": 60, "max": 120, "default": 90,
+      "hotkey": { "key": "V", "mode": "toggle", "value": 110 } },
+    { "type": "list", "id": "friends", "label": "Never target", "default": ["kite"] },
+    { "type": "button", "label": "Say hello", "icon": "message-circle", "action": "greet" } ] } ] } ] } ] }
+```
+
+```cpp
+ts::on_action("greet", [] { ts::notify("Hello"); });
+ts::load_layout_file("layout.json");
+auto fov = ts::get<int>("misc.general.fov");
+```
+
+Item types: `toggle checkbox slider range combo multi select segmented color keybind input list
+curve button text separator`. Common fields: `tooltip`, `badge`, `local`, `visible_if` /
+`enabled_if` (a toggle's path, `!` to negate) with `reason`. Icons use Lucide names. See
+`examples/layout.json`.
+
+## Config format
+
+I measured the options on a 103-setting menu:
+
+| format                      | 13 changed | 39 changed | 102 changed |
+|-----------------------------|-----------:|-----------:|------------:|
+| JSON (full)                 |   3135 B   |   3137 B   |   3128 B    |
+| JSON (changed only)         |    415 B   |   1212 B   |   3100 B    |
+| MessagePack (changed only)  |    342 B   |   1030 B   |   2627 B    |
+| MessagePack + deflate       |    209 B   |    435 B   |    795 B    |
+| **Tessera binary**          |  **~84 B** |  **~236 B**|  **~574 B** |
+
+MessagePack stays large because it stores every key as a string. Compression doesn't help the
+binary format: hashed keys and floats look random, and deflate's framing costs more than it saves.
+
+Layout: `varint version | crc8 | entries`, where each entry is a 24-bit
+`(hash21(path) << 3) | type` followed by its payload. Only values that differ from their
+defaults are written. Numbers use the shortest exact decimal form (`42.5` takes 2 bytes),
+colours are RGBA8, booleans live in the type bits, keybinds pack key, modifiers and mode into
+one varint, and lists are stored as text. Unknown keys are skipped, so older
+configs load in newer builds. Newer configs are refused with a clear message, and damaged
+or truncated pastes are caught by the checksum before anything is applied.
+The clipboard text is the same bytes in base85 (Z85 alphabet: no quotes, backslashes or
+spaces). An untouched config is 3 characters; 13 changed values come to about 100.
+
+## Other backends
+
+Nothing in `src/` is backend-specific. Call `ts::init()` after creating the ImGui context
+(and before the first frame, so fonts are added to the atlas), and `ts::render()` between
+`ImGui::NewFrame()` and `ImGui::Render()`. `examples/demo.cpp` is backend independent;
+the hosts above are each about 100 lines, and the integration is three calls:
+`ts::init()`, `ts::render()`, `ts::shutdown()`.
+
+The demo host also has a headless mode used for these screenshots:
+`tessera_demo --shot out.png --tab Visuals --light --click 666,251 --crop 600,200,300,200`
+(also `--rclick`, `--drag x,y,x2,y2`, `--move`, `--search`, `--toasts`, `--zoom N`, `--scale 1.25`,
+`--lang examples/lang/pt.lang`, `--export-lang out.lang`).
+Set `TESSERA_DEBUG_ICONS=1` to draw alignment guides: icon ink boxes and centres in magenta,
+text boxes in cyan and the cap-height band in yellow (it should sit centred in its box).
+
+## Alignment
+
+All text goes through `text_in(box, align)`, which centres the font's cap height (measured from
+the "H" glyph) in the box rather than the line box, and icons are centred on their ink bounds.
+Positions are snapped to *physical* pixels (ImGui's own snapping truncates to logical pixels,
+which on a 2x screen moves glyphs by up to a pixel). Rows are laid out by carving a `Box`
+(`take_left`, `take_right`, `take_top`) instead of hand-computed offsets.
+
+## Licences
+
+Tessera: MIT. Dear ImGui: MIT. nlohmann/json: MIT. Inter: SIL Open Font License 1.1.
+Lucide: ISC.

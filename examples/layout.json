@@ -1,0 +1,60 @@
+// Tessera layout: this whole tab is built from JSON. Comments are allowed.
+{
+  "tabs": [
+    {
+      "name": "Misc",
+      "icon": "layout-grid",
+      "subtabs": [
+        {
+          "name": "General",
+          "groups": [
+            {
+              "name": "Game",
+              "column": 0,
+              "items": [
+                { "type": "toggle", "id": "fps_unlock", "label": "Unlock frame rate", "default": true },
+                { "type": "toggle", "id": "crosshair", "label": "Custom crosshair", "color": "#10B981", "keybind": { "key": "C", "mode": "toggle" } },
+                { "type": "segmented", "id": "crosshair_style", "label": "Crosshair", "options": ["Dot", "Cross", "Circle"], "default": 1,
+                  "enabled_if": "misc.general.crosshair", "reason": "Turn on Custom crosshair first" },
+                { "type": "slider", "id": "fov_view", "label": "View model FOV", "min": 60, "max": 120, "default": 90, "format": "%d°",
+                  "hotkey": { "key": "Ctrl+V", "mode": "toggle", "value": 110 } },
+                { "type": "combo", "id": "region", "label": "Server region", "options": ["Automatic", "Europe", "North America", "Asia"] },
+                { "type": "multi", "id": "hud", "label": "Hide HUD parts", "options": ["Radar", "Chat", "Killfeed", "Money"], "default": [1] }
+              ]
+            },
+            {
+              "name": "Chat",
+              "column": 1,
+              "toggle": { "id": "chat_enabled", "default": true },
+              "items": [
+                { "type": "input", "id": "clan", "label": "Clan tag", "hint": "[TAG]" },
+                { "type": "toggle", "id": "spam", "label": "Chat filter", "default": true, "tooltip": "Hides repeated messages." },
+                { "type": "keybind", "id": "say", "label": "Quick message", "default": "T" },
+                { "type": "button", "label": "Say hello", "icon": "message-circle", "action": "greet", "primary": true }
+              ]
+            },
+            {
+              "name": "Friends",
+              "column": 1,
+              "items": [
+                { "type": "list", "id": "friends", "label": "Never target", "default": ["marlow", "kite"], "hint": "Add a name", "badge": "NEW" }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Sharing",
+          "groups": [
+            {
+              "name": "Share your setup",
+              "items": [
+                { "type": "text", "text": "Configs export as a short line of text. Paste it into Settings > Configs on another machine." },
+                { "type": "button", "label": "Copy config to clipboard", "icon": "clipboard-copy", "action": "copy_config" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

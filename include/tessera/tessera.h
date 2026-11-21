@@ -1,0 +1,439 @@
+// Tessera - a small, modern menu framework for Dear ImGui (>= 1.92).
+// Backend agnostic: it only talks to ImGui and ImDrawList.
+//
+//   ts::init();                                   // after ImGui::CreateContext()
+//   auto& aim = ts::tab("Aimbot", TS_ICON_CROSSHAIR);
+//   auto& g   = aim.subtab("General").group("Targeting");
+//   auto on   = g.toggle("enabled", "Enabled").keybind(ImGuiKey_F);
+//   auto fov  = g.slider("fov", "Field of view", 1.f, 180.f, 90.f, "%.0f deg");
+//   ...
+//   ImGui::NewFrame(); ts::render(); ImGui::Render();
+//   if (on.active()) use(*fov);
+#pragma once
+#include "imgui.h"
+#include "icons.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <vector>
+
+#define TESSERA_VERSION "0.2.0"
+
+namespace ts {
+
+// ---------------------------------------------------------------------------------------------
+// Values
+// ---------------------------------------------------------------------------------------------
+enum class BindMode : uint8_t { Hold = 0, Toggle = 1, Always = 2 };
+
+// A key plus optional modifiers that must be held with it (ImGuiMod_Ctrl | ImGuiMod_Shift | ...).
+// Build one from a chord: Keybind(ImGuiMod_Ctrl | ImGuiKey_P, BindMode::Toggle).
+struct Keybind {
+    ImGuiKey key = ImGuiKey_None;
+    BindMode mode = BindMode::Hold;
+    int mods = 0;
+    Keybind() = default;
+    Keybind(ImGuiKey k, BindMode m = BindMode::Hold, int md = 0) : key(k), mode(m), mods(md) {}
+    Keybind(ImGuiKeyChord chord, BindMode m) : key((ImGuiKey)(chord & ~ImGuiMod_Mask_)), mode(m), mods(chord & ImGuiMod_Mask_) {}
+    bool operator==(const Keybind& o) const { return key == o.key && mode == o.mode && mods == o.mods; }
+    bool operator!=(const Keybind& o) const { return !(*this == o); }
+};
+
+enum class Kind : uint8_t { Bool, Int, Float, Color, Key, Mask, Text, Vec2, List };
+
+template <class T> struct kind_of;
+template <> struct kind_of<bool>        { static constexpr Kind value = Kind::Bool; };
+template <> struct kind_of<int>         { static constexpr Kind value = Kind::Int; };
+template <> struct kind_of<float>       { static constexpr Kind value = Kind::Float; };
+template <> struct kind_of<ImVec4>      { static constexpr Kind value = Kind::Color; };
+template <> struct kind_of<Keybind>     { static constexpr Kind value = Kind::Key; };
+template <> struct kind_of<uint64_t>    { static constexpr Kind value = Kind::Mask; };
+template <> struct kind_of<std::string> { static constexpr Kind value = Kind::Text; };
+template <> struct kind_of<ImVec2>      { static constexpr Kind value = Kind::Vec2; };
+template <> struct kind_of<std::vector<std::string>> { static constexpr Kind value = Kind::List; };
+
+struct Setting;
+struct Item;
+class Group;
+
+namespace detail {
+void* value(Setting* s);
+void changed(Setting* s);
+Setting* lookup(std::string_view path, Kind kind);
+void bind(Setting* s, void* external);
+void set_local(Setting* s);
+void item_tooltip(Item* it, std::string_view text);
+void item_badge(Item* it, std::string_view text);
+void item_visible(Item* it, std::function<bool()> fn);
+void item_enabled(Item* it, std::function<bool()> fn, std::string_view reason);
+void item_on_change(Item* it, std::function<void()> fn);
+Setting* item_color(Item* it, ImVec4 def, bool alpha);
+Setting* item_keybind(Item* it, Keybind k);
+Setting* item_color_setting(Item* it);
+Setting* item_keybind_setting(Item* it);
+void item_hotkey(Item* it, Keybind k, const void* value);
+bool item_active(Item* it);
+bool key_active(Setting* s);
+bool key_pressed(Setting* s);
+ImVec4 live_color(Setting* s, float along);
+} // namespace detail
+
+// A stable handle to a value owned by Tessera (or bound to one of yours). Cheap to copy;
+// dereferencing is a pointer read, so keep it around instead of looking values up per frame.
+template <class T> class Var {
+public:
+    Var() = default;
+    explicit Var(Setting* s) : s_(s) {}
+    T& operator*() const { return *static_cast<T*>(detail::value(s_)); }
+    T* operator->() const { return static_cast<T*>(detail::value(s_)); }
+    T get() const { return **this; }
+    void set(const T& v) { **this = v; detail::changed(s_); }   // fires on_change, marks config dirty
+    bool valid() const { return s_ != nullptr; }
+    Setting* setting() const { return s_; }
+
+protected:
+    Setting* s_ = nullptr;
+};
+
+// What builders return: a Var plus chainable options for the widget that owns it.
+template <class T> class Ref : public Var<T> {
+public:
+    Ref(Item* it, Setting* s) : Var<T>(s), item_(it) {}
+
+    Ref& tooltip(std::string_view text) { detail::item_tooltip(item_, text); return *this; }
+    // Small pill after the label ("NEW", "BETA").
+    Ref& badge(std::string_view text) { detail::item_badge(item_, text); return *this; }
+    Ref& visible_if(std::function<bool()> fn) { detail::item_visible(item_, std::move(fn)); return *this; }
+    // Greyed out while fn() is false. reason is shown when the disabled row is hovered.
+    Ref& enabled_if(std::function<bool()> fn, std::string_view reason = {}) { detail::item_enabled(item_, std::move(fn), reason); return *this; }
+    Ref& on_change(std::function<void(const T&)> fn) {
+        Var<T> self(this->s_);
+        detail::item_on_change(item_, [self, fn] { fn(*self); });
+        return *this;
+    }
+    // Store the value in your own variable. Its current value becomes the default.
+    Ref& bind(T* external) { detail::bind(this->s_, external); return *this; }
+    // Keep this value out of shared configs (saved per machine, like theme or menu key).
+    Ref& local() { detail::set_local(this->s_); return *this; }
+    // A default value bind: while the key is held (or toggled on), the setting takes `value`.
+    // Users add their own from the right-click menu. Toggles, sliders, combos and segmented controls.
+    Ref& hotkey(ImGuiKeyChord key, const T& value, BindMode mode = BindMode::Hold) {
+        detail::item_hotkey(item_, Keybind(key, mode), &value); return *this;
+    }
+
+    // --- toggles / checkboxes only ---
+    // Attach a colour swatch to the row (stored as "<path>.color").
+    Ref& color(ImVec4 def = ImVec4(0.063f, 0.725f, 0.506f, 1.f), bool alpha = true) {
+        static_assert(std::is_same<T, bool>::value, "color() attaches to toggles");
+        detail::item_color(item_, def, alpha); return *this;
+    }
+    // Attach a keybind to the row (stored as "<path>.key"). See active().
+    Ref& keybind(ImGuiKeyChord key = ImGuiKey_None, BindMode mode = BindMode::Hold) {
+        static_assert(std::is_same<T, bool>::value, "keybind() attaches to toggles");
+        detail::item_keybind(item_, Keybind(key, mode)); return *this;
+    }
+    // Enabled and, if a key is bound, its condition holds (held / toggled on / always).
+    bool active() const { return detail::item_active(item_); }
+    Var<ImVec4> color_var() const { return Var<ImVec4>(detail::item_color_setting(item_)); }
+    Var<Keybind> keybind_var() const { return Var<Keybind>(detail::item_keybind_setting(item_)); }
+
+    Item* item() const { return item_; }
+
+private:
+    Item* item_;
+};
+
+// Keybind helpers for standalone keybind settings.
+inline bool active(Var<Keybind> k) { return detail::key_active(k.setting()); }
+inline bool pressed(Var<Keybind> k) { return detail::key_pressed(k.setting()); }
+
+// Colours can be animated by the user (rainbow, pulse, two-colour gradient). live() returns the
+// colour to draw with right now; `along` (0..1) picks a point on a gradient, e.g. the height of a bar.
+inline ImVec4 live(Var<ImVec4> c, float along = 0.f) { return detail::live_color(c.setting(), along); }
+// Evaluate a curve() value (CSS-style cubic bezier x1, y1, x2, y2) at x in 0..1.
+float bezier(ImVec4 curve, float x);
+
+// ---------------------------------------------------------------------------------------------
+// Layout tree: Tab > Subtab > Group > items. Objects live as long as the Tessera context, so
+// references you keep stay valid.
+// ---------------------------------------------------------------------------------------------
+class Subtab;
+class Tab;
+
+class Group {
+public:
+    Ref<bool> toggle(std::string_view id, std::string_view label, bool def = false);
+    Ref<bool> checkbox(std::string_view id, std::string_view label, bool def = false);
+    Ref<float> slider(std::string_view id, std::string_view label, float min, float max, float def, const char* fmt = "%.1f");
+    Ref<int> slider(std::string_view id, std::string_view label, int min, int max, int def, const char* fmt = "%d");
+    // Two-handle slider, value is (low, high).
+    Ref<ImVec2> range(std::string_view id, std::string_view label, float min, float max, float lo, float hi, const char* fmt = "%.0f");
+    Ref<int> combo(std::string_view id, std::string_view label, std::vector<std::string> options, int def = 0);
+    // Multi-select combo, value is a bitmask (bit i = option i, up to 60 options).
+    Ref<uint64_t> multi(std::string_view id, std::string_view label, std::vector<std::string> options, uint64_t def = 0);
+    // Always-visible list ("select box").
+    Ref<int> select(std::string_view id, std::string_view label, std::vector<std::string> options, int def = 0, int rows = 4);
+    // Inline pill of 2-5 options with a sliding highlight. Wraps under the label when narrow.
+    Ref<int> segmented(std::string_view id, std::string_view label, std::vector<std::string> options, int def = 0);
+    Ref<ImVec4> color(std::string_view id, std::string_view label, ImVec4 def, bool alpha = true);
+    Ref<Keybind> keybind(std::string_view id, std::string_view label, ImGuiKeyChord def = ImGuiKey_None, BindMode mode = BindMode::Hold);
+    Ref<std::string> input(std::string_view id, std::string_view label, std::string def = {}, std::string hint = {});
+    // Editable list of strings: add, remove, drag to reorder.
+    Ref<std::vector<std::string>> list(std::string_view id, std::string_view label, std::vector<std::string> def = {}, std::string hint = {});
+    // Cubic bezier easing curve (x1, y1, x2, y2), edited by dragging two handles. See ts::bezier().
+    Ref<ImVec4> curve(std::string_view id, std::string_view label, ImVec4 def = ImVec4(0.25f, 0.1f, 0.25f, 1.f));
+    // A switch in the card header that enables or disables the whole group.
+    Ref<bool> header_toggle(std::string_view id, bool def = true);
+
+    Group& button(std::string_view label, std::function<void()> on_click, const char* icon = nullptr, bool primary = false);
+    Group& text(std::string_view text);                 // muted paragraph
+    Group& separator();
+    Group& custom(std::function<void(float width)> fn);  // raw ImGui inside the card
+    // An inset canvas you draw into, e.g. a live preview of the settings around it.
+    Group& preview(float height, std::function<void(ImDrawList*, ImVec2 min, ImVec2 max)> draw);
+
+    const std::string& name() const { return name_; }
+
+    // internal
+    Group(Subtab* parent, std::string name, int column);
+    ~Group();
+    Subtab* parent_;
+    std::string name_, label_, slug_;
+    int column_;
+    float height_ = 0.f;
+    Setting* header_ = nullptr;
+    std::vector<std::unique_ptr<Item>> items_;
+    Item* add(int type, std::string_view id, std::string_view label);
+    std::string path(std::string_view id) const;
+    std::string key() const;   // translation key of the group itself
+};
+
+class Subtab {
+public:
+    // column: 0 = left, 1 = right, -1 = whichever is shorter.
+    Group& group(std::string_view name, int column = -1);
+    const std::string& name() const { return name_; }
+
+    // internal
+    Subtab(Tab* parent, std::string name, std::string slug) : parent_(parent), name_(name), label_(std::move(name)), slug_(std::move(slug)) {}
+    Tab* parent_;
+    std::string name_, label_, slug_;
+    std::vector<std::unique_ptr<Group>> groups_;
+};
+
+class Tab {
+public:
+    Subtab& subtab(std::string_view name);
+    // Shortcut for tabs without subtabs.
+    Group& group(std::string_view name, int column = -1);
+    Tab& badge(std::string_view text) { badge_ = badge_src_ = std::string(text); return *this; }
+    const std::string& name() const { return name_; }
+
+    // internal
+    Tab(std::string name, std::string slug, std::string icon) : name_(name), label_(std::move(name)), slug_(std::move(slug)), icon_(std::move(icon)) {}
+    std::string name_, label_, slug_, icon_, badge_, badge_src_;
+    std::vector<std::unique_ptr<Subtab>> subs_;
+    int active_ = 0;
+    bool builtin_ = false;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Setup and frame
+// ---------------------------------------------------------------------------------------------
+struct Options {
+    std::string title = "Tessera";
+    std::string subtitle = TESSERA_VERSION;
+    const char* logo_icon = TS_ICON_HEXAGON;
+    ImVec2 size = ImVec2(800, 560);    // at 100% scale
+    float font_size = 14.f;
+    float scale = 1.f;                 // default interface scale (users change it in Settings)
+    bool load_fonts = true;            // embed Inter + Lucide; set false to use your own (call ts::set_fonts)
+    ImGuiKey menu_key = ImGuiKey_Insert;
+    bool dark = true;
+    ImVec4 accent = ImVec4(0.063f, 0.725f, 0.506f, 1.f);   // #10B981 emerald
+    std::string config_dir = "configs";
+    std::string language_dir = "lang"; // *.lang / *.json translation files listed in Settings
+    std::string user_name = "Guest";
+    std::string user_status = "Free plan";
+    ImTextureID avatar = ImTextureID_Invalid;   // optional profile picture (your backend's texture)
+    bool start_open = true;
+};
+
+void init(const Options& options = Options());
+void shutdown();
+void render();                         // call between ImGui::NewFrame() and ImGui::Render()
+
+bool is_open();
+void set_open(bool open);
+void toggle();
+// Navigate: open a tab by name (and one of its subtabs). Returns false if there's no such tab.
+bool select(std::string_view tab, int subtab = 0);
+void set_search(std::string_view text);
+// Text that follows the language: a translation key, the English fallback, and arguments for
+// {0}, {1}... placeholders. Resolved every time it's shown, so switching language updates it.
+//   ts::text("plan.expires", "Expires {0}", {ts::date(expiry)})   ->  plan.expires = Expira em {0}
+struct Text {
+    std::string key, fallback;
+    std::vector<std::string> args;
+    std::string str() const;
+};
+Text text(std::string_view key, std::string_view fallback, std::vector<std::string> args = {});
+// A date in the current language's format (key "ui.date_format", strftime style, default %d/%m/%Y).
+std::string date(int64_t unix_seconds);
+
+// Profile shown at the bottom of the sidebar. Without an avatar texture, initials are shown.
+void set_user(std::string_view name, std::string_view status = {}, ImTextureID avatar = ImTextureID_Invalid);
+void set_user(std::string_view name, const Text& status, ImTextureID avatar = ImTextureID_Invalid);
+
+Tab& tab(std::string_view name, const char* icon = nullptr);
+void set_fonts(ImFont* body, ImFont* bold);
+ImFont* font_body();
+ImFont* font_bold();
+void set_dark(bool dark);
+void set_accent(ImVec4 accent);
+// Interface scale (1 = 100%). Text is re-rasterised at the new size, so it stays sharp.
+void set_scale(float scale);
+float scale();
+
+// Undo / redo setting changes (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y while the menu is open).
+// A slider drag, a config load or a group paste is one step.
+bool undo();
+bool redo();
+bool can_undo();
+bool can_redo();
+
+// Look a value up by path ("aimbot.general.fov"). Returns an invalid Var if missing or of another type.
+template <class T> Var<T> get(std::string_view path) { return Var<T>(detail::lookup(path, kind_of<T>::value)); }
+
+// ---------------------------------------------------------------------------------------------
+// Translations. A language file maps ids to text, one per line ("aim.general.fov = Sichtfeld",
+// '#' comments), or a JSON object (nested objects join with dots). Keys:
+//   tab "aim", subtab "aim.general", group title "aim.general.targeting.title", setting "aim.general.fov",
+//   its tooltip "aim.general.fov.tooltip", options "aim.general.bone.options = Kopf | Hals | Brust",
+//   buttons and text "<group key>.<slug of the English text>", built-in UI "ui.*".
+// export_language_template() writes every key with its English text, ready to translate.
+// ---------------------------------------------------------------------------------------------
+bool load_language(const char* path, std::string* error = nullptr);
+bool load_language_text(std::string_view text, std::string* error = nullptr);
+void reset_language();                 // back to the strings in your code
+bool export_language_template(const char* path);
+// Your own strings: the translation of key, or fallback. Keys used here are listed by
+// export_language_template() under "App strings".
+const char* tr(const char* key, const char* fallback);
+
+// ---------------------------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------------------------
+enum class Toast : uint8_t { Info, Success, Warning, Error };
+void notify(std::string_view title, std::string_view body = {}, Toast type = Toast::Info, float seconds = 4.f);
+
+// ---------------------------------------------------------------------------------------------
+// Overlay widgets - drawn every frame, menu open or not. Draggable while the menu is open.
+// Each gets "overlays.<id>.enabled" (in configs) and a per-machine position.
+// ---------------------------------------------------------------------------------------------
+class Overlay {
+public:
+    virtual ~Overlay() = default;
+    // Draw at pos and return the size used. alpha fades the widget in and out.
+    virtual ImVec2 draw(ImDrawList* dl, ImVec2 pos, float alpha) = 0;
+    virtual ImVec2 default_pos(ImVec2 display, ImVec2 size) const { (void)display; (void)size; return ImVec2(16, 16); }
+
+    std::string id, name;
+    Var<bool> enabled;
+    Var<ImVec2> pos;      // fraction of the free screen space x10000 per axis; (-1,-1) = default position
+    ImVec2 size_ = ImVec2(0, 0);
+    ImVec2 shown_ = ImVec2(-1, -1);   // eased on-screen position
+    float alpha_ = 0.f;
+};
+
+class Graph : public Overlay {
+public:
+    void push(float v);
+    ImVec2 draw(ImDrawList* dl, ImVec2 pos, float alpha) override;
+    ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;
+
+    std::string title, unit;            // translated by the keys "settings.overlays.<id>" and "...<id>.unit"
+    std::string title_src, unit_src;    // as given in code
+    const char* fmt = "%.1f";
+    float min = 0.f, max = 0.f;          // max == 0: auto range
+    std::vector<float> samples;
+    int head = 0, count = 0;
+    float shown_max = 1.f;
+    ImVec2 size = ImVec2(232, 92);       // at 100% scale
+};
+
+struct Spectator {
+    std::string name;
+    std::string detail;                  // e.g. ts::tr("spec.first_person", "First person")
+};
+
+namespace overlay {
+Graph& graph(std::string_view id, std::string_view title, std::string_view unit = {}, float min = 0.f, float max = 0.f, int samples = 128);
+// Your own widget: draw at pos, return the size you used.
+Overlay& custom(std::string_view id, std::string_view name, std::function<ImVec2(ImDrawList*, ImVec2 pos, float alpha)> fn, bool enabled = true);
+// Who is watching you. fn is called every frame; rows animate in and out by name.
+Overlay& spectators(std::function<std::vector<Spectator>()> fn, bool enabled = true);
+// Watermark text segments after the title, e.g. "144 fps", "12:41". Default: user, fps, ping, clock.
+void watermark_segments(std::function<std::vector<std::string>()> fn);
+// Round-trip time in ms for the default watermark (hidden while fn returns a negative value).
+void watermark_ping(std::function<float()> fn);
+} // namespace overlay
+
+// ---------------------------------------------------------------------------------------------
+// Configs - a core feature. Compact binary: only values changed from their defaults are stored,
+// each under a 21-bit hash of its path. The first byte is the format version.
+// ---------------------------------------------------------------------------------------------
+namespace config {
+struct Info { std::string name; int64_t modified = 0; size_t bytes = 0; };
+
+std::vector<uint8_t> encode(bool local = false);                    // local = per-machine values
+bool decode(const uint8_t* data, size_t size, std::string* error = nullptr, bool local = false);
+std::string to_text(const std::vector<uint8_t>& blob);               // base85, clipboard-safe
+bool from_text(std::string_view text, std::vector<uint8_t>& out);
+
+std::string export_text();
+bool import_text(std::string_view text, std::string* error = nullptr);
+void export_clipboard();
+bool import_clipboard();
+
+bool save(std::string_view name);
+bool load(std::string_view name);
+bool remove(std::string_view name);
+bool rename(std::string_view from, std::string_view to);
+std::vector<Info> list();
+void reset();                         // every shared value back to its default
+const std::string& current();         // name of the loaded config ("" if none)
+bool dirty();                         // changed since last save/load
+} // namespace config
+
+// Themes: both palettes (dark and light neutrals), the accent and the mode, in the same compact
+// format as configs. Saved under <config_dir>/themes.
+namespace theme {
+std::string export_text();
+bool import_text(std::string_view text, std::string* error = nullptr);
+bool save(std::string_view name);
+bool load(std::string_view name);
+bool remove(std::string_view name);
+std::vector<config::Info> list();
+void reset();
+} // namespace theme
+
+// ---------------------------------------------------------------------------------------------
+// JSON layouts. Builds tabs from a description; buttons call actions registered by name.
+// { "tabs": [ { "name": "Aimbot", "icon": "crosshair", "subtabs": [ { "name": "General",
+//   "groups": [ { "name": "Targeting", "items": [
+//     { "type": "toggle", "id": "enabled", "label": "Enabled", "keybind": { "key": "F", "mode": "hold" } },
+//     { "type": "slider", "id": "fov", "label": "Field of view", "min": 1, "max": 180, "default": 90 } ] } ] } ] } ] }
+// ---------------------------------------------------------------------------------------------
+bool load_layout(std::string_view json, std::string* error = nullptr);
+bool load_layout_file(const char* path, std::string* error = nullptr);
+void on_action(std::string_view name, std::function<void()> fn);
+
+// Codepoint of a Lucide icon by name ("crosshair"), as UTF-8. Empty if unknown.
+std::string icon(std::string_view name);
+
+} // namespace ts

@@ -1,0 +1,495 @@
+// Tessera internals. Not part of the public API.
+#pragma once
+#ifndef IMGUI_DEFINE_MATH_OPERATORS
+#define IMGUI_DEFINE_MATH_OPERATORS
+#endif
+#include "tessera/tessera.h"
+#include "imgui_internal.h"
+
+#include <cmath>
+#include <cstring>
+#include <deque>
+#include <string>
+#include <unordered_map>
+
+namespace ts {
+
+// ---------------------------------------------------------------------------------------------
+// Scale. Every layout length is written in 100%-scale units with the _dp suffix (30_dp), so the
+// whole interface follows the user's scale setting. Fonts are re-rasterised at the scaled size.
+// ---------------------------------------------------------------------------------------------
+extern float g_dp;
+inline float operator""_dp(long double v) { return (float)v * g_dp; }
+inline float operator""_dp(unsigned long long v) { return (float)v * g_dp; }
+inline float dp(float v) { return v * g_dp; }
+
+// ---------------------------------------------------------------------------------------------
+// Values
+// ---------------------------------------------------------------------------------------------
+struct Value {
+    Kind kind = Kind::Bool;
+    bool b = false; int i = 0; float f = 0.f; ImVec4 c; Keybind k; uint64_t m = 0; std::string s; ImVec2 v;
+    std::vector<std::string> l;
+    void* ptr();
+};
+bool same_value(const Value& a, const Value& b);
+std::string value_to_text(const Value& v);
+bool value_from_text(Kind kind, const char* text, Value& out);
+
+// A user-defined "key -> value" bind on a setting (hold Alt: FOV = 10, press K: next option).
+enum VbAction : uint8_t { VB_Hold = 0, VB_Toggle = 1, VB_Cycle = 2 };
+struct ValueBind {
+    Keybind key;
+    uint8_t action = VB_Hold;
+    Value value;
+    bool latched = false;   // toggle state (runtime)
+    bool active = false;    // holding its value this frame (runtime)
+};
+
+// Animated colours: mode 0 static, 1 rainbow, 2 pulse (base <-> second colour), 3 gradient.
+struct ColorFx { int mode = 0; float speed = 1.f; ImVec4 c2 = ImVec4(1, 1, 1, 1); bool has_c2 = false; };
+
+// ---------------------------------------------------------------------------------------------
+// Settings store
+// ---------------------------------------------------------------------------------------------
+struct Setting {
+    std::string path;
+    uint32_t key = 0;          // 21-bit hash of path, used by the config codec
+    Kind kind = Kind::Bool;
+    bool local = false;        // per-machine (not in shared configs)
+    bool theme = false;        // part of a theme file
+    bool history = true;       // undoable
+    int index = 0;             // position in the store (undo shadow)
+
+    Value cur, def;
+    void* external = nullptr;
+    std::vector<std::function<void()>> on_change;
+    bool latch = false;        // keybind toggle state (runtime)
+    bool loaded = false;       // local value already applied from disk at init
+    Item* owner = nullptr;     // widget showing it (labels for undo toasts)
+    const char* role = nullptr;// "colour" / "key" for attachments
+
+    // companions: colour animation and value binds, stored as compact text
+    Setting* fx = nullptr;
+    Setting* vb = nullptr;
+    std::string fx_cache; ColorFx fxp;
+    std::string vb_cache; std::vector<ValueBind> vbinds;
+    bool overridden = false;   // a value bind is holding a temporary value
+    Value saved;               // the real value while overridden
+
+    void* ptr();
+    bool is_default();
+    void reset();
+    Value stored();            // the value configs and undo see (ignores temporary overrides)
+};
+
+uint32_t path_key(std::string_view path);
+Setting* make_setting(const std::string& path, Kind kind);
+void fire_changed(Setting* s);
+Value get_value(Setting* s);
+void set_value(Setting* s, const Value& v);
+std::string setting_label(Setting* s);
+const ColorFx& color_fx(Setting* s);
+void set_color_fx(Setting* s, const ColorFx& fx);
+ImVec4 fx_second_color(Setting* s);   // second stop of a pulse / gradient (derived until the user sets one)
+
+// ---------------------------------------------------------------------------------------------
+// Items
+// ---------------------------------------------------------------------------------------------
+enum ItemType {
+    IT_Toggle, IT_Checkbox, IT_SliderF, IT_SliderI, IT_Range, IT_Combo, IT_Multi, IT_Select,
+    IT_Color, IT_Key, IT_Input, IT_Button, IT_Text, IT_Separator, IT_Custom,
+    IT_Segmented, IT_Curve, IT_List, IT_Preview, IT_ComboText
+};
+
+struct Item {
+    ItemType type;
+    std::string id, label, tooltip, fmt, hint, badge, reason;
+    std::string label_src, tooltip_src, badge_src;  // as written in code (translations map from these)
+    std::vector<std::string> options, options_src;
+    std::vector<std::string> values;               // IT_ComboText: stored value per option
+    std::function<void(std::vector<std::string>&, std::vector<std::string>&)> refresh;   // IT_ComboText
+    Group* group = nullptr;
+    Setting* s = nullptr;
+    Setting* color = nullptr;   // attached swatch (toggles)
+    Setting* bind = nullptr;    // attached keybind (toggles)
+    bool alpha = true, color_alpha = true;
+    float fmin = 0, fmax = 1;
+    int imin = 0, imax = 1;
+    int rows = 4;
+    float height = 0.f;         // preview height (100% scale)
+    std::function<void()> action;
+    std::function<void(float)> custom;
+    std::function<void(ImDrawList*, ImVec2, ImVec2)> draw;
+    std::function<bool()> visible, enabled;
+    std::string icon;
+    bool primary = false;
+    ImGuiID uid = 0;
+
+    // runtime
+    float hsv[2][3] = {{0, 0, 0}, {0, 0, 0}};   // colour picker keeps hue when s or v hit 0 (per gradient stop)
+    int stop = 0;               // colour picker: which stop is edited
+    bool editing = false;       // slider inline text edit
+    char edit_buf[32] = {};
+    int handle = 0;             // range slider / curve: which knob is dragged
+    float last_h = 24.f;        // custom items: measured height
+    std::string add_buf;        // list editor: new entry
+    int drag_row = -1;          // list editor: row being dragged
+    float drag_y = 0.f;
+    float refresh_age = 1e9f;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Theme
+// ---------------------------------------------------------------------------------------------
+struct Theme {
+    ImVec4 bg, sidebar, surface, raised, hover, border, text, muted, faint, accent, accent_text, on_accent, shadow, danger, warning, success, info;
+};
+// The user-editable neutrals of one mode (dark or light).
+enum { PAL_Bg, PAL_Sidebar, PAL_Surface, PAL_Raised, PAL_Hover, PAL_Border, PAL_Text, PAL_Muted, PAL_Faint, PAL_Count };
+struct Palette { ImVec4 c[PAL_Count]; };
+Palette palette_default(bool dark);
+Theme make_theme(const Palette& p, bool dark, ImVec4 accent, bool high_contrast);
+Theme lerp(const Theme& a, const Theme& b, float t);
+
+// Every colour goes through col(): it applies the current style alpha (menu fade, BeginDisabled).
+inline ImU32 col(const ImVec4& c, float a = 1.f) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, c.w * a * ImGui::GetStyle().Alpha)); }
+inline ImVec4 mix(const ImVec4& a, const ImVec4& b, float t) { return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t); }
+inline ImVec4 with_alpha(ImVec4 c, float a) { c.w = a; return c; }
+inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+inline float saturate(float v) { return clampf(v, 0.f, 1.f); }
+inline float ease_out(float t) { t = saturate(t); return 1.f - (1.f - t) * (1.f - t) * (1.f - t); }
+
+// ---------------------------------------------------------------------------------------------
+// Notifications / overlays
+// ---------------------------------------------------------------------------------------------
+struct ToastItem {
+    std::string title, body;
+    Toast type;
+    float duration, age = 0.f, y = -1.f, in = 0.f;
+    bool closing = false;
+};
+
+class CustomOverlay : public Overlay {
+public:
+    std::function<ImVec2(ImDrawList*, ImVec2, float)> fn;
+    ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override { return fn ? fn(dl, p, a) : ImVec2(0, 0); }
+};
+class Watermark : public Overlay {
+public:
+    ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
+};
+// Rows that fade and slide in and out by key instead of popping (keybind list, spectators).
+struct RowAnim {
+    struct Row { std::string key; float t = 0.f; bool alive = true; int order = 0; };
+    std::vector<Row> rows;
+    float empty_t = 1.f;
+    int last_frame = -10;      // when the list re-appears, rows start settled (no reflow during the fade)
+    void update(const std::vector<std::string>& keys);
+    Row* find(const std::string& key);
+};
+class KeybindList : public Overlay {
+public:
+    RowAnim anim;
+    ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
+    ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;
+};
+class SpectatorList : public Overlay {
+public:
+    std::function<std::vector<Spectator>()> fn;
+    RowAnim anim;
+    std::unordered_map<std::string, Spectator> last;   // rows keep their text while fading out
+    ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
+    ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Undo history
+// ---------------------------------------------------------------------------------------------
+struct Change { int index; Value before, after; };
+struct HistoryEntry { std::vector<Change> changes; double time = 0.0; };
+
+// ---------------------------------------------------------------------------------------------
+// Context
+// ---------------------------------------------------------------------------------------------
+struct Context {
+    Options opt;
+    bool open = true;
+    float open_t = 0.f;
+    float dt = 1.f / 60.f;
+    double time = 0.0;
+    float scale = 1.f;
+
+    std::vector<std::unique_ptr<Tab>> tabs;
+    Tab* settings_tab = nullptr;
+    Tab* active_tab = nullptr;
+    float tab_indicator_y = -1.f;
+    float sub_indicator_x = -1.f, sub_indicator_w = 0.f;
+
+    std::deque<Setting> settings;   // deque: stable addresses
+    std::unordered_map<std::string, Setting*> by_path;
+    std::unordered_map<uint32_t, Setting*> by_key;
+
+    std::unordered_map<ImGuiID, float> anims;
+    Theme theme, target;
+    ImFont* body = nullptr;
+    ImFont* bold = nullptr;
+    float fs = 14.f;                // scaled body size
+
+    char search[96] = {};
+    std::string last_search;
+    int search_sel = 0;             // keyboard-selected result
+    int search_count = 0;
+    std::vector<Item*> search_items;
+    Item* flash_item = nullptr;     // jumped-to setting: pulses and scrolls into view
+    float flash_t = 0.f;
+    bool flash_scroll = false;
+    // tooltips
+    const void* tip_key = nullptr;
+    float tip_t = 0.f;
+    int tip_frame = -1;
+    std::string tip_text;
+    int right_consumed_frame = -1;   // a widget used this frame's right click (keybind mode menu)
+    // profile
+    std::string user_name, user_status;
+    Text user_status_text;          // when set (key non-empty), shown instead of user_status
+    std::unordered_map<std::string, std::string> app_strings;   // keys seen by tr() / text(), for the template
+    ImTextureID avatar = ImTextureID_Invalid;
+    Var<ImVec2> menu_size;
+    Var<ImVec2> menu_pos;          // fraction of the free space x10000, (-1,-1) = centred
+    bool search_open = false;     // compact topbar: field expanded over the subtabs
+    bool search_focus = false;    // focus the field next frame
+    // key capture (keybind chips, value binds)
+    const void* capture_id = nullptr;
+    int capture_frames = 0;
+    int capture_seen = -1;
+    ImGuiKey capture_mod = ImGuiKey_None;   // a modifier pressed alone: bound on release
+    ImVec2 window_pos = ImVec2(-1, -1);
+
+    std::vector<ToastItem> toasts;
+    std::vector<std::unique_ptr<Overlay>> overlays;
+    Overlay* dragging = nullptr;
+    float grid_t = 0.f;
+    ImVec2 snap_guides = ImVec2(-1, -1);   // x / y of a centre guide being snapped to
+    ImVec2 drag_offset;
+    std::function<std::vector<std::string>()> watermark_fn;
+    std::function<float()> ping_fn;
+
+    std::unordered_map<std::string, std::function<void()>> actions;
+
+    // undo
+    std::vector<Value> shadow;
+    std::vector<HistoryEntry> undo, redo;
+    bool history_ready = false;
+
+    // translations
+    std::unordered_map<std::string, std::string> lang;
+    int lang_gen = 0;
+
+    // config state
+    std::string config_name;
+    std::vector<uint8_t> config_snapshot;   // encoded state at last save/load
+    std::vector<uint8_t> local_snapshot;
+    std::vector<uint8_t> local_blob;        // per-machine file as read at init
+    bool first_frame = true;
+    float dirty_timer = 0.f;
+    bool config_dirty = false;
+    std::vector<config::Info> config_list;
+    int config_selected = -1;
+    float config_list_age = 1e9f;
+    std::string new_config_name;
+    float delete_armed = 0.f;
+    std::vector<config::Info> theme_list;
+    int theme_selected = -1;
+    float theme_list_age = 1e9f;
+    std::string new_theme_name;
+
+    // built-in settings
+    Var<bool> dark;
+    Var<ImVec4> accent;
+    Var<Keybind> menu_key;
+    Var<bool> sidebar_collapsed;
+    Var<float> anim_speed;
+    Var<int> scale_pct;
+    Var<bool> reduced_motion;
+    Var<bool> high_contrast;
+    Var<std::string> language;
+    Setting* pal[2][PAL_Count] = {};        // [light, dark] palettes
+    float sidebar_t = 0.f;
+};
+
+Context& ctx();
+bool has_ctx();
+inline bool reduced_motion() { return ctx().reduced_motion.valid() && *ctx().reduced_motion; }
+// motion distance: 0 with reduced motion
+inline float motion(float v) { return reduced_motion() ? 0.f : v; }
+float anim_k(float speed);   // per-frame easing factor for a speed (applies anim speed / reduced motion)
+
+// animation helpers: frame-rate independent exponential easing keyed by ImGui IDs
+float anim(ImGuiID id, float target, float speed = 14.f, float init = -1.f);
+float anim(const char* str_id, float target, float speed = 14.f);
+
+// ImGui version compatibility (>= 1.92). 1.92.8 swapped thickness/flags in AddRect/AddPolyline,
+// 1.93 renamed the rounding flags.
+inline void stroke_rect(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 c, float rounding, float thickness) {
+#if IMGUI_VERSION_NUM >= 19280
+    dl->AddRect(a, b, c, rounding, thickness, 0);
+#else
+    dl->AddRect(a, b, c, rounding, 0, thickness);
+#endif
+}
+inline void polyline(ImDrawList* dl, const ImVec2* pts, int n, ImU32 c, float thickness) {
+#if IMGUI_VERSION_NUM >= 19280
+    dl->AddPolyline(pts, n, c, thickness, 0);
+#else
+    dl->AddPolyline(pts, n, c, 0, thickness);
+#endif
+}
+#if IMGUI_VERSION_NUM >= 19300
+#define TS_ROUND_LEFT ImDrawFlags_RoundLeft
+#define TS_ROUND_RIGHT ImDrawFlags_RoundRight
+#else
+#define TS_ROUND_RIGHT ImDrawFlags_RoundCornersRight
+#define TS_ROUND_LEFT ImDrawFlags_RoundCornersLeft
+#endif
+
+// ---------------------------------------------------------------------------------------------
+// Layout: a box you carve pieces off. Rows are built as "take the control from the right,
+// the label gets the rest" instead of hand-computed offsets.
+// ---------------------------------------------------------------------------------------------
+struct Box {
+    ImVec2 min, max;
+    Box() = default;
+    Box(ImVec2 a, ImVec2 b) : min(a), max(b) {}
+    static Box at(ImVec2 p, ImVec2 size) { return Box(p, p + size); }
+    float w() const { return max.x - min.x; }
+    float h() const { return max.y - min.y; }
+    ImVec2 size() const { return max - min; }
+    ImVec2 center() const { return (min + max) * 0.5f; }
+    Box inset(float x, float y) const { return Box(min + ImVec2(x, y), max - ImVec2(x, y)); }
+    Box take_left(float width, float gap = 0.f) { Box r(min, ImVec2(min.x + width, max.y)); min.x += width + gap; return r; }
+    Box take_right(float width, float gap = 0.f) { Box r(ImVec2(max.x - width, min.y), max); max.x -= width + gap; return r; }
+    Box take_top(float height, float gap = 0.f) { Box r(min, ImVec2(max.x, min.y + height)); min.y += height + gap; return r; }
+    // a box of the given size centred vertically at the right / left edge
+    Box right(float width, float height) const { float y = std::round(min.y + (h() - height) * 0.5f); return Box(ImVec2(max.x - width, y), ImVec2(max.x, y + height)); }
+    Box left(float width, float height) const { float y = std::round(min.y + (h() - height) * 0.5f); return Box(ImVec2(min.x, y), ImVec2(min.x + width, y + height)); }
+};
+
+enum Align { AlignLeft, AlignCenter, AlignRight };
+
+// drawing helpers (core.cpp)
+// Text vertically centred on the font's cap height (optical centre), aligned horizontally,
+// clipped to the box only when it doesn't fit.
+void text_in(ImDrawList* dl, ImFont* f, float size, const Box& b, ImU32 c, const char* s, Align align = AlignLeft);
+float text_w(ImFont* f, float size, const char* s);
+// raw text at a top-left position, snapped to physical pixels (optionally wrapped)
+void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const char* s, const char* e = nullptr, float wrap = 0.f);
+// circular arc from angle a0 to a1 (radians, 0 = right, clockwise on screen)
+void arc(ImDrawList* dl, ImVec2 center, float r, float a0, float a1, ImU32 c, float thickness);
+// mixed sizes on one line: put each on a shared baseline
+void text_on_baseline(ImDrawList* dl, ImFont* f, float size, float x, float baseline, ImU32 c, const char* s);
+float cap_height(ImFont* f, float size);
+// y of the text top so the cap height is centred on cy
+float text_top_for(ImFont* f, float size, float cy);
+ImVec2 text_size(ImFont* f, float size, const char* s, const char* e = nullptr);
+void icon_centered(ImDrawList* dl, ImVec2 center, float size, ImU32 c, const char* icon);
+inline void icon_in(ImDrawList* dl, const Box& b, float size, ImU32 c, const char* icon) { icon_centered(dl, b.center(), size, c, icon); }
+void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha, float spread = 1.f);
+void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding = 10.f);
+// checkerboard clipped to a rounded rect (for translucent colour swatches)
+void checker(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float cell = 5.f);
+// rect r0..r1 cut to a rounded rect (sa..sb): bars that hug a card's edge
+void fill_clipped(ImDrawList* dl, ImVec2 r0, ImVec2 r1, ImVec2 sa, ImVec2 sb, float rounding, ImU32 c);
+// true rounded gradients (no corner masks, so they fade cleanly)
+void shade_verts(ImDrawList* dl, int start, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1);
+void gradient_rect(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1);
+void gradient_pill(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::function<ImVec4(float)>& fn, int columns = 48);
+// animated tick: t 0..1 draws it in
+void draw_check(ImDrawList* dl, ImVec2 a, float size, float t, ImU32 c, float thickness = 2.f);
+// scale every vertex (and clip rect) added since vtx0 / cmd0 about a centre
+void scale_verts(ImDrawList* dl, int vtx0, ImVec2 center, float s, bool clips);
+// unified tooltip: call every frame the target is hovered; shows after a short delay, fades in
+void tip(bool hovered, const void* key, const char* text);
+void tips_frame();
+// initials disc (profile, spectators)
+void initials_disc(ImDrawList* dl, ImVec2 center, float r, const std::string& name, ImVec4 bg, ImVec4 fg, float alpha);
+// small rounded label ("NEW")
+float draw_badge(ImDrawList* dl, ImVec2 left_center, const char* text, float alpha = 1.f);
+// search: does `text` contain any of the current search words; draw highlights behind matches
+bool search_words(std::vector<std::string>& out);
+void highlight_matches(ImDrawList* dl, ImFont* f, float size, const Box& text_box, const char* text);
+
+// widgets.cpp
+float item_height(Item& it, float width);
+void draw_item(Item& it, float width);
+bool item_visible(Item& it);
+bool item_modified(Item& it);
+void key_label(const Keybind& k, char* buf, size_t n);
+void process_keybinds();
+bool key_down(const Keybind& k);
+bool key_pressed_kb(const Keybind& k);
+// key capture: returns 1 when the bind changed, 0 while waiting
+int poll_capture(Keybind& kb, const void* id);
+void begin_capture(const void* id);
+bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad = 6.f, float est_h = 0.f);
+void popup_open(const char* id, bool from_item);
+void popup_toggle(const char* id);
+bool popup_is_open(const char* id);
+void popup_close_current();
+void popups_close_all();
+void end_popup_anim();
+bool small_button(const char* id, const char* icon, const char* label, ImVec2 size, bool primary = false, bool danger = false);
+// context-menu row inside a popup; returns true when clicked
+bool menu_row(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float width);
+void label_text(ImDrawList* dl, Item& it, ImVec2 p, float h, float hover, float max_w = 1e9f);
+void field_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover, float active, float rounding = -1.f);
+float key_chip_ex(Keybind& kb, const void* id, ImVec2 right_top, float h, bool compact, bool* changed);
+// value binds
+void value_binds_frame();
+void value_binds_popup(Item& it);
+void open_value_binds(Item& it, ImVec2 at);
+std::string format_value(Item& it, const Value& v);
+bool bindable(Item& it);
+std::string vb_serialize(const std::vector<ValueBind>& binds);
+void vb_parse(Setting* s, const std::string& text, std::vector<ValueBind>& out);
+void vb_sync(Setting* s);
+// more widgets (widgets_more.cpp)
+int segment_control(const char* id, const char* const* labels, int n, int sel, ImVec2 pos, ImVec2 size, float font_size);
+void draw_segmented(Item& it, float w);
+float segmented_height(Item& it, float w);
+void draw_curve(Item& it, float w);
+void draw_list(Item& it, float w);
+float list_height(Item& it);
+void draw_preview(Item& it, float w);
+
+// history.cpp
+void history_init();
+void history_frame();
+
+// config.cpp
+void build_settings_tab();
+void config_frame();
+void config_first_frame();
+std::string slugify(std::string_view s);
+using SettingFilter = std::function<bool(Setting&)>;
+std::vector<uint8_t> encode_filtered(const SettingFilter& f);
+// apply a blob to the settings f accepts (those absent from it go back to defaults).
+// With dry_entries set nothing is applied: it receives the entry count and matched how many of
+// them f accepts.
+bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const SettingFilter& f, int* matched = nullptr, int* dry_entries = nullptr);
+void apply_palettes_to_theme();
+
+// i18n.cpp
+const char* ui(const char* key);   // built-in UI string by key ("ui.search")
+void apply_language();
+std::string tr_key_for(Group* g, const std::string& text);
+std::string language_display_name(const std::string& path);
+// layout_json.cpp (the one file that includes nlohmann/json): flattened "a.b.c" -> text
+bool parse_language_json(std::string_view text, std::unordered_map<std::string, std::string>& out, std::string* error);
+
+// overlay.cpp
+void overlays_init();
+void overlays_frame();
+void toasts_frame();
+
+} // namespace ts

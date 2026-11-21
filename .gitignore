@@ -1,0 +1,21 @@
+# build output
+build/
+cmake-build-*/
+out/
+Testing/
+compile_commands.json
+.cache/
+
+# runtime files written by the demos
+configs/
+imgui.ini
+
+# local development screenshots (the ones used in the README live in docs/screenshots)
+shots/
+
+# editors / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store

@@ -1,0 +1,158 @@
+cmake_minimum_required(VERSION 3.20)
+project(tessera VERSION 0.2.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+get_directory_property(_has_parent PARENT_DIRECTORY)
+if(_has_parent)
+    set(_top OFF)
+else()
+    set(_top ON)
+endif()
+
+option(TESSERA_BUILD_IMGUI    "Build the vendored Dear ImGui (turn off and provide an 'imgui' target to use your own)" ON)
+option(TESSERA_FREETYPE       "Rasterize fonts with FreeType (sharper, recommended)" ON)
+option(TESSERA_JSON           "JSON layouts (pulls in nlohmann/json)" ON)
+option(TESSERA_BUILD_EXAMPLES "Build the demo hosts (GLFW + Metal on macOS, Win32 + DX11 on Windows, GLFW + OpenGL 3 everywhere)" ${_top})
+option(TESSERA_EXAMPLE_SDL3   "Also build the SDL3 + OpenGL 3 demo (downloads SDL3)" OFF)
+option(TESSERA_BUILD_TESTS    "Build the config codec and smoke tests" ${_top})
+
+set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui)
+
+# --- Dear ImGui -------------------------------------------------------------------------------
+if(TESSERA_BUILD_IMGUI)
+    add_library(imgui STATIC
+        ${IMGUI_DIR}/imgui.cpp
+        ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp
+        ${IMGUI_DIR}/imgui_widgets.cpp
+        ${IMGUI_DIR}/imgui_demo.cpp)
+    target_include_directories(imgui PUBLIC ${IMGUI_DIR})
+    if(TESSERA_FREETYPE)
+        find_package(Freetype QUIET)
+        if(Freetype_FOUND)
+            target_sources(imgui PRIVATE ${IMGUI_DIR}/misc/freetype/imgui_freetype.cpp)
+            target_compile_definitions(imgui PUBLIC IMGUI_ENABLE_FREETYPE)
+            target_link_libraries(imgui PUBLIC Freetype::Freetype)
+            message(STATUS "tessera: FreeType rasterizer enabled")
+        else()
+            message(WARNING "tessera: FreeType not found, falling back to stb_truetype (brew install freetype / apt install libfreetype-dev)")
+        endif()
+    endif()
+endif()
+
+if(NOT TARGET imgui)
+    message(FATAL_ERROR "tessera: no 'imgui' target. Enable TESSERA_BUILD_IMGUI or define one before add_subdirectory(tessera).")
+endif()
+
+# --- Tessera ----------------------------------------------------------------------------------
+add_library(tessera STATIC
+    src/core.cpp
+    src/widgets.cpp
+    src/widgets_more.cpp
+    src/binds.cpp
+    src/history.cpp
+    src/config.cpp
+    src/overlay.cpp
+    src/i18n.cpp
+    src/layout_json.cpp)
+target_include_directories(tessera
+    PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/third_party ${IMGUI_DIR})
+target_link_libraries(tessera PUBLIC imgui)
+if(NOT TESSERA_JSON)
+    target_compile_definitions(tessera PRIVATE TESSERA_NO_JSON)
+endif()
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(tessera PRIVATE -Wall -Wextra -Wno-unused-parameter)
+endif()
+
+# --- Tests ------------------------------------------------------------------------------------
+if(TESSERA_BUILD_TESTS)
+    add_executable(tessera_tests tests/config_test.cpp)
+    target_link_libraries(tessera_tests PRIVATE tessera)
+    target_include_directories(tessera_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    enable_testing()
+    add_test(NAME config COMMAND tessera_tests)
+
+    # the single header, regenerated from src/ on every build, and a headless smoke test using it
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_FOUND)
+        file(GLOB _ts_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/*.h ${CMAKE_CURRENT_SOURCE_DIR}/include/tessera/*.h)
+        add_custom_command(
+            OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/single_include/tessera.h
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/amalgamate.py
+            DEPENDS ${_ts_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/amalgamate.py
+            COMMENT "Amalgamating single_include/tessera.h")
+        add_custom_target(tessera_single_header DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/single_include/tessera.h)
+    endif()
+    add_executable(tessera_smoke tests/smoke_test.cpp)
+    target_link_libraries(tessera_smoke PRIVATE imgui)
+    target_include_directories(tessera_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/single_include)
+    if(TARGET tessera_single_header)
+        add_dependencies(tessera_smoke tessera_single_header)
+    endif()
+    add_test(NAME smoke COMMAND tessera_smoke)
+endif()
+
+# --- Demo hosts -------------------------------------------------------------------------------
+# All of them share examples/demo.cpp; only the window / renderer setup differs.
+function(tessera_demo name)
+    add_executable(${name} examples/demo.cpp ${ARGN})
+    target_include_directories(${name} PRIVATE ${IMGUI_DIR}/backends ${CMAKE_CURRENT_SOURCE_DIR}/examples)
+    target_compile_definitions(${name} PRIVATE TESSERA_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
+    target_link_libraries(${name} PRIVATE tessera)
+endfunction()
+
+if(TESSERA_BUILD_EXAMPLES)
+    if(APPLE)
+        enable_language(OBJC OBJCXX)
+    endif()
+    include(FetchContent)
+    set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(glfw GIT_REPOSITORY https://github.com/glfw/glfw.git GIT_TAG 3.4 GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(glfw)
+
+    # GLFW + OpenGL 3: Windows, Linux, macOS
+    find_package(OpenGL QUIET)
+    if(OpenGL_FOUND)
+        tessera_demo(tessera_demo_gl3 examples/glfw_opengl3/main.cpp ${IMGUI_DIR}/backends/imgui_impl_glfw.cpp ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp)
+        target_link_libraries(tessera_demo_gl3 PRIVATE glfw OpenGL::GL)
+        if(APPLE)
+            target_compile_definitions(tessera_demo_gl3 PRIVATE GL_SILENCE_DEPRECATION)
+        endif()
+    endif()
+
+    # GLFW + Metal: macOS (also has the headless screenshot mode used for the docs)
+    if(APPLE)
+        tessera_demo(tessera_demo examples/glfw_metal/main.mm ${IMGUI_DIR}/backends/imgui_impl_glfw.cpp ${IMGUI_DIR}/backends/imgui_impl_metal.mm)
+        target_link_libraries(tessera_demo PRIVATE glfw
+            "-framework Metal" "-framework MetalKit" "-framework QuartzCore" "-framework Cocoa"
+            "-framework IOKit" "-framework ImageIO" "-framework CoreGraphics")
+        set_source_files_properties(examples/glfw_metal/main.mm ${IMGUI_DIR}/backends/imgui_impl_metal.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    endif()
+
+    # Win32 + Direct3D 11: Windows
+    if(WIN32)
+        tessera_demo(tessera_demo_dx11 examples/win32_dx11/main.cpp ${IMGUI_DIR}/backends/imgui_impl_win32.cpp ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp)
+        target_link_libraries(tessera_demo_dx11 PRIVATE d3d11 dxgi d3dcompiler dwmapi)
+    endif()
+
+    # SDL3 + OpenGL 3 (opt-in: downloads and builds SDL3)
+    if(TESSERA_EXAMPLE_SDL3 AND OpenGL_FOUND)
+        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+        set(SDL_STATIC ON CACHE BOOL "" FORCE)
+        set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG release-3.2.26 GIT_SHALLOW TRUE)
+        FetchContent_MakeAvailable(SDL3)
+        tessera_demo(tessera_demo_sdl3 examples/sdl3_opengl3/main.cpp ${IMGUI_DIR}/backends/imgui_impl_sdl3.cpp ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp)
+        target_link_libraries(tessera_demo_sdl3 PRIVATE SDL3::SDL3-static OpenGL::GL)
+        if(APPLE)
+            target_compile_definitions(tessera_demo_sdl3 PRIVATE GL_SILENCE_DEPRECATION)
+        endif()
+    endif()
+endif()
