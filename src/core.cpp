@@ -38,6 +38,7 @@ void* Value::ptr() {
     case Kind::Text: return &s;
     case Kind::Vec2: return &v;
     case Kind::List: return &l;
+    case Kind::Curve: return &cv;
     }
     return nullptr;
 }
@@ -56,6 +57,7 @@ static bool equal_at(Kind kind, const void* p, const Value& v) {
     case Kind::Text: return *(const std::string*)p == v.s;
     case Kind::Vec2: { const ImVec2& q = *(const ImVec2*)p; return q.x == v.v.x && q.y == v.v.y; }
     case Kind::List: return *(const std::vector<std::string>*)p == v.l;
+    case Kind::Curve: return *(const Curve*)p == v.cv;
     }
     return true;
 }
@@ -111,6 +113,11 @@ std::string value_to_text(const Value& v) {
     case Kind::Text: return v.s;
     case Kind::Vec2: snprintf(b, sizeof b, "%g,%g", v.v.x, v.v.y); return b;
     case Kind::List: { std::string r; for (size_t i = 0; i < v.l.size(); i++) { if (i) r += '\n'; r += v.l[i]; } return r; }
+    case Kind::Curve: {   // "0,0; 0.3,0.6; 1,1"
+        std::string r;
+        for (const ImVec2& p : v.cv.points) { snprintf(b, sizeof b, "%s%g,%g", r.empty() ? "" : "; ", p.x, p.y); r += b; }
+        return r;
+    }
     }
     return {};
 }
@@ -141,6 +148,22 @@ bool value_from_text(Kind kind, const char* t, Value& out) {
     }
     case Kind::Text: out.s = t; return true;
     case Kind::Vec2: return sscanf(t, "%f,%f", &out.v.x, &out.v.y) == 2;
+    case Kind::Curve: {
+        Curve c;
+        c.points.clear();
+        for (const char* p = t; *p;) {
+            float x, y;
+            int n = 0;
+            if (sscanf(p, " %f , %f%n", &x, &y, &n) != 2) return false;
+            c.points.push_back(ImVec2(x, y));
+            p += n;
+            while (*p == ' ' || *p == ';' || *p == '\n') p++;
+        }
+        if (c.points.size() < 2) return false;
+        normalize_curve(c);
+        out.cv = c;
+        return true;
+    }
     case Kind::List: {
         out.l.clear();
         std::string cur;
@@ -179,6 +202,7 @@ Value get_value(Setting* s) {
     case Kind::Text: v.s = *(std::string*)p; break;
     case Kind::Vec2: v.v = *(ImVec2*)p; break;
     case Kind::List: v.l = *(std::vector<std::string>*)p; break;
+    case Kind::Curve: v.cv = *(Curve*)p; break;
     }
     return v;
 }
@@ -196,6 +220,7 @@ void set_value(Setting* s, const Value& v) {
     case Kind::Text: *(std::string*)p = v.s; break;
     case Kind::Vec2: *(ImVec2*)p = v.v; break;
     case Kind::List: *(std::vector<std::string>*)p = v.l; break;
+    case Kind::Curve: *(Curve*)p = v.cv; break;
     }
 }
 
@@ -350,6 +375,78 @@ float bezier(ImVec4 cv, float x) {
         t = (lo + hi) * 0.5f;
     }
     return by(t);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Curves
+// ---------------------------------------------------------------------------------------------
+void normalize_curve(Curve& c) {
+    std::vector<ImVec2>& p = c.points;
+    p.erase(std::remove_if(p.begin(), p.end(), [](const ImVec2& q) { return !std::isfinite(q.x) || !std::isfinite(q.y); }), p.end());
+    for (ImVec2& q : p) q = ImVec2(saturate(q.x), saturate(q.y));
+    std::stable_sort(p.begin(), p.end(), [](const ImVec2& a, const ImVec2& b) { return a.x < b.x; });
+    if (p.size() < 2) { c = Curve(); return; }
+    p.front().x = 0.f;
+    p.back().x = 1.f;
+    // keep points apart (the ends always stay)
+    const float gap = 0.01f - 1e-4f;   // the editor keeps points 0.01 apart; float rounding lands just under
+    for (size_t i = 1; i + 1 < p.size();) {
+        if (p[i].x - p[i - 1].x < gap || p.back().x - p[i].x < gap) p.erase(p.begin() + (long)i);
+        else i++;
+    }
+    while ((int)p.size() > Curve::kMaxPoints) p.erase(p.end() - 2);
+}
+
+Curve Curve::from_bezier(ImVec4 cv, int inner) {
+    Curve c;
+    c.points.clear();
+    int n = std::max(0, std::min(inner, kMaxPoints - 2));
+    for (int i = 0; i <= n + 1; i++) {
+        float x = (float)i / (float)(n + 1);
+        c.points.push_back(ImVec2(std::round(x * 100.f) / 100.f, std::round(bezier(cv, x) * 100.f) / 100.f));
+    }
+    normalize_curve(c);
+    return c;
+}
+
+// Monotone cubic Hermite interpolation (Fritsch-Carlson): smooth, passes through every point, and
+// never overshoots them, so a curve between 0 and 1 stays between 0 and 1.
+float Curve::eval(float x) const {
+    const std::vector<ImVec2>& p = points;
+    if (p.empty()) return saturate(x);
+    if (p.size() == 1) return p[0].y;
+    x = saturate(x);
+    if (x <= p.front().x) return p.front().y;
+    if (x >= p.back().x) return p.back().y;
+    size_t n = p.size();
+    size_t k = 0;
+    while (k + 2 < n && x > p[k + 1].x) k++;
+    auto secant = [&](size_t i) { float dx = p[i + 1].x - p[i].x; return dx > 1e-6f ? (p[i + 1].y - p[i].y) / dx : 0.f; };
+    auto tangent = [&](size_t i) {
+        if (i == 0) return secant(0);
+        if (i == n - 1) return secant(n - 2);
+        float a = secant(i - 1), b = secant(i);
+        if (a * b <= 0.f) return 0.f;   // a peak or a flat: level out, no overshoot
+        // harmonic mean of the neighbouring slopes (weighted by spacing): stays monotone
+        float h0 = p[i].x - p[i - 1].x, h1 = p[i + 1].x - p[i].x;
+        float w1 = 2.f * h1 + h0, w2 = h1 + 2.f * h0;
+        return (w1 + w2) / (w1 / a + w2 / b);
+    };
+    float h = p[k + 1].x - p[k].x;
+    if (h <= 1e-6f) return p[k + 1].y;
+    float d = secant(k), m0 = tangent(k), m1 = tangent(k + 1);
+    if (d == 0.f) { m0 = m1 = 0.f; }
+    else {   // keep each segment inside its endpoints
+        float a = m0 / d, b = m1 / d;
+        if (a < 0.f) m0 = 0.f;
+        if (b < 0.f) m1 = 0.f;
+        float s = a * a + b * b;
+        if (s > 9.f) { float t = 3.f / std::sqrt(s); m0 = t * a * d; m1 = t * b * d; }
+    }
+    float t = (x - p[k].x) / h, t2 = t * t, t3 = t2 * t;
+    float y = (2.f * t3 - 3.f * t2 + 1.f) * p[k].y + (t3 - 2.f * t2 + t) * h * m0 + (-2.f * t3 + 3.f * t2) * p[k + 1].y + (t3 - t2) * h * m1;
+    float lo = std::min(p[k].y, p[k + 1].y), hi = std::max(p[k].y, p[k + 1].y);
+    return clampf(y, lo, hi);
 }
 
 namespace detail {
@@ -515,6 +612,62 @@ static void push_style() {
 static void pop_style() { ImGui::PopStyleVar(10); ImGui::PopStyleColor(16); }
 
 // ---------------------------------------------------------------------------------------------
+// Fades
+// ---------------------------------------------------------------------------------------------
+void push_fade(float f) {
+    Context& c = ctx();
+    f = saturate(f);
+    c.fade_stack.push_back(ImVec2(c.fade, c.panel));
+    c.fade *= f;
+    c.panel *= f;
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * f);
+}
+
+void push_panel_fade(float f) {
+    Context& c = ctx();
+    f = saturate(f);
+    float base = saturate(f * 2.f), content = saturate(f * 2.f - 1.f);
+    c.fade_stack.push_back(ImVec2(c.fade, c.panel));
+    c.panel = c.fade * base;
+    c.fade *= content;
+    // ImGui skips a window whose style alpha is 0, base and all: keep it a hair above. Tessera's own
+    // content still draws at 0 (style_alpha_for follows c.fade, not the style alpha)
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(ImGui::GetStyle().Alpha * content, base > 0.f ? 0.001f : 0.f));
+}
+
+void pop_fade() {
+    Context& c = ctx();
+    ImGui::PopStyleVar();
+    if (!c.fade_stack.empty()) { c.fade = c.fade_stack.back().x; c.panel = c.fade_stack.back().y; c.fade_stack.pop_back(); }
+}
+
+ImU32 panel_col(const ImVec4& v, float a) {
+    Context& c = ctx();
+    float rest = c.fade > 0.0001f ? std::min(1.f, ImGui::GetStyle().Alpha / c.fade) : 1.f;   // BeginDisabled and the like
+    return ImGui::ColorConvertFloat4ToU32(ImVec4(v.x, v.y, v.z, v.w * a * rest * c.panel));
+}
+
+float style_alpha_for(const ImVec4& col_) {
+    float sa = ImGui::GetStyle().Alpha;
+    if (!g_ctx) return sa;
+    float f = g_ctx->fade;
+    if (f >= 0.999f) return sa;
+    if (f <= 0.0001f) return 0.f;
+    float rest = std::min(1.f, sa / f);   // dimming that isn't a fade (BeginDisabled) stays linear
+    // contrast with the page background, weighted by the colour's own opacity
+    auto lum = [](const ImVec4& v) { return 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z; };
+    float d = std::fabs(lum(col_) - lum(g_ctx->theme.bg)) * saturate(col_.w);
+    return rest * std::pow(f, 1.f + 2.f * d);
+}
+
+void push_text_colors(ImVec4 text, ImVec4 hint) {
+    float sa = ImGui::GetStyle().Alpha;
+    auto adj = [sa](ImVec4 c) { if (sa > 0.0001f) c.w *= style_alpha_for(c) / sa; return c; };   // ImGui multiplies by sa itself
+    ImGui::PushStyleColor(ImGuiCol_Text, adj(text));
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled, adj(hint));
+}
+
+// ---------------------------------------------------------------------------------------------
 // Animation
 // ---------------------------------------------------------------------------------------------
 float anim_k(float speed) {
@@ -674,8 +827,12 @@ Ref<std::vector<std::string>> Group::list(std::string_view id, std::string_view 
     r.item()->hint = std::move(hint);
     return r;
 }
-Ref<ImVec4> Group::curve(std::string_view id, std::string_view label, ImVec4 def) {
-    return make_ref<ImVec4>(this, IT_Curve, id, label, def);
+Ref<Curve> Group::curve(std::string_view id, std::string_view label, Curve def) {
+    normalize_curve(def);
+    return make_ref<Curve>(this, IT_Curve, id, label, def);
+}
+Ref<Curve> Group::curve(std::string_view id, std::string_view label, ImVec4 bezier_def) {
+    return curve(id, label, Curve::from_bezier(bezier_def));
 }
 Ref<bool> Group::header_toggle(std::string_view id, bool def) {
     header_ = make_setting(path(id), Kind::Bool);
@@ -930,15 +1087,15 @@ void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha
     for (int i = layers; i >= 1; i--) {
         float e = (float)i * 2.2_dp * spread;
         float k = 1.f - (float)i / (float)(layers + 1);
-        dl->AddRectFilled(a - ImVec2(e, e - 6_dp * spread), b + ImVec2(e, e + 6_dp * spread), col(t.shadow, alpha * k * k * 0.16f), rounding + e);
+        dl->AddRectFilled(a - ImVec2(e, e - 6_dp * spread), b + ImVec2(e, e + 6_dp * spread), panel_col(t.shadow, alpha * k * k * 0.16f), rounding + e);
     }
 }
 
 void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) {
     const Theme& t = ctx().theme;
     draw_shadow(dl, a, b, rounding, alpha * 0.7f, 0.5f);
-    dl->AddRectFilled(a, b, col(mix(t.surface, t.raised, *ctx().dark ? 0.35f : 0.f), alpha), rounding);
-    dl->AddRect(a, b, col(t.border, alpha), rounding);
+    dl->AddRectFilled(a, b, panel_col(mix(t.surface, t.raised, *ctx().dark ? 0.35f : 0.f), alpha), rounding);
+    dl->AddRect(a, b, panel_col(t.border, alpha), rounding);
 }
 
 // Sutherland-Hodgman: clip a convex polygon against a convex polygon.
@@ -1004,7 +1161,6 @@ void gradient_rect(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, ImVec2 p0
 void gradient_pill(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::function<ImVec4(float)>& fn, int columns) {
     float r = (b.y - a.y) * 0.5f, cy = (a.y + b.y) * 0.5f, w = b.x - a.x;
     const float fringe = 1.f / std::max(1.f, ImGui::GetIO().DisplayFramebufferScale.y);
-    float sa = ImGui::GetStyle().Alpha;
     ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
     // columns: the round caps are sampled by angle (dense where the edge curves), the body evenly
     std::vector<float> xs;
@@ -1020,7 +1176,7 @@ void gradient_pill(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::function<ImVec
         float dx = x < a.x + r ? a.x + r - x : (x > b.x - r ? x - (b.x - r) : 0.f);
         float hh = std::sqrt(std::max(0.f, r * r - dx * dx));
         ImVec4 c = fn(saturate((x - a.x) / w));
-        c.w *= sa;
+        c.w *= style_alpha_for(c);
         ImU32 ci = ImGui::ColorConvertFloat4ToU32(c), co = ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 0.f));
         float f = fringe * 0.5f;
         dl->PrimWriteVtx(ImVec2(x, cy - hh - f), uv, co);
@@ -1174,17 +1330,19 @@ void highlight_matches(ImDrawList* dl, ImFont* f, float size, const Box& tb, con
 // ---------------------------------------------------------------------------------------------
 // Tooltips: one style for every hint, a short delay, a quick fade
 // ---------------------------------------------------------------------------------------------
-void tip(bool hovered, const void* key, const char* text) {
+void tip(bool hovered, const void* key, const char* text, bool keep_on_click) {
     if (!hovered || !text || !*text) return;
     Context& c = ctx();
     if (key != c.tip_key) { c.tip_key = key; c.tip_t = 0.f; }
     c.tip_text = text;
     c.tip_frame = ImGui::GetFrameCount();
+    c.tip_keep = keep_on_click;
 }
 
 void tips_frame() {
     Context& c = ctx();
-    if (c.tip_frame != ImGui::GetFrameCount() || ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+    bool pressed = ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right);
+    if (c.tip_frame != ImGui::GetFrameCount() || (pressed && !c.tip_keep)) {
         c.tip_t = 0.f;
         c.tip_key = nullptr;
         return;
@@ -1202,8 +1360,10 @@ void tips_frame() {
     if (p.x + size.x > disp.x - 8_dp) p.x = disp.x - 8_dp - size.x;
     if (p.y + size.y > disp.y - 8_dp) p.y = m.y - 10_dp - size.y;
     p = ImVec2(std::floor(p.x), std::floor(p.y));
-    draw_card(dl, p, p + size, a, 8_dp);
-    add_text(dl, c.body, fs, p + ImVec2(10_dp, 7_dp), col(t.text, a * a), c.tip_text.c_str(), nullptr, wrap);
+    push_panel_fade(a);
+    draw_card(dl, p, p + size, 1.f, 8_dp);
+    add_text(dl, c.body, fs, p + ImVec2(10_dp, 7_dp), col(t.text), c.tip_text.c_str(), nullptr, wrap);
+    pop_fade();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1809,7 +1969,9 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
     // --- search: a field when there's room, otherwise an icon that expands while in use --------
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) { c.search_open = true; c.search_focus = true; }
     if (!search_field && !searching) {
-        if (icon_button("##search_btn", ImVec2(limit - bs, tb.y), bs, TS_ICON_SEARCH, ui("ui.search_hint"))) { c.search_open = true; c.search_focus = true; }
+        char hint[64];
+        snprintf(hint, sizeof hint, ui("ui.search_hint"), shortcut_mod());
+        if (icon_button("##search_btn", ImVec2(limit - bs, tb.y), bs, TS_ICON_SEARCH, hint)) { c.search_open = true; c.search_focus = true; }
     } else {
         float left = expanded_search ? x0 : (show_subs ? subs_end + 12_dp : x);
         float sw = std::round(std::max(std::min(expanded_search ? 420_dp : 240_dp, limit - left), 60_dp));
@@ -1824,9 +1986,9 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         ImGui::SetCursorScreenPos(ImVec2(sa.x + 28_dp, text_top_for(c.body, c.fs, sa.y + bs * 0.5f) - 7_dp));   // cap-centred
         ImGui::SetNextItemWidth(std::max(10.f, sw - (c.search[0] ? 58_dp : 36_dp)));
         if (c.search_focus) { ImGui::SetKeyboardFocusHere(); c.search_focus = false; }
-        ImGui::PushStyleColor(ImGuiCol_TextDisabled, t.faint);
+        push_text_colors(t.text, t.faint);
         ImGui::InputTextWithHint("##search", ui("ui.search_placeholder"), c.search, sizeof c.search);
-        ImGui::PopStyleColor();
+        ImGui::PopStyleColor(2);
         bool active = ImGui::IsItemActive();
         if (active && ImGui::IsKeyPressed(ImGuiKey_Escape)) c.search[0] = 0;
         // keyboard: arrows pick a result, Enter opens its page
@@ -1840,12 +2002,21 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         }
         if (!active && !ImGui::IsItemActivated() && !c.search[0]) c.search_open = false;
         if (!c.search[0] && !focused) {   // shortcut hint, when it fits beside the placeholder
-            const char* k = "Ctrl F";
-            ImVec2 ks = text_size(c.body, c.fs - 3_dp, k);
-            ImVec2 ka(sa.x + sw - ks.x - 18_dp, sa.y + 8_dp), kb(sa.x + sw - 7_dp, sa.y + bs - 8_dp);
+            // macOS: the command symbol (a Lucide icon; Inter's subset has no U+2318) then F, as the
+            // system writes shortcuts. Elsewhere: "Ctrl F"
+            const float kfs = c.fs - 3_dp;
+            char k[32];
+            if (mac_keys()) snprintf(k, sizeof k, "F");
+            else snprintf(k, sizeof k, "%s F", shortcut_mod());
+            const float icon_w = mac_keys() ? 11_dp + 2_dp : 0.f;
+            float kw = icon_w + text_w(c.body, kfs, k);
+            ImVec2 ka(sa.x + sw - kw - 18_dp, sa.y + 8_dp), kb(sa.x + sw - 7_dp, sa.y + bs - 8_dp);
             if (ka.x > sa.x + 36_dp + text_w(c.body, c.fs, ui("ui.search_placeholder")) + 8_dp) {
                 dl->AddRectFilled(ka, kb, col(t.hover), 5_dp);
-                text_in(dl, c.body, c.fs - 3_dp, Box(ka, kb), col(t.muted), k, AlignCenter);
+                Box kbox = Box(ka, kb);
+                Box inner = Box::at(ImVec2(std::round(kbox.center().x - kw * 0.5f), ka.y), ImVec2(kw, kb.y - ka.y));
+                if (mac_keys()) icon_in(dl, inner.take_left(11_dp, 2_dp), 11_dp, col(t.muted), TS_ICON_COMMAND);
+                text_in(dl, c.body, kfs, inner, col(t.muted), k);
             }
         }
         if (c.search[0]) {
@@ -1881,16 +2052,21 @@ static void draw_menu() {
     c.open_t += (target - c.open_t) * anim_k(16.f);
     if (std::fabs(target - c.open_t) < 0.002f) c.open_t = target;
     if (c.open_t <= 0.f) return;
-    // while an overlay is being dragged the menu steps back so the grid is visible
-    float drag_fade = anim(ImHashStr("tessera_drag_fade"), c.dragging ? 1.f : 0.f, 12.f);
+    // while an overlay is being dragged the menu gets out of the way so the grid is visible
+    // driven by the grid's own fade (overlays_frame runs first), so one fades out as the other fades in
+    float drag_fade = ease_out(c.grid_t);
     float e = ease_out(c.open_t);
-    float a = e * (1.f - 0.7f * drag_fade);
+    float a = e * (1.f - drag_fade);   // dragging an overlay: the menu fades out of the way, and back in on release
 
     c.sidebar_t = anim(ImHashStr("tessera_sidebar"), *c.sidebar_collapsed ? 1.f : 0.f, 14.f);
     const float sw = std::round(210_dp + (68_dp - 210_dp) * c.sidebar_t);
 
-    ImVec2 size = *c.menu_size;
-    size = ImVec2(std::round(std::max(size.x, 620.f) * c.scale), std::round(std::max(size.y, 440.f) * c.scale));
+    // size: a fraction of the display, so the menu keeps its proportions at any resolution
+    // (never smaller than what its layout needs at the current scale)
+    const ImVec2 min_px(std::round(620.f * c.scale), std::round(440.f * c.scale));
+    ImVec2 ext = *c.menu_size;
+    ImVec2 size = ext.x < 0.f ? c.opt.size * c.scale : ImVec2(ext.x / 10000.f * io.DisplaySize.x, ext.y / 10000.f * io.DisplaySize.y);
+    size = ImVec2(std::round(std::max(size.x, min_px.x)), std::round(std::max(size.y, min_px.y)));
     size.x = std::min(size.x, io.DisplaySize.x);
     size.y = std::min(size.y, io.DisplaySize.y);
     ImGui::SetNextWindowSize(size, ImGuiCond_Always);
@@ -1910,7 +2086,7 @@ static void draw_menu() {
         ImVec2 want = n.x < 0.f ? room * 0.5f : ImVec2(n.x / 10000.f * room.x, n.y / 10000.f * room.y);
         ImGui::SetNextWindowPos(ImVec2(std::round(want.x), std::round(want.y)), ImGuiCond_Always);
     }
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, a);
+    push_panel_fade(a);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings;
     if (!c.open || c.dragging) flags |= ImGuiWindowFlags_NoInputs;
@@ -1927,10 +2103,11 @@ static void draw_menu() {
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
     int dl_vtx0 = dl->VtxBuffer.Size, bg_vtx0 = bg->VtxBuffer.Size;
 
-    draw_shadow(bg, wp, wp + ws, 12_dp, 1.f);   // col() already applies the fade
-    dl->AddRectFilled(wp, wp + ws, col(t.bg), 12_dp);
-    dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), col(t.sidebar), 12_dp, TS_ROUND_LEFT);
-    dl->AddLine(ImVec2(wp.x + sw - 0.5f, wp.y), ImVec2(wp.x + sw - 0.5f, wp.y + ws.y), col(t.border));
+    // the base: shadow, page and sidebar side by side (never stacked, so it fades evenly) and the edges
+    draw_shadow(bg, wp, wp + ws, 12_dp, 1.f);
+    dl->AddRectFilled(ImVec2(wp.x + sw, wp.y), wp + ws, panel_col(t.bg), 12_dp, TS_ROUND_RIGHT);
+    dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), panel_col(t.sidebar), 12_dp, TS_ROUND_LEFT);
+    dl->AddLine(ImVec2(wp.x + sw - 0.5f, wp.y), ImVec2(wp.x + sw - 0.5f, wp.y + ws.y), panel_col(t.border));
 
     draw_sidebar(dl, wp, ws, sw);
     ImVec2 ca(wp.x + sw, wp.y);
@@ -1959,16 +2136,19 @@ static void draw_menu() {
             ImGui::SetActiveID(rid, ImGui::GetCurrentWindow());   // nothing else (or window moving) takes the press
             axes = hover;
             active = true;
+            c.resize_px = ws;
         }
         if (active) {
             ImGui::KeepAliveID(rid);   // no widget owns this id, so keep it from being cleared
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                ImVec2 ns = *c.menu_size;
-                if (axes & 1) ns.x += io.MouseDelta.x / c.scale;
-                if (axes & 2) ns.y += io.MouseDelta.y / c.scale;
-                *c.menu_size = ImVec2(std::max(620.f, ns.x), std::max(440.f, ns.y));
+                ImVec2& ns = c.resize_px;   // unrounded, so slow drags add up
+                if (axes & 1) ns.x += io.MouseDelta.x;
+                if (axes & 2) ns.y += io.MouseDelta.y;
+                ImVec2 disp(std::max(1.f, io.DisplaySize.x), std::max(1.f, io.DisplaySize.y));
+                ns = ImVec2(clampf(ns.x, min_px.x, disp.x), clampf(ns.y, min_px.y, disp.y));
+                *c.menu_size = ImVec2(ns.x / disp.x * 10000.f, ns.y / disp.y * 10000.f);
                 // the top-left corner stays put: re-express the position against the new free space
-                ImVec2 nroom(std::max(0.f, io.DisplaySize.x - c.menu_size->x * c.scale), std::max(0.f, io.DisplaySize.y - c.menu_size->y * c.scale));
+                ImVec2 nroom(std::max(0.f, disp.x - ns.x), std::max(0.f, disp.y - ns.y));
                 *c.menu_pos = ImVec2(nroom.x > 0.f ? std::round(saturate(wp.x / nroom.x) * 10000.f) : 0.f, nroom.y > 0.f ? std::round(saturate(wp.y / nroom.y) * 10000.f) : 0.f);
             } else {
                 ImGui::ClearActiveID();
@@ -1999,7 +2179,7 @@ static void draw_menu() {
 
     ImGui::SetCursorScreenPos(ImVec2(ca.x, wp.y + 62_dp));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20_dp, 18_dp));
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, a * (0.25f + 0.75f * ease_out(pt)));
+    push_fade(0.25f + 0.75f * ease_out(pt));   // the page fades in when it changes
     // the content stops short of the right and bottom edges, leaving them to the resize handles
     ImGui::BeginChild("##content", ImVec2(cw - 8_dp, ws.y - 62_dp - 6_dp), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground);
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(motion((1.f - ease_out(pt)) * 6_dp)));
@@ -2007,7 +2187,8 @@ static void draw_menu() {
     ImGui::Dummy(ImVec2(1, 4_dp));
     float sy = ImGui::GetScrollY(), smax = ImGui::GetScrollMaxY();
     ImGui::EndChild();
-    ImGui::PopStyleVar(2);
+    pop_fade();
+    ImGui::PopStyleVar();
 
     // soft edges when the page scrolls
     ImVec2 c0(ca.x + 1.f, wp.y + 62_dp), c1(ca.x + cw - 8_dp, wp.y + ws.y - 1.f);
@@ -2016,7 +2197,7 @@ static void draw_menu() {
     if (top_a > 0.f) dl->AddRectFilledMultiColor(c0, ImVec2(c1.x, c0.y + 18_dp), col(t.bg, top_a), col(t.bg, top_a), clear, clear);
     if (bot_a > 0.f) dl->AddRectFilledMultiColor(ImVec2(c0.x, c1.y - 22_dp), c1, clear, clear, col(t.bg, bot_a), col(t.bg, bot_a));
 
-    dl->AddRect(wp, wp + ws, col(t.border), 12_dp);
+    dl->AddRect(wp, wp + ws, panel_col(t.border), 12_dp);
 
     // open / close: the whole window scales up slightly from its centre as it fades in
     float sc = reduced_motion() ? 1.f : 0.965f + 0.035f * e;
@@ -2027,7 +2208,7 @@ static void draw_menu() {
         scale_window_tree(ImGui::GetCurrentWindow(), ctr, sc);
     }
     ImGui::End();
-    ImGui::PopStyleVar();
+    pop_fade();
 }
 
 void render() {
@@ -2035,9 +2216,18 @@ void render() {
     ImGuiIO& io = ImGui::GetIO();
     c.dt = std::max(io.DeltaTime, 1e-5f);
     c.time += c.dt;
+    c.fade = c.panel = 1.f;
+    c.fade_stack.clear();
     // scale changes apply once the mouse is released, so a slider doesn't move under the cursor
     float want = clampf(*c.scale_pct / 100.f, 0.75f, 2.f);
-    if (want != c.scale && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { c.scale = want; popups_close_all(); }
+    if (want != c.scale && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        // the menu grows and shrinks with the interface, keeping its share of the screen per scale step.
+        // Not on the first frame: that just adopts the saved scale, which the saved size was made at
+        ImVec2 ext = *c.menu_size;
+        if (ext.x > 0.f && !c.first_frame) *c.menu_size = ImVec2(std::min(10000.f, ext.x * want / c.scale), std::min(10000.f, ext.y * want / c.scale));
+        c.scale = want;
+        popups_close_all();
+    }
     g_dp = c.scale;
     c.fs = std::round(c.opt.font_size * c.scale * 2.f) * 0.5f;
     if (c.first_frame) { c.first_frame = false; config_first_frame(); history_init(); }

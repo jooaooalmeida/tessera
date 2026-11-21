@@ -21,7 +21,9 @@ struct UiString { const char* key; const char* en; };
 static const UiString kUi[] = {
     {"ui.search_title", "Search"},
     {"ui.search_placeholder", "Search settings"},
-    {"ui.search_hint", "Search (Ctrl+F)"},
+    {"ui.search_hint", "Search (%s+F)"},
+    {"ui.key_ctrl", "Ctrl"},
+    {"ui.key_cmd", "Cmd"},
     {"ui.result", "%d result"},
     {"ui.results", "%d results"},
     {"ui.no_results", "Nothing matches \"%s\""},
@@ -62,7 +64,7 @@ static const UiString kUi[] = {
     {"ui.none", "None"},
     {"ui.on", "On"},
     {"ui.off", "Off"},
-    {"ui.curve_hint", "Drag a handle. Double-click to reset."},
+    {"ui.curve_hint", "Click to add a point and drag to move it. Double-click a point to remove it."},
     {"ui.list_empty", "No entries yet"},
     {"ui.list_add", "Add"},
     {"ui.list_add_hint", "Add an entry"},
@@ -73,7 +75,7 @@ static const UiString kUi[] = {
     {"ui.mode_hold", "Hold"},
     {"ui.mode_toggle", "Toggle"},
     {"ui.mode_always", "Always"},
-    {"ui.key_hint", "Click to bind (hold Ctrl, Shift or Alt for a combination). Right-click for hold / toggle / always. Esc cancels, Backspace clears."},
+    {"ui.key_hint", "Click to bind (hold modifier keys for a combination). Right-click for hold / toggle / always. Esc cancels, Backspace clears."},
     {"ui.key_hint_short", "Click to bind. Esc cancels, Backspace clears."},
     {"ui.key_binds", "Key binds"},
     {"ui.vb_none", "No key binds yet"},
@@ -196,6 +198,9 @@ const char* ui(const char* key) {
     cache[key] = r;
     return r;
 }
+
+bool mac_keys() { return ImGui::GetIO().ConfigMacOSXBehaviors; }
+const char* shortcut_mod() { return mac_keys() ? ui("ui.key_cmd") : ui("ui.key_ctrl"); }
 
 const char* tr(const char* key, const char* fallback) {
     Context& c = ctx();

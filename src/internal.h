@@ -30,11 +30,14 @@ struct Value {
     Kind kind = Kind::Bool;
     bool b = false; int i = 0; float f = 0.f; ImVec4 c; Keybind k; uint64_t m = 0; std::string s; ImVec2 v;
     std::vector<std::string> l;
+    Curve cv = Curve(std::initializer_list<ImVec2>{});   // empty: only curve values fill it (no allocation for the rest)
     void* ptr();
 };
 bool same_value(const Value& a, const Value& b);
 std::string value_to_text(const Value& v);
 bool value_from_text(Kind kind, const char* text, Value& out);
+// sorted, inside the unit square, ends at x = 0 and 1, points at least 0.01 apart, at most kMaxPoints
+void normalize_curve(Curve& c);
 
 // A user-defined "key -> value" bind on a setting (hold Alt: FOV = 10, press K: next option).
 enum VbAction : uint8_t { VB_Hold = 0, VB_Toggle = 1, VB_Cycle = 2 };
@@ -142,9 +145,14 @@ struct Item {
     char edit_buf[32] = {};
     int handle = 0;             // range slider / curve: which knob is dragged
     float last_h = 24.f;        // custom items: measured height
-    std::string add_buf;        // list editor: new entry
-    int drag_row = -1;          // list editor: row being dragged
-    float drag_y = 0.f;
+    // list editor (runtime): rows animate in, out and between places by entry
+    struct ListRow { std::string key; int dup = 0; float y = 0.f, t = 0.f, lift = 0.f, order = 0.f; bool alive = true; };
+    std::string add_buf;        // new entry
+    std::vector<ListRow> list_rows;
+    bool list_init = false;
+    float list_rows_shown = 1.f; // rows the box is tall enough for (eased)
+    int drag_row = -1;          // entry being dragged
+    float drag_grab = 0.f;      // where in the row it was grabbed
     float refresh_age = 1e9f;
 };
 
@@ -161,8 +169,30 @@ Palette palette_default(bool dark);
 Theme make_theme(const Palette& p, bool dark, ImVec4 accent, bool high_contrast);
 Theme lerp(const Theme& a, const Theme& b, float t);
 
-// Every colour goes through col(): it applies the current style alpha (menu fade, BeginDisabled).
-inline ImU32 col(const ImVec4& c, float a = 1.f) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, c.w * a * ImGui::GetStyle().Alpha)); }
+// Fades go through push_fade(): it multiplies the style alpha (so ImGui's own widgets fade too) and
+// records the fade, so col() can tell it apart from BeginDisabled's dimming.
+//
+// A panel (the menu, a popup, a card overlay, a toast, a tooltip) fades in two stages with
+// push_panel_fade(): its base (background, sidebar, card fill, shadow, drawn with panel_col) fades
+// on its own over the first half, and everything on it fades over the second half, while the base
+// is solid. Fading every layer at once can't look uniform with ordinary blending: each layer drawn
+// translucently over the ones below ends up more opaque than the last (window 30%, card on it 51%,
+// control on that 66%), so the parts of a panel come apart. Pop either kind with pop_fade().
+void push_fade(float f);
+void push_panel_fade(float f);
+void pop_fade();
+// a panel's base colour: follows the panel's base fade instead of its content fade
+ImU32 panel_col(const ImVec4& c, float a = 1.f);
+// The alpha factor colour c gets from the current style alpha. During a fade, colours that stand
+// out from the background (white text on a dark card) fade faster than colours close to it (the
+// card itself): with plain alpha the text would linger after its card has visually gone, so a
+// fading panel would come apart instead of fading as one piece.
+float style_alpha_for(const ImVec4& c);
+// ImGui draws its own text (input fields) with plain alpha: this pushes Text and TextDisabled
+// adjusted to fade like col() does. Pop with ImGui::PopStyleColor(2).
+void push_text_colors(ImVec4 text, ImVec4 hint);
+// Every colour goes through col(): it applies the current style alpha (fades, BeginDisabled).
+inline ImU32 col(const ImVec4& c, float a = 1.f) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, c.w * a * style_alpha_for(c))); }
 inline ImVec4 mix(const ImVec4& a, const ImVec4& b, float t) { return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t); }
 inline ImVec4 with_alpha(ImVec4 c, float a) { c.w = a; return c; }
 inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -187,6 +217,7 @@ public:
 };
 class Watermark : public Overlay {
 public:
+    bool fades_with_style() const override { return true; }
     ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
 };
 // Rows that fade and slide in and out by key instead of popping (keybind list, spectators).
@@ -201,6 +232,7 @@ struct RowAnim {
 struct BindRow { std::string key, label, chip; bool on = false; };
 class KeybindList : public Overlay {
 public:
+    bool fades_with_style() const override { return true; }
     RowAnim anim;
     std::unordered_map<std::string, BindRow> last;   // rows keep their text while fading out
     ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
@@ -208,6 +240,7 @@ public:
 };
 class SpectatorList : public Overlay {
 public:
+    bool fades_with_style() const override { return true; }
     std::function<std::vector<Spectator>()> fn;
     RowAnim anim;
     std::unordered_map<std::string, Spectator> last;   // rows keep their text while fading out
@@ -264,13 +297,14 @@ struct Context {
     float tip_t = 0.f;
     int tip_frame = -1;
     std::string tip_text;
+    bool tip_keep = false;          // this frame's tooltip stays up while a button is held
     int right_consumed_frame = -1;   // a widget used this frame's right click (keybind mode menu)
     // profile
     std::string user_name, user_status;
     Text user_status_text;          // when set (key non-empty), shown instead of user_status
     std::unordered_map<std::string, std::string> app_strings;   // keys seen by tr() / text(), for the template
     ImTextureID avatar = ImTextureID_Invalid;
-    Var<ImVec2> menu_size;
+    Var<ImVec2> menu_size;         // fraction of the display x10000 per axis, (-1,-1) = Options::size
     Var<ImVec2> menu_pos;          // fraction of the free space x10000, (-1,-1) = centred
     bool search_open = false;     // compact topbar: field expanded over the subtabs
     bool search_focus = false;    // focus the field next frame
@@ -333,12 +367,16 @@ struct Context {
     float sub_slide = 1.f;
     bool menu_moving = false;
     int resize_axes = 0;
+    ImVec2 resize_px;              // menu size in pixels while it's being resized
     const void* last_page = nullptr;
     std::unordered_map<const char*, const char*> ui_cache;   // ui(): by key address
     int ui_cache_gen = -1;
     ImGuiID toast_counter = 0;
     bool fonts_loaded = false;
     bool in_widget = false;    // inside draw_item: value changes there are the user's edits
+    float fade = 1.f;          // product of the active fade factors (content)
+    float panel = 1.f;         // alpha of the innermost panel's base
+    std::vector<ImVec2> fade_stack;   // (fade, panel) to restore
 
     // built-in settings
     Var<bool> dark;
@@ -444,8 +482,10 @@ void gradient_pill(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::function<ImVec
 void draw_check(ImDrawList* dl, ImVec2 a, float size, float t, ImU32 c, float thickness = 2.f);
 // scale every vertex (and clip rect) added since vtx0 / cmd0 about a centre
 void scale_verts(ImDrawList* dl, int vtx0, ImVec2 center, float s, bool clips);
-// unified tooltip: call every frame the target is hovered; shows after a short delay, fades in
-void tip(bool hovered, const void* key, const char* text);
+// unified tooltip: call every frame the target is hovered; shows after a short delay, fades in.
+// It hides while a mouse button is down, unless keep_on_click (clicking the target does nothing,
+// e.g. a disabled row explaining why)
+void tip(bool hovered, const void* key, const char* text, bool keep_on_click = false);
 void tips_frame();
 // initials disc (profile, spectators)
 void initials_disc(ImDrawList* dl, ImVec2 center, float r, const std::string& name, ImVec4 bg, ImVec4 fg, float alpha);
@@ -517,6 +557,9 @@ void apply_palettes_to_theme();
 
 // i18n.cpp
 const char* ui(const char* key);   // built-in UI string by key ("ui.search")
+// The key ImGui's Ctrl shortcuts use, by name: Cmd on macOS (ConfigMacOSXBehaviors), Ctrl elsewhere
+bool mac_keys();
+const char* shortcut_mod();
 void apply_language();
 std::string tr_key_for(Group* g, const std::string& text);
 std::string language_display_name(const std::string& path);

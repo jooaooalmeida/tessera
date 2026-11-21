@@ -115,6 +115,12 @@ static void put_entry(std::vector<uint8_t>& o, Setting& s, const Value& v) {
     }
     case Kind::Text: head(7); put_bytes(o, v.s); break;
     case Kind::List: head(7); put_bytes(o, value_to_text(v)); break;
+    case Kind::Curve: {   // bytes: varint(x * 1000), varint(y * 1000) per point
+        std::vector<uint8_t> b;
+        for (const ImVec2& p : v.cv.points) { put_varint(b, (uint64_t)std::lround(saturate(p.x) * 1000.f)); put_varint(b, (uint64_t)std::lround(saturate(p.y) * 1000.f)); }
+        head(7); put_bytes(o, std::string(b.begin(), b.end()));
+        break;
+    }
     }
 }
 
@@ -198,8 +204,26 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
 
     std::vector<Setting*> touched;
     for (Setting& s : ctx().settings) if (f(s)) { s.reset(); touched.push_back(&s); }
+    // which stored types each kind reads (see the format at the top)
+    auto readable = [](Kind k, uint32_t t) {
+        switch (k) {
+        case Kind::Bool: case Kind::Int: case Kind::Float: return t <= 3;
+        case Kind::Mask: return t <= 2;
+        case Kind::Color: return t == 4;
+        case Kind::Key: return t == 5;
+        case Kind::Vec2: return t == 6;
+        case Kind::Text: case Kind::List: case Kind::Curve: return t == 7;
+        }
+        return false;
+    };
     for (Val& v : vals) {
         Setting& s = *v.s;
+        if (!readable(s.kind, v.type)) {
+            // the setting changed type since this was saved: it keeps its default. Give a setting
+            // a new id when its type changes, so old values are skipped instead of misread
+            fprintf(stderr, "[tessera] config: '%s' was saved as another type; using its default\n", s.path.c_str());
+            continue;
+        }
         Value nv = s.stored();
         double num = v.type == 0 ? 0.0 : v.type == 1 ? 1.0 : v.type == 3 ? (double)v.f : v.num;
         bool numeric = v.type <= 3;
@@ -227,6 +251,18 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
         case Kind::Vec2: if (v.type == 6) nv.v = v.v; break;
         case Kind::Text: if (v.type == 7) nv.s = v.t; break;
         case Kind::List: if (v.type == 7) value_from_text(Kind::List, v.t.c_str(), nv); break;
+        case Kind::Curve:
+            if (v.type == 7) {
+                Reader cr{(const uint8_t*)v.t.data(), (const uint8_t*)v.t.data() + v.t.size()};
+                Curve c;
+                c.points.clear();
+                while (cr.ok && cr.p < cr.e && (int)c.points.size() < Curve::kMaxPoints * 2) {
+                    float x = (float)cr.varint() / 1000.f, y = (float)cr.varint() / 1000.f;
+                    if (cr.ok) c.points.push_back(ImVec2(x, y));
+                }
+                if (cr.ok && c.points.size() >= 2) nv.cv = c;   // sanitize() below normalises it
+            }
+            break;
         }
         store_value(&s, nv);
         // shared configs come from other people: keep what they set inside what the widget allows.
@@ -592,9 +628,9 @@ static bool name_row(const char* id, std::string& name, const char* hint, const 
     snprintf(buf, sizeof buf, "%s", name.c_str());
     ImGui::SetCursorScreenPos(ImVec2(p.x + 1_dp, text_top_for(c.body, c.fs, p.y + h * 0.5f) - 7_dp));   // cap-centred
     ImGui::SetNextItemWidth(fw - 2_dp);
-    ImGui::PushStyleColor(ImGuiCol_TextDisabled, t.faint);
+    push_text_colors(t.text, t.faint);
     bool enter = ImGui::InputTextWithHint(id, hint, buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
     name = buf;
     ImGui::SetCursorScreenPos(p + ImVec2(fw + 8_dp, 0));
     ImGui::PushID(id);
@@ -928,8 +964,10 @@ void build_settings_tab() {
     c.menu_key = in.keybind("menu_key", "Menu key", c.opt.menu_key, BindMode::Toggle).local();
     in.text("Shown and hidden with this key. Right-click a key to change how it triggers.");
 
-    Setting* ms = make_setting("menu.size", Kind::Vec2);
-    ms->cur.v = ms->def.v = c.opt.size;
+    // the menu's size as a fraction of the display (x10000 per axis), like its position, so it keeps
+    // its proportions across resolutions. (-1,-1) = Options::size at the current scale
+    Setting* ms = make_setting("menu.extent", Kind::Vec2);
+    ms->cur.v = ms->def.v = ImVec2(-1, -1);
     ms->local = true;
     ms->history = false;
     c.menu_size = Var<ImVec2>(ms);

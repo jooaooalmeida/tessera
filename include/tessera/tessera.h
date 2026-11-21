@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -43,7 +44,27 @@ struct Keybind {
     bool operator!=(const Keybind& o) const { return !(*this == o); }
 };
 
-enum class Kind : uint8_t { Bool, Int, Float, Color, Key, Mask, Text, Vec2, List };
+// A smoothing / easing curve: points from x = 0 to x = 1 (y in 0..1), joined by a smooth line that
+// passes through every point and never overshoots them (monotone cubic), so it stays a valid easing
+// however the points are placed. The first and last point sit at x = 0 and x = 1. Up to 16 points.
+//   float k = curve->eval(t);          // t in 0..1
+struct Curve {
+    static constexpr int kMaxPoints = 16;
+    std::vector<ImVec2> points;
+    Curve() : points{ImVec2(0, 0), ImVec2(1, 1)} {}
+    Curve(std::initializer_list<ImVec2> p) : points(p) {}
+    // Points along a CSS-style cubic bezier (x1, y1, x2, y2), e.g. ease = (0.25, 0.1, 0.25, 1).
+    static Curve from_bezier(ImVec4 cubic, int inner_points = 3);
+    float eval(float x) const;
+    bool operator==(const Curve& o) const {
+        if (points.size() != o.points.size()) return false;
+        for (size_t i = 0; i < points.size(); i++) if (points[i].x != o.points[i].x || points[i].y != o.points[i].y) return false;
+        return true;
+    }
+    bool operator!=(const Curve& o) const { return !(*this == o); }
+};
+
+enum class Kind : uint8_t { Bool, Int, Float, Color, Key, Mask, Text, Vec2, List, Curve };
 
 template <class T> struct kind_of;
 template <> struct kind_of<bool>        { static constexpr Kind value = Kind::Bool; };
@@ -55,6 +76,7 @@ template <> struct kind_of<uint64_t>    { static constexpr Kind value = Kind::Ma
 template <> struct kind_of<std::string> { static constexpr Kind value = Kind::Text; };
 template <> struct kind_of<ImVec2>      { static constexpr Kind value = Kind::Vec2; };
 template <> struct kind_of<std::vector<std::string>> { static constexpr Kind value = Kind::List; };
+template <> struct kind_of<Curve>       { static constexpr Kind value = Kind::Curve; };
 
 struct Setting;
 struct Item;
@@ -154,7 +176,7 @@ inline bool pressed(Var<Keybind> k) { return detail::key_pressed(k.setting()); }
 // Colours can be animated by the user (rainbow, pulse, two-colour gradient). live() returns the
 // colour to draw with right now; `along` (0..1) picks a point on a gradient, e.g. the height of a bar.
 inline ImVec4 live(Var<ImVec4> c, float along = 0.f) { return detail::live_color(c.setting(), along); }
-// Evaluate a curve() value (CSS-style cubic bezier x1, y1, x2, y2) at x in 0..1.
+// Evaluate a CSS-style cubic bezier (x1, y1, x2, y2) at x in 0..1. For curve() values use Curve::eval.
 float bezier(ImVec4 curve, float x);
 
 // ---------------------------------------------------------------------------------------------
@@ -184,8 +206,11 @@ public:
     Ref<std::string> input(std::string_view id, std::string_view label, std::string def = {}, std::string hint = {});
     // Editable list of strings: add, remove, drag to reorder.
     Ref<std::vector<std::string>> list(std::string_view id, std::string_view label, std::vector<std::string> def = {}, std::string hint = {});
-    // Cubic bezier easing curve (x1, y1, x2, y2), edited by dragging two handles. See ts::bezier().
-    Ref<ImVec4> curve(std::string_view id, std::string_view label, ImVec4 def = ImVec4(0.25f, 0.1f, 0.25f, 1.f));
+    // Smoothing curve: click to add a point, drag to move it, double-click a point to remove it.
+    // Read it with curve->eval(t). See ts::Curve.
+    Ref<Curve> curve(std::string_view id, std::string_view label, Curve def = Curve::from_bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f)));
+    // The same, starting from a CSS-style cubic bezier (x1, y1, x2, y2).
+    Ref<Curve> curve(std::string_view id, std::string_view label, ImVec4 bezier_def);
     // A switch in the card header that enables or disables the whole group.
     Ref<bool> header_toggle(std::string_view id, bool def = true);
 
@@ -341,6 +366,8 @@ public:
     // Draw at pos and return the size used. alpha fades the widget in and out.
     virtual ImVec2 draw(ImDrawList* dl, ImVec2 pos, float alpha) = 0;
     virtual ImVec2 default_pos(ImVec2 display, ImVec2 size) const { (void)display; (void)size; return ImVec2(16, 16); }
+    // Built-in overlays fade through ImGui's style alpha and get alpha = 1; yours get the fade as `alpha`.
+    virtual bool fades_with_style() const { return false; }
 
     std::string id, name;
     Var<bool> enabled;
@@ -355,6 +382,7 @@ public:
     void push(float v);
     ImVec2 draw(ImDrawList* dl, ImVec2 pos, float alpha) override;
     ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;
+    bool fades_with_style() const override { return true; }
 
     std::string title, unit;            // translated by the keys "settings.overlays.<id>" and "...<id>.unit"
     std::string title_src, unit_src;    // as given in code
@@ -386,6 +414,9 @@ void watermark_ping(std::function<float()> fn);
 // ---------------------------------------------------------------------------------------------
 // Configs - a core feature. Compact binary: only values changed from their defaults are stored,
 // each under a 21-bit hash of its path. The first byte is the format version.
+// Values are matched by path ("aim.general.fov"): renaming an id, or changing a setting's type,
+// makes saved values for it fall back to the default (a type change is reported on stderr).
+// Settings that are added or removed are fine both ways.
 // ---------------------------------------------------------------------------------------------
 namespace config {
 struct Info { std::string name; int64_t modified = 0; size_t bytes = 0; };

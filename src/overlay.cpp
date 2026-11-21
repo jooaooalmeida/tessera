@@ -441,17 +441,19 @@ static void draw_grid(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
 static void draw_drag_hint(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
     Context& c = ctx();
     const Theme& th = c.theme;
-    float a = ease_out(t), ca = a * a;
+    float a = ease_out(t), ca = 1.f;
+    push_panel_fade(a);
     const char* text = snap_t > 0.5f ? ui("ui.snapping") : ui("ui.hold_shift");
     const float h = 34_dp, fs = c.fs - 1_dp;
     float tw = text_w(c.body, fs, text);
     float w = std::round(14_dp + 16_dp + 8_dp + tw + 14_dp);
     Box pill = Box::at(ImVec2(std::round((disp.x - w) * 0.5f), std::round(18_dp - motion((1.f - a) * 8_dp))), ImVec2(w, h));
-    draw_card(dl, pill.min, pill.max, a, h * 0.5f);
+    draw_card(dl, pill.min, pill.max, 1.f, h * 0.5f);
     Box row = pill.inset(14_dp, 0.f);
     ImVec4 ic = mix(th.muted, th.accent_text, snap_t);
     icon_in(dl, row.take_left(16_dp, 8_dp), 15_dp, col(ic, ca), snap_t > 0.5f ? TS_ICON_MAGNET : TS_ICON_ARROW_BIG_UP);
     text_in(dl, c.body, fs, row, col(mix(th.text, th.accent_text, snap_t), ca), text);
+    pop_fade();
 }
 
 void overlays_frame() {
@@ -464,7 +466,8 @@ void overlays_frame() {
 
     if (c.dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { fire_changed(c.dragging->pos.setting()); c.dragging = nullptr; }
     if (!editing) c.dragging = nullptr;
-    c.grid_t += ((c.dragging ? 1.f : 0.f) - c.grid_t) * (1.f - std::exp(-14.f * c.dt));
+    c.grid_t += ((c.dragging ? 1.f : 0.f) - c.grid_t) * anim_k(14.f);   // also drives the menu's fade (draw_menu)
+    if (std::fabs((c.dragging ? 1.f : 0.f) - c.grid_t) < 0.001f) c.grid_t = c.dragging ? 1.f : 0.f;
     c.snap_guides = ImVec2(-1, -1);
 
     // positions first (so the grid can show guides), then the grid, then the widgets
@@ -507,7 +510,11 @@ void overlays_frame() {
         // fade + a slight scale from the centre: the motion keeps card and content reading as one piece
         float e = ease_out(o.alpha_);
         int vtx0 = odl->VtxBuffer.Size;
-        o.size_ = o.draw(odl, p, e);
+        // built-in overlays fade through the style alpha (uniformly, see style_alpha_for); others get it as `alpha`
+        bool styled = o.fades_with_style();
+        if (styled) push_panel_fade(e);
+        o.size_ = o.draw(odl, p, styled ? 1.f : e);
+        if (styled) pop_fade();
         float sc = reduced_motion() ? 1.f : 0.94f + 0.06f * e;
         if (sc < 0.999f) scale_verts(odl, vtx0, p + o.size_ * 0.5f, sc, false);
         bool hov = editing && !over_window && ImGui::IsMouseHoveringRect(p, p + o.size_, false);
@@ -573,8 +580,9 @@ void toasts_frame() {
         const Theme& th = T();
         ImVec4 tint = t.type == Toast::Success ? th.success : t.type == Toast::Warning ? th.warning : t.type == Toast::Error ? th.danger : th.info;
         const char* icon = t.type == Toast::Success ? TS_ICON_CHECK : t.type == Toast::Warning ? TS_ICON_TRIANGLE_ALERT : t.type == Toast::Error ? TS_ICON_X : TS_ICON_INFO;
-        card(dl, a, b, e, 12_dp);
-        const float ce = e * e;   // content fades steeper than the card
+        push_panel_fade(e);   // card first, then its content (see push_panel_fade)
+        card(dl, a, b, 1.f, 12_dp);
+        const float ce = 1.f;
 
         // icon in a tinted disc, centred on the text block (near the title when the body is long)
         float block_top = a.y + (h - block_h) * 0.5f;
@@ -599,6 +607,7 @@ void toasts_frame() {
             dl->AddCircleFilled(xc, 9_dp, col(th.hover, hv * ce));
             icon_centered(dl, xc, 12_dp, col(th.muted, hv * ce), TS_ICON_X);
         }
+        pop_fade();
         bottom -= (h + gap) * (t.closing ? e : 1.f);   // closing toasts hand their space back
     }
     for (const ToastItem& t : c.toasts)

@@ -2449,6 +2449,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -2477,7 +2478,27 @@ struct Keybind {
     bool operator!=(const Keybind& o) const { return !(*this == o); }
 };
 
-enum class Kind : uint8_t { Bool, Int, Float, Color, Key, Mask, Text, Vec2, List };
+// A smoothing / easing curve: points from x = 0 to x = 1 (y in 0..1), joined by a smooth line that
+// passes through every point and never overshoots them (monotone cubic), so it stays a valid easing
+// however the points are placed. The first and last point sit at x = 0 and x = 1. Up to 16 points.
+//   float k = curve->eval(t);          // t in 0..1
+struct Curve {
+    static constexpr int kMaxPoints = 16;
+    std::vector<ImVec2> points;
+    Curve() : points{ImVec2(0, 0), ImVec2(1, 1)} {}
+    Curve(std::initializer_list<ImVec2> p) : points(p) {}
+    // Points along a CSS-style cubic bezier (x1, y1, x2, y2), e.g. ease = (0.25, 0.1, 0.25, 1).
+    static Curve from_bezier(ImVec4 cubic, int inner_points = 3);
+    float eval(float x) const;
+    bool operator==(const Curve& o) const {
+        if (points.size() != o.points.size()) return false;
+        for (size_t i = 0; i < points.size(); i++) if (points[i].x != o.points[i].x || points[i].y != o.points[i].y) return false;
+        return true;
+    }
+    bool operator!=(const Curve& o) const { return !(*this == o); }
+};
+
+enum class Kind : uint8_t { Bool, Int, Float, Color, Key, Mask, Text, Vec2, List, Curve };
 
 template <class T> struct kind_of;
 template <> struct kind_of<bool>        { static constexpr Kind value = Kind::Bool; };
@@ -2489,6 +2510,7 @@ template <> struct kind_of<uint64_t>    { static constexpr Kind value = Kind::Ma
 template <> struct kind_of<std::string> { static constexpr Kind value = Kind::Text; };
 template <> struct kind_of<ImVec2>      { static constexpr Kind value = Kind::Vec2; };
 template <> struct kind_of<std::vector<std::string>> { static constexpr Kind value = Kind::List; };
+template <> struct kind_of<Curve>       { static constexpr Kind value = Kind::Curve; };
 
 struct Setting;
 struct Item;
@@ -2588,7 +2610,7 @@ inline bool pressed(Var<Keybind> k) { return detail::key_pressed(k.setting()); }
 // Colours can be animated by the user (rainbow, pulse, two-colour gradient). live() returns the
 // colour to draw with right now; `along` (0..1) picks a point on a gradient, e.g. the height of a bar.
 inline ImVec4 live(Var<ImVec4> c, float along = 0.f) { return detail::live_color(c.setting(), along); }
-// Evaluate a curve() value (CSS-style cubic bezier x1, y1, x2, y2) at x in 0..1.
+// Evaluate a CSS-style cubic bezier (x1, y1, x2, y2) at x in 0..1. For curve() values use Curve::eval.
 float bezier(ImVec4 curve, float x);
 
 // ---------------------------------------------------------------------------------------------
@@ -2618,8 +2640,11 @@ public:
     Ref<std::string> input(std::string_view id, std::string_view label, std::string def = {}, std::string hint = {});
     // Editable list of strings: add, remove, drag to reorder.
     Ref<std::vector<std::string>> list(std::string_view id, std::string_view label, std::vector<std::string> def = {}, std::string hint = {});
-    // Cubic bezier easing curve (x1, y1, x2, y2), edited by dragging two handles. See ts::bezier().
-    Ref<ImVec4> curve(std::string_view id, std::string_view label, ImVec4 def = ImVec4(0.25f, 0.1f, 0.25f, 1.f));
+    // Smoothing curve: click to add a point, drag to move it, double-click a point to remove it.
+    // Read it with curve->eval(t). See ts::Curve.
+    Ref<Curve> curve(std::string_view id, std::string_view label, Curve def = Curve::from_bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f)));
+    // The same, starting from a CSS-style cubic bezier (x1, y1, x2, y2).
+    Ref<Curve> curve(std::string_view id, std::string_view label, ImVec4 bezier_def);
     // A switch in the card header that enables or disables the whole group.
     Ref<bool> header_toggle(std::string_view id, bool def = true);
 
@@ -2775,6 +2800,8 @@ public:
     // Draw at pos and return the size used. alpha fades the widget in and out.
     virtual ImVec2 draw(ImDrawList* dl, ImVec2 pos, float alpha) = 0;
     virtual ImVec2 default_pos(ImVec2 display, ImVec2 size) const { (void)display; (void)size; return ImVec2(16, 16); }
+    // Built-in overlays fade through ImGui's style alpha and get alpha = 1; yours get the fade as `alpha`.
+    virtual bool fades_with_style() const { return false; }
 
     std::string id, name;
     Var<bool> enabled;
@@ -2789,6 +2816,7 @@ public:
     void push(float v);
     ImVec2 draw(ImDrawList* dl, ImVec2 pos, float alpha) override;
     ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;
+    bool fades_with_style() const override { return true; }
 
     std::string title, unit;            // translated by the keys "settings.overlays.<id>" and "...<id>.unit"
     std::string title_src, unit_src;    // as given in code
@@ -2820,6 +2848,9 @@ void watermark_ping(std::function<float()> fn);
 // ---------------------------------------------------------------------------------------------
 // Configs - a core feature. Compact binary: only values changed from their defaults are stored,
 // each under a 21-bit hash of its path. The first byte is the format version.
+// Values are matched by path ("aim.general.fov"): renaming an id, or changing a setting's type,
+// makes saved values for it fall back to the default (a type change is reported on stderr).
+// Settings that are added or removed are fine both ways.
 // ---------------------------------------------------------------------------------------------
 namespace config {
 struct Info { std::string name; int64_t modified = 0; size_t bytes = 0; };
@@ -2903,11 +2934,14 @@ struct Value {
     Kind kind = Kind::Bool;
     bool b = false; int i = 0; float f = 0.f; ImVec4 c; Keybind k; uint64_t m = 0; std::string s; ImVec2 v;
     std::vector<std::string> l;
+    Curve cv = Curve(std::initializer_list<ImVec2>{});   // empty: only curve values fill it (no allocation for the rest)
     void* ptr();
 };
 bool same_value(const Value& a, const Value& b);
 std::string value_to_text(const Value& v);
 bool value_from_text(Kind kind, const char* text, Value& out);
+// sorted, inside the unit square, ends at x = 0 and 1, points at least 0.01 apart, at most kMaxPoints
+void normalize_curve(Curve& c);
 
 // A user-defined "key -> value" bind on a setting (hold Alt: FOV = 10, press K: next option).
 enum VbAction : uint8_t { VB_Hold = 0, VB_Toggle = 1, VB_Cycle = 2 };
@@ -3015,9 +3049,14 @@ struct Item {
     char edit_buf[32] = {};
     int handle = 0;             // range slider / curve: which knob is dragged
     float last_h = 24.f;        // custom items: measured height
-    std::string add_buf;        // list editor: new entry
-    int drag_row = -1;          // list editor: row being dragged
-    float drag_y = 0.f;
+    // list editor (runtime): rows animate in, out and between places by entry
+    struct ListRow { std::string key; int dup = 0; float y = 0.f, t = 0.f, lift = 0.f, order = 0.f; bool alive = true; };
+    std::string add_buf;        // new entry
+    std::vector<ListRow> list_rows;
+    bool list_init = false;
+    float list_rows_shown = 1.f; // rows the box is tall enough for (eased)
+    int drag_row = -1;          // entry being dragged
+    float drag_grab = 0.f;      // where in the row it was grabbed
     float refresh_age = 1e9f;
 };
 
@@ -3034,8 +3073,30 @@ Palette palette_default(bool dark);
 Theme make_theme(const Palette& p, bool dark, ImVec4 accent, bool high_contrast);
 Theme lerp(const Theme& a, const Theme& b, float t);
 
-// Every colour goes through col(): it applies the current style alpha (menu fade, BeginDisabled).
-inline ImU32 col(const ImVec4& c, float a = 1.f) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, c.w * a * ImGui::GetStyle().Alpha)); }
+// Fades go through push_fade(): it multiplies the style alpha (so ImGui's own widgets fade too) and
+// records the fade, so col() can tell it apart from BeginDisabled's dimming.
+//
+// A panel (the menu, a popup, a card overlay, a toast, a tooltip) fades in two stages with
+// push_panel_fade(): its base (background, sidebar, card fill, shadow, drawn with panel_col) fades
+// on its own over the first half, and everything on it fades over the second half, while the base
+// is solid. Fading every layer at once can't look uniform with ordinary blending: each layer drawn
+// translucently over the ones below ends up more opaque than the last (window 30%, card on it 51%,
+// control on that 66%), so the parts of a panel come apart. Pop either kind with pop_fade().
+void push_fade(float f);
+void push_panel_fade(float f);
+void pop_fade();
+// a panel's base colour: follows the panel's base fade instead of its content fade
+ImU32 panel_col(const ImVec4& c, float a = 1.f);
+// The alpha factor colour c gets from the current style alpha. During a fade, colours that stand
+// out from the background (white text on a dark card) fade faster than colours close to it (the
+// card itself): with plain alpha the text would linger after its card has visually gone, so a
+// fading panel would come apart instead of fading as one piece.
+float style_alpha_for(const ImVec4& c);
+// ImGui draws its own text (input fields) with plain alpha: this pushes Text and TextDisabled
+// adjusted to fade like col() does. Pop with ImGui::PopStyleColor(2).
+void push_text_colors(ImVec4 text, ImVec4 hint);
+// Every colour goes through col(): it applies the current style alpha (fades, BeginDisabled).
+inline ImU32 col(const ImVec4& c, float a = 1.f) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, c.w * a * style_alpha_for(c))); }
 inline ImVec4 mix(const ImVec4& a, const ImVec4& b, float t) { return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t); }
 inline ImVec4 with_alpha(ImVec4 c, float a) { c.w = a; return c; }
 inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -3060,6 +3121,7 @@ public:
 };
 class Watermark : public Overlay {
 public:
+    bool fades_with_style() const override { return true; }
     ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
 };
 // Rows that fade and slide in and out by key instead of popping (keybind list, spectators).
@@ -3074,6 +3136,7 @@ struct RowAnim {
 struct BindRow { std::string key, label, chip; bool on = false; };
 class KeybindList : public Overlay {
 public:
+    bool fades_with_style() const override { return true; }
     RowAnim anim;
     std::unordered_map<std::string, BindRow> last;   // rows keep their text while fading out
     ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
@@ -3081,6 +3144,7 @@ public:
 };
 class SpectatorList : public Overlay {
 public:
+    bool fades_with_style() const override { return true; }
     std::function<std::vector<Spectator>()> fn;
     RowAnim anim;
     std::unordered_map<std::string, Spectator> last;   // rows keep their text while fading out
@@ -3137,13 +3201,14 @@ struct Context {
     float tip_t = 0.f;
     int tip_frame = -1;
     std::string tip_text;
+    bool tip_keep = false;          // this frame's tooltip stays up while a button is held
     int right_consumed_frame = -1;   // a widget used this frame's right click (keybind mode menu)
     // profile
     std::string user_name, user_status;
     Text user_status_text;          // when set (key non-empty), shown instead of user_status
     std::unordered_map<std::string, std::string> app_strings;   // keys seen by tr() / text(), for the template
     ImTextureID avatar = ImTextureID_Invalid;
-    Var<ImVec2> menu_size;
+    Var<ImVec2> menu_size;         // fraction of the display x10000 per axis, (-1,-1) = Options::size
     Var<ImVec2> menu_pos;          // fraction of the free space x10000, (-1,-1) = centred
     bool search_open = false;     // compact topbar: field expanded over the subtabs
     bool search_focus = false;    // focus the field next frame
@@ -3206,12 +3271,16 @@ struct Context {
     float sub_slide = 1.f;
     bool menu_moving = false;
     int resize_axes = 0;
+    ImVec2 resize_px;              // menu size in pixels while it's being resized
     const void* last_page = nullptr;
     std::unordered_map<const char*, const char*> ui_cache;   // ui(): by key address
     int ui_cache_gen = -1;
     ImGuiID toast_counter = 0;
     bool fonts_loaded = false;
     bool in_widget = false;    // inside draw_item: value changes there are the user's edits
+    float fade = 1.f;          // product of the active fade factors (content)
+    float panel = 1.f;         // alpha of the innermost panel's base
+    std::vector<ImVec2> fade_stack;   // (fade, panel) to restore
 
     // built-in settings
     Var<bool> dark;
@@ -3317,8 +3386,10 @@ void gradient_pill(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::function<ImVec
 void draw_check(ImDrawList* dl, ImVec2 a, float size, float t, ImU32 c, float thickness = 2.f);
 // scale every vertex (and clip rect) added since vtx0 / cmd0 about a centre
 void scale_verts(ImDrawList* dl, int vtx0, ImVec2 center, float s, bool clips);
-// unified tooltip: call every frame the target is hovered; shows after a short delay, fades in
-void tip(bool hovered, const void* key, const char* text);
+// unified tooltip: call every frame the target is hovered; shows after a short delay, fades in.
+// It hides while a mouse button is down, unless keep_on_click (clicking the target does nothing,
+// e.g. a disabled row explaining why)
+void tip(bool hovered, const void* key, const char* text, bool keep_on_click = false);
 void tips_frame();
 // initials disc (profile, spectators)
 void initials_disc(ImDrawList* dl, ImVec2 center, float r, const std::string& name, ImVec4 bg, ImVec4 fg, float alpha);
@@ -3390,6 +3461,9 @@ void apply_palettes_to_theme();
 
 // i18n.cpp
 const char* ui(const char* key);   // built-in UI string by key ("ui.search")
+// The key ImGui's Ctrl shortcuts use, by name: Cmd on macOS (ConfigMacOSXBehaviors), Ctrl elsewhere
+bool mac_keys();
+const char* shortcut_mod();
 void apply_language();
 std::string tr_key_for(Group* g, const std::string& text);
 std::string language_display_name(const std::string& path);
@@ -14121,6 +14195,7 @@ void* Value::ptr() {
     case Kind::Text: return &s;
     case Kind::Vec2: return &v;
     case Kind::List: return &l;
+    case Kind::Curve: return &cv;
     }
     return nullptr;
 }
@@ -14139,6 +14214,7 @@ static bool equal_at(Kind kind, const void* p, const Value& v) {
     case Kind::Text: return *(const std::string*)p == v.s;
     case Kind::Vec2: { const ImVec2& q = *(const ImVec2*)p; return q.x == v.v.x && q.y == v.v.y; }
     case Kind::List: return *(const std::vector<std::string>*)p == v.l;
+    case Kind::Curve: return *(const Curve*)p == v.cv;
     }
     return true;
 }
@@ -14194,6 +14270,11 @@ std::string value_to_text(const Value& v) {
     case Kind::Text: return v.s;
     case Kind::Vec2: snprintf(b, sizeof b, "%g,%g", v.v.x, v.v.y); return b;
     case Kind::List: { std::string r; for (size_t i = 0; i < v.l.size(); i++) { if (i) r += '\n'; r += v.l[i]; } return r; }
+    case Kind::Curve: {   // "0,0; 0.3,0.6; 1,1"
+        std::string r;
+        for (const ImVec2& p : v.cv.points) { snprintf(b, sizeof b, "%s%g,%g", r.empty() ? "" : "; ", p.x, p.y); r += b; }
+        return r;
+    }
     }
     return {};
 }
@@ -14224,6 +14305,22 @@ bool value_from_text(Kind kind, const char* t, Value& out) {
     }
     case Kind::Text: out.s = t; return true;
     case Kind::Vec2: return sscanf(t, "%f,%f", &out.v.x, &out.v.y) == 2;
+    case Kind::Curve: {
+        Curve c;
+        c.points.clear();
+        for (const char* p = t; *p;) {
+            float x, y;
+            int n = 0;
+            if (sscanf(p, " %f , %f%n", &x, &y, &n) != 2) return false;
+            c.points.push_back(ImVec2(x, y));
+            p += n;
+            while (*p == ' ' || *p == ';' || *p == '\n') p++;
+        }
+        if (c.points.size() < 2) return false;
+        normalize_curve(c);
+        out.cv = c;
+        return true;
+    }
     case Kind::List: {
         out.l.clear();
         std::string cur;
@@ -14262,6 +14359,7 @@ Value get_value(Setting* s) {
     case Kind::Text: v.s = *(std::string*)p; break;
     case Kind::Vec2: v.v = *(ImVec2*)p; break;
     case Kind::List: v.l = *(std::vector<std::string>*)p; break;
+    case Kind::Curve: v.cv = *(Curve*)p; break;
     }
     return v;
 }
@@ -14279,6 +14377,7 @@ void set_value(Setting* s, const Value& v) {
     case Kind::Text: *(std::string*)p = v.s; break;
     case Kind::Vec2: *(ImVec2*)p = v.v; break;
     case Kind::List: *(std::vector<std::string>*)p = v.l; break;
+    case Kind::Curve: *(Curve*)p = v.cv; break;
     }
 }
 
@@ -14433,6 +14532,78 @@ float bezier(ImVec4 cv, float x) {
         t = (lo + hi) * 0.5f;
     }
     return by(t);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Curves
+// ---------------------------------------------------------------------------------------------
+void normalize_curve(Curve& c) {
+    std::vector<ImVec2>& p = c.points;
+    p.erase(std::remove_if(p.begin(), p.end(), [](const ImVec2& q) { return !std::isfinite(q.x) || !std::isfinite(q.y); }), p.end());
+    for (ImVec2& q : p) q = ImVec2(saturate(q.x), saturate(q.y));
+    std::stable_sort(p.begin(), p.end(), [](const ImVec2& a, const ImVec2& b) { return a.x < b.x; });
+    if (p.size() < 2) { c = Curve(); return; }
+    p.front().x = 0.f;
+    p.back().x = 1.f;
+    // keep points apart (the ends always stay)
+    const float gap = 0.01f - 1e-4f;   // the editor keeps points 0.01 apart; float rounding lands just under
+    for (size_t i = 1; i + 1 < p.size();) {
+        if (p[i].x - p[i - 1].x < gap || p.back().x - p[i].x < gap) p.erase(p.begin() + (long)i);
+        else i++;
+    }
+    while ((int)p.size() > Curve::kMaxPoints) p.erase(p.end() - 2);
+}
+
+Curve Curve::from_bezier(ImVec4 cv, int inner) {
+    Curve c;
+    c.points.clear();
+    int n = std::max(0, std::min(inner, kMaxPoints - 2));
+    for (int i = 0; i <= n + 1; i++) {
+        float x = (float)i / (float)(n + 1);
+        c.points.push_back(ImVec2(std::round(x * 100.f) / 100.f, std::round(bezier(cv, x) * 100.f) / 100.f));
+    }
+    normalize_curve(c);
+    return c;
+}
+
+// Monotone cubic Hermite interpolation (Fritsch-Carlson): smooth, passes through every point, and
+// never overshoots them, so a curve between 0 and 1 stays between 0 and 1.
+float Curve::eval(float x) const {
+    const std::vector<ImVec2>& p = points;
+    if (p.empty()) return saturate(x);
+    if (p.size() == 1) return p[0].y;
+    x = saturate(x);
+    if (x <= p.front().x) return p.front().y;
+    if (x >= p.back().x) return p.back().y;
+    size_t n = p.size();
+    size_t k = 0;
+    while (k + 2 < n && x > p[k + 1].x) k++;
+    auto secant = [&](size_t i) { float dx = p[i + 1].x - p[i].x; return dx > 1e-6f ? (p[i + 1].y - p[i].y) / dx : 0.f; };
+    auto tangent = [&](size_t i) {
+        if (i == 0) return secant(0);
+        if (i == n - 1) return secant(n - 2);
+        float a = secant(i - 1), b = secant(i);
+        if (a * b <= 0.f) return 0.f;   // a peak or a flat: level out, no overshoot
+        // harmonic mean of the neighbouring slopes (weighted by spacing): stays monotone
+        float h0 = p[i].x - p[i - 1].x, h1 = p[i + 1].x - p[i].x;
+        float w1 = 2.f * h1 + h0, w2 = h1 + 2.f * h0;
+        return (w1 + w2) / (w1 / a + w2 / b);
+    };
+    float h = p[k + 1].x - p[k].x;
+    if (h <= 1e-6f) return p[k + 1].y;
+    float d = secant(k), m0 = tangent(k), m1 = tangent(k + 1);
+    if (d == 0.f) { m0 = m1 = 0.f; }
+    else {   // keep each segment inside its endpoints
+        float a = m0 / d, b = m1 / d;
+        if (a < 0.f) m0 = 0.f;
+        if (b < 0.f) m1 = 0.f;
+        float s = a * a + b * b;
+        if (s > 9.f) { float t = 3.f / std::sqrt(s); m0 = t * a * d; m1 = t * b * d; }
+    }
+    float t = (x - p[k].x) / h, t2 = t * t, t3 = t2 * t;
+    float y = (2.f * t3 - 3.f * t2 + 1.f) * p[k].y + (t3 - 2.f * t2 + t) * h * m0 + (-2.f * t3 + 3.f * t2) * p[k + 1].y + (t3 - t2) * h * m1;
+    float lo = std::min(p[k].y, p[k + 1].y), hi = std::max(p[k].y, p[k + 1].y);
+    return clampf(y, lo, hi);
 }
 
 namespace detail {
@@ -14598,6 +14769,62 @@ static void push_style() {
 static void pop_style() { ImGui::PopStyleVar(10); ImGui::PopStyleColor(16); }
 
 // ---------------------------------------------------------------------------------------------
+// Fades
+// ---------------------------------------------------------------------------------------------
+void push_fade(float f) {
+    Context& c = ctx();
+    f = saturate(f);
+    c.fade_stack.push_back(ImVec2(c.fade, c.panel));
+    c.fade *= f;
+    c.panel *= f;
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * f);
+}
+
+void push_panel_fade(float f) {
+    Context& c = ctx();
+    f = saturate(f);
+    float base = saturate(f * 2.f), content = saturate(f * 2.f - 1.f);
+    c.fade_stack.push_back(ImVec2(c.fade, c.panel));
+    c.panel = c.fade * base;
+    c.fade *= content;
+    // ImGui skips a window whose style alpha is 0, base and all: keep it a hair above. Tessera's own
+    // content still draws at 0 (style_alpha_for follows c.fade, not the style alpha)
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(ImGui::GetStyle().Alpha * content, base > 0.f ? 0.001f : 0.f));
+}
+
+void pop_fade() {
+    Context& c = ctx();
+    ImGui::PopStyleVar();
+    if (!c.fade_stack.empty()) { c.fade = c.fade_stack.back().x; c.panel = c.fade_stack.back().y; c.fade_stack.pop_back(); }
+}
+
+ImU32 panel_col(const ImVec4& v, float a) {
+    Context& c = ctx();
+    float rest = c.fade > 0.0001f ? std::min(1.f, ImGui::GetStyle().Alpha / c.fade) : 1.f;   // BeginDisabled and the like
+    return ImGui::ColorConvertFloat4ToU32(ImVec4(v.x, v.y, v.z, v.w * a * rest * c.panel));
+}
+
+float style_alpha_for(const ImVec4& col_) {
+    float sa = ImGui::GetStyle().Alpha;
+    if (!g_ctx) return sa;
+    float f = g_ctx->fade;
+    if (f >= 0.999f) return sa;
+    if (f <= 0.0001f) return 0.f;
+    float rest = std::min(1.f, sa / f);   // dimming that isn't a fade (BeginDisabled) stays linear
+    // contrast with the page background, weighted by the colour's own opacity
+    auto lum = [](const ImVec4& v) { return 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z; };
+    float d = std::fabs(lum(col_) - lum(g_ctx->theme.bg)) * saturate(col_.w);
+    return rest * std::pow(f, 1.f + 2.f * d);
+}
+
+void push_text_colors(ImVec4 text, ImVec4 hint) {
+    float sa = ImGui::GetStyle().Alpha;
+    auto adj = [sa](ImVec4 c) { if (sa > 0.0001f) c.w *= style_alpha_for(c) / sa; return c; };   // ImGui multiplies by sa itself
+    ImGui::PushStyleColor(ImGuiCol_Text, adj(text));
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled, adj(hint));
+}
+
+// ---------------------------------------------------------------------------------------------
 // Animation
 // ---------------------------------------------------------------------------------------------
 float anim_k(float speed) {
@@ -14757,8 +14984,12 @@ Ref<std::vector<std::string>> Group::list(std::string_view id, std::string_view 
     r.item()->hint = std::move(hint);
     return r;
 }
-Ref<ImVec4> Group::curve(std::string_view id, std::string_view label, ImVec4 def) {
-    return make_ref<ImVec4>(this, IT_Curve, id, label, def);
+Ref<Curve> Group::curve(std::string_view id, std::string_view label, Curve def) {
+    normalize_curve(def);
+    return make_ref<Curve>(this, IT_Curve, id, label, def);
+}
+Ref<Curve> Group::curve(std::string_view id, std::string_view label, ImVec4 bezier_def) {
+    return curve(id, label, Curve::from_bezier(bezier_def));
 }
 Ref<bool> Group::header_toggle(std::string_view id, bool def) {
     header_ = make_setting(path(id), Kind::Bool);
@@ -15013,15 +15244,15 @@ void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha
     for (int i = layers; i >= 1; i--) {
         float e = (float)i * 2.2_dp * spread;
         float k = 1.f - (float)i / (float)(layers + 1);
-        dl->AddRectFilled(a - ImVec2(e, e - 6_dp * spread), b + ImVec2(e, e + 6_dp * spread), col(t.shadow, alpha * k * k * 0.16f), rounding + e);
+        dl->AddRectFilled(a - ImVec2(e, e - 6_dp * spread), b + ImVec2(e, e + 6_dp * spread), panel_col(t.shadow, alpha * k * k * 0.16f), rounding + e);
     }
 }
 
 void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) {
     const Theme& t = ctx().theme;
     draw_shadow(dl, a, b, rounding, alpha * 0.7f, 0.5f);
-    dl->AddRectFilled(a, b, col(mix(t.surface, t.raised, *ctx().dark ? 0.35f : 0.f), alpha), rounding);
-    dl->AddRect(a, b, col(t.border, alpha), rounding);
+    dl->AddRectFilled(a, b, panel_col(mix(t.surface, t.raised, *ctx().dark ? 0.35f : 0.f), alpha), rounding);
+    dl->AddRect(a, b, panel_col(t.border, alpha), rounding);
 }
 
 // Sutherland-Hodgman: clip a convex polygon against a convex polygon.
@@ -15087,7 +15318,6 @@ void gradient_rect(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, ImVec2 p0
 void gradient_pill(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::function<ImVec4(float)>& fn, int columns) {
     float r = (b.y - a.y) * 0.5f, cy = (a.y + b.y) * 0.5f, w = b.x - a.x;
     const float fringe = 1.f / std::max(1.f, ImGui::GetIO().DisplayFramebufferScale.y);
-    float sa = ImGui::GetStyle().Alpha;
     ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
     // columns: the round caps are sampled by angle (dense where the edge curves), the body evenly
     std::vector<float> xs;
@@ -15103,7 +15333,7 @@ void gradient_pill(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::function<ImVec
         float dx = x < a.x + r ? a.x + r - x : (x > b.x - r ? x - (b.x - r) : 0.f);
         float hh = std::sqrt(std::max(0.f, r * r - dx * dx));
         ImVec4 c = fn(saturate((x - a.x) / w));
-        c.w *= sa;
+        c.w *= style_alpha_for(c);
         ImU32 ci = ImGui::ColorConvertFloat4ToU32(c), co = ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 0.f));
         float f = fringe * 0.5f;
         dl->PrimWriteVtx(ImVec2(x, cy - hh - f), uv, co);
@@ -15257,17 +15487,19 @@ void highlight_matches(ImDrawList* dl, ImFont* f, float size, const Box& tb, con
 // ---------------------------------------------------------------------------------------------
 // Tooltips: one style for every hint, a short delay, a quick fade
 // ---------------------------------------------------------------------------------------------
-void tip(bool hovered, const void* key, const char* text) {
+void tip(bool hovered, const void* key, const char* text, bool keep_on_click) {
     if (!hovered || !text || !*text) return;
     Context& c = ctx();
     if (key != c.tip_key) { c.tip_key = key; c.tip_t = 0.f; }
     c.tip_text = text;
     c.tip_frame = ImGui::GetFrameCount();
+    c.tip_keep = keep_on_click;
 }
 
 void tips_frame() {
     Context& c = ctx();
-    if (c.tip_frame != ImGui::GetFrameCount() || ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+    bool pressed = ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right);
+    if (c.tip_frame != ImGui::GetFrameCount() || (pressed && !c.tip_keep)) {
         c.tip_t = 0.f;
         c.tip_key = nullptr;
         return;
@@ -15285,8 +15517,10 @@ void tips_frame() {
     if (p.x + size.x > disp.x - 8_dp) p.x = disp.x - 8_dp - size.x;
     if (p.y + size.y > disp.y - 8_dp) p.y = m.y - 10_dp - size.y;
     p = ImVec2(std::floor(p.x), std::floor(p.y));
-    draw_card(dl, p, p + size, a, 8_dp);
-    add_text(dl, c.body, fs, p + ImVec2(10_dp, 7_dp), col(t.text, a * a), c.tip_text.c_str(), nullptr, wrap);
+    push_panel_fade(a);
+    draw_card(dl, p, p + size, 1.f, 8_dp);
+    add_text(dl, c.body, fs, p + ImVec2(10_dp, 7_dp), col(t.text), c.tip_text.c_str(), nullptr, wrap);
+    pop_fade();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -15892,7 +16126,9 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
     // --- search: a field when there's room, otherwise an icon that expands while in use --------
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) { c.search_open = true; c.search_focus = true; }
     if (!search_field && !searching) {
-        if (icon_button("##search_btn", ImVec2(limit - bs, tb.y), bs, TS_ICON_SEARCH, ui("ui.search_hint"))) { c.search_open = true; c.search_focus = true; }
+        char hint[64];
+        snprintf(hint, sizeof hint, ui("ui.search_hint"), shortcut_mod());
+        if (icon_button("##search_btn", ImVec2(limit - bs, tb.y), bs, TS_ICON_SEARCH, hint)) { c.search_open = true; c.search_focus = true; }
     } else {
         float left = expanded_search ? x0 : (show_subs ? subs_end + 12_dp : x);
         float sw = std::round(std::max(std::min(expanded_search ? 420_dp : 240_dp, limit - left), 60_dp));
@@ -15907,9 +16143,9 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         ImGui::SetCursorScreenPos(ImVec2(sa.x + 28_dp, text_top_for(c.body, c.fs, sa.y + bs * 0.5f) - 7_dp));   // cap-centred
         ImGui::SetNextItemWidth(std::max(10.f, sw - (c.search[0] ? 58_dp : 36_dp)));
         if (c.search_focus) { ImGui::SetKeyboardFocusHere(); c.search_focus = false; }
-        ImGui::PushStyleColor(ImGuiCol_TextDisabled, t.faint);
+        push_text_colors(t.text, t.faint);
         ImGui::InputTextWithHint("##search", ui("ui.search_placeholder"), c.search, sizeof c.search);
-        ImGui::PopStyleColor();
+        ImGui::PopStyleColor(2);
         bool active = ImGui::IsItemActive();
         if (active && ImGui::IsKeyPressed(ImGuiKey_Escape)) c.search[0] = 0;
         // keyboard: arrows pick a result, Enter opens its page
@@ -15923,12 +16159,21 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         }
         if (!active && !ImGui::IsItemActivated() && !c.search[0]) c.search_open = false;
         if (!c.search[0] && !focused) {   // shortcut hint, when it fits beside the placeholder
-            const char* k = "Ctrl F";
-            ImVec2 ks = text_size(c.body, c.fs - 3_dp, k);
-            ImVec2 ka(sa.x + sw - ks.x - 18_dp, sa.y + 8_dp), kb(sa.x + sw - 7_dp, sa.y + bs - 8_dp);
+            // macOS: the command symbol (a Lucide icon; Inter's subset has no U+2318) then F, as the
+            // system writes shortcuts. Elsewhere: "Ctrl F"
+            const float kfs = c.fs - 3_dp;
+            char k[32];
+            if (mac_keys()) snprintf(k, sizeof k, "F");
+            else snprintf(k, sizeof k, "%s F", shortcut_mod());
+            const float icon_w = mac_keys() ? 11_dp + 2_dp : 0.f;
+            float kw = icon_w + text_w(c.body, kfs, k);
+            ImVec2 ka(sa.x + sw - kw - 18_dp, sa.y + 8_dp), kb(sa.x + sw - 7_dp, sa.y + bs - 8_dp);
             if (ka.x > sa.x + 36_dp + text_w(c.body, c.fs, ui("ui.search_placeholder")) + 8_dp) {
                 dl->AddRectFilled(ka, kb, col(t.hover), 5_dp);
-                text_in(dl, c.body, c.fs - 3_dp, Box(ka, kb), col(t.muted), k, AlignCenter);
+                Box kbox = Box(ka, kb);
+                Box inner = Box::at(ImVec2(std::round(kbox.center().x - kw * 0.5f), ka.y), ImVec2(kw, kb.y - ka.y));
+                if (mac_keys()) icon_in(dl, inner.take_left(11_dp, 2_dp), 11_dp, col(t.muted), TS_ICON_COMMAND);
+                text_in(dl, c.body, kfs, inner, col(t.muted), k);
             }
         }
         if (c.search[0]) {
@@ -15964,16 +16209,21 @@ static void draw_menu() {
     c.open_t += (target - c.open_t) * anim_k(16.f);
     if (std::fabs(target - c.open_t) < 0.002f) c.open_t = target;
     if (c.open_t <= 0.f) return;
-    // while an overlay is being dragged the menu steps back so the grid is visible
-    float drag_fade = anim(ImHashStr("tessera_drag_fade"), c.dragging ? 1.f : 0.f, 12.f);
+    // while an overlay is being dragged the menu gets out of the way so the grid is visible
+    // driven by the grid's own fade (overlays_frame runs first), so one fades out as the other fades in
+    float drag_fade = ease_out(c.grid_t);
     float e = ease_out(c.open_t);
-    float a = e * (1.f - 0.7f * drag_fade);
+    float a = e * (1.f - drag_fade);   // dragging an overlay: the menu fades out of the way, and back in on release
 
     c.sidebar_t = anim(ImHashStr("tessera_sidebar"), *c.sidebar_collapsed ? 1.f : 0.f, 14.f);
     const float sw = std::round(210_dp + (68_dp - 210_dp) * c.sidebar_t);
 
-    ImVec2 size = *c.menu_size;
-    size = ImVec2(std::round(std::max(size.x, 620.f) * c.scale), std::round(std::max(size.y, 440.f) * c.scale));
+    // size: a fraction of the display, so the menu keeps its proportions at any resolution
+    // (never smaller than what its layout needs at the current scale)
+    const ImVec2 min_px(std::round(620.f * c.scale), std::round(440.f * c.scale));
+    ImVec2 ext = *c.menu_size;
+    ImVec2 size = ext.x < 0.f ? c.opt.size * c.scale : ImVec2(ext.x / 10000.f * io.DisplaySize.x, ext.y / 10000.f * io.DisplaySize.y);
+    size = ImVec2(std::round(std::max(size.x, min_px.x)), std::round(std::max(size.y, min_px.y)));
     size.x = std::min(size.x, io.DisplaySize.x);
     size.y = std::min(size.y, io.DisplaySize.y);
     ImGui::SetNextWindowSize(size, ImGuiCond_Always);
@@ -15993,7 +16243,7 @@ static void draw_menu() {
         ImVec2 want = n.x < 0.f ? room * 0.5f : ImVec2(n.x / 10000.f * room.x, n.y / 10000.f * room.y);
         ImGui::SetNextWindowPos(ImVec2(std::round(want.x), std::round(want.y)), ImGuiCond_Always);
     }
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, a);
+    push_panel_fade(a);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings;
     if (!c.open || c.dragging) flags |= ImGuiWindowFlags_NoInputs;
@@ -16010,10 +16260,11 @@ static void draw_menu() {
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
     int dl_vtx0 = dl->VtxBuffer.Size, bg_vtx0 = bg->VtxBuffer.Size;
 
-    draw_shadow(bg, wp, wp + ws, 12_dp, 1.f);   // col() already applies the fade
-    dl->AddRectFilled(wp, wp + ws, col(t.bg), 12_dp);
-    dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), col(t.sidebar), 12_dp, TS_ROUND_LEFT);
-    dl->AddLine(ImVec2(wp.x + sw - 0.5f, wp.y), ImVec2(wp.x + sw - 0.5f, wp.y + ws.y), col(t.border));
+    // the base: shadow, page and sidebar side by side (never stacked, so it fades evenly) and the edges
+    draw_shadow(bg, wp, wp + ws, 12_dp, 1.f);
+    dl->AddRectFilled(ImVec2(wp.x + sw, wp.y), wp + ws, panel_col(t.bg), 12_dp, TS_ROUND_RIGHT);
+    dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), panel_col(t.sidebar), 12_dp, TS_ROUND_LEFT);
+    dl->AddLine(ImVec2(wp.x + sw - 0.5f, wp.y), ImVec2(wp.x + sw - 0.5f, wp.y + ws.y), panel_col(t.border));
 
     draw_sidebar(dl, wp, ws, sw);
     ImVec2 ca(wp.x + sw, wp.y);
@@ -16042,16 +16293,19 @@ static void draw_menu() {
             ImGui::SetActiveID(rid, ImGui::GetCurrentWindow());   // nothing else (or window moving) takes the press
             axes = hover;
             active = true;
+            c.resize_px = ws;
         }
         if (active) {
             ImGui::KeepAliveID(rid);   // no widget owns this id, so keep it from being cleared
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                ImVec2 ns = *c.menu_size;
-                if (axes & 1) ns.x += io.MouseDelta.x / c.scale;
-                if (axes & 2) ns.y += io.MouseDelta.y / c.scale;
-                *c.menu_size = ImVec2(std::max(620.f, ns.x), std::max(440.f, ns.y));
+                ImVec2& ns = c.resize_px;   // unrounded, so slow drags add up
+                if (axes & 1) ns.x += io.MouseDelta.x;
+                if (axes & 2) ns.y += io.MouseDelta.y;
+                ImVec2 disp(std::max(1.f, io.DisplaySize.x), std::max(1.f, io.DisplaySize.y));
+                ns = ImVec2(clampf(ns.x, min_px.x, disp.x), clampf(ns.y, min_px.y, disp.y));
+                *c.menu_size = ImVec2(ns.x / disp.x * 10000.f, ns.y / disp.y * 10000.f);
                 // the top-left corner stays put: re-express the position against the new free space
-                ImVec2 nroom(std::max(0.f, io.DisplaySize.x - c.menu_size->x * c.scale), std::max(0.f, io.DisplaySize.y - c.menu_size->y * c.scale));
+                ImVec2 nroom(std::max(0.f, disp.x - ns.x), std::max(0.f, disp.y - ns.y));
                 *c.menu_pos = ImVec2(nroom.x > 0.f ? std::round(saturate(wp.x / nroom.x) * 10000.f) : 0.f, nroom.y > 0.f ? std::round(saturate(wp.y / nroom.y) * 10000.f) : 0.f);
             } else {
                 ImGui::ClearActiveID();
@@ -16082,7 +16336,7 @@ static void draw_menu() {
 
     ImGui::SetCursorScreenPos(ImVec2(ca.x, wp.y + 62_dp));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20_dp, 18_dp));
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, a * (0.25f + 0.75f * ease_out(pt)));
+    push_fade(0.25f + 0.75f * ease_out(pt));   // the page fades in when it changes
     // the content stops short of the right and bottom edges, leaving them to the resize handles
     ImGui::BeginChild("##content", ImVec2(cw - 8_dp, ws.y - 62_dp - 6_dp), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground);
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(motion((1.f - ease_out(pt)) * 6_dp)));
@@ -16090,7 +16344,8 @@ static void draw_menu() {
     ImGui::Dummy(ImVec2(1, 4_dp));
     float sy = ImGui::GetScrollY(), smax = ImGui::GetScrollMaxY();
     ImGui::EndChild();
-    ImGui::PopStyleVar(2);
+    pop_fade();
+    ImGui::PopStyleVar();
 
     // soft edges when the page scrolls
     ImVec2 c0(ca.x + 1.f, wp.y + 62_dp), c1(ca.x + cw - 8_dp, wp.y + ws.y - 1.f);
@@ -16099,7 +16354,7 @@ static void draw_menu() {
     if (top_a > 0.f) dl->AddRectFilledMultiColor(c0, ImVec2(c1.x, c0.y + 18_dp), col(t.bg, top_a), col(t.bg, top_a), clear, clear);
     if (bot_a > 0.f) dl->AddRectFilledMultiColor(ImVec2(c0.x, c1.y - 22_dp), c1, clear, clear, col(t.bg, bot_a), col(t.bg, bot_a));
 
-    dl->AddRect(wp, wp + ws, col(t.border), 12_dp);
+    dl->AddRect(wp, wp + ws, panel_col(t.border), 12_dp);
 
     // open / close: the whole window scales up slightly from its centre as it fades in
     float sc = reduced_motion() ? 1.f : 0.965f + 0.035f * e;
@@ -16110,7 +16365,7 @@ static void draw_menu() {
         scale_window_tree(ImGui::GetCurrentWindow(), ctr, sc);
     }
     ImGui::End();
-    ImGui::PopStyleVar();
+    pop_fade();
 }
 
 void render() {
@@ -16118,9 +16373,18 @@ void render() {
     ImGuiIO& io = ImGui::GetIO();
     c.dt = std::max(io.DeltaTime, 1e-5f);
     c.time += c.dt;
+    c.fade = c.panel = 1.f;
+    c.fade_stack.clear();
     // scale changes apply once the mouse is released, so a slider doesn't move under the cursor
     float want = clampf(*c.scale_pct / 100.f, 0.75f, 2.f);
-    if (want != c.scale && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { c.scale = want; popups_close_all(); }
+    if (want != c.scale && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        // the menu grows and shrinks with the interface, keeping its share of the screen per scale step.
+        // Not on the first frame: that just adopts the saved scale, which the saved size was made at
+        ImVec2 ext = *c.menu_size;
+        if (ext.x > 0.f && !c.first_frame) *c.menu_size = ImVec2(std::min(10000.f, ext.x * want / c.scale), std::min(10000.f, ext.y * want / c.scale));
+        c.scale = want;
+        popups_close_all();
+    }
     g_dp = c.scale;
     c.fs = std::round(c.opt.font_size * c.scale * 2.f) * 0.5f;
     if (c.first_frame) { c.first_frame = false; config_first_frame(); history_init(); }
@@ -16205,7 +16469,15 @@ void label_text(ImDrawList* dl, Item& it, ImVec2 p, float h, float hover, float 
     highlight_matches(dl, c.body, c.fs, label, it.label.c_str());
     text_in(dl, c.body, c.fs, label, col(mix(mix(T().text, T().muted, 0.12f), T().text, hover)), it.label.c_str());
     float x = label.max.x, cy = label.center().y;
-    if (!it.tooltip.empty()) { icon_centered(dl, ImVec2(x + 12_dp, cy), c.fs - 1.5_dp, col(mix(T().faint, T().muted, hover)), TS_ICON_INFO); x += 18_dp; }
+    if (!it.tooltip.empty()) {
+        // the info icon explains itself on hover, whatever part of the row normally shows the tooltip
+        ImVec2 ic(x + 12_dp, cy);
+        bool ih = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ic - ImVec2(9_dp, 9_dp), ic + ImVec2(9_dp, 9_dp));
+        bool row_disabled = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;   // its "why" tooltip wins
+        if (ih && !row_disabled) tip(true, &it, it.tooltip.c_str());
+        icon_centered(dl, ic, c.fs - 1.5_dp, col(mix(T().faint, T().muted, ih ? 1.f : hover)), TS_ICON_INFO);
+        x += 18_dp;
+    }
     if (has_binds(it)) {   // this setting has value binds; lit while one is holding a value
         float on = anim(it.uid ^ 0xB1Du, binds_lit(it) ? 1.f : 0.f, 18.f);
         icon_centered(dl, ImVec2(x + 12_dp, cy), c.fs - 2_dp, col(mix(T().faint, T().accent_text, on)), TS_ICON_KEYBOARD);
@@ -16243,7 +16515,7 @@ static void swatch(ImDrawList* dl, ImVec2 a, ImVec2 b, Setting* s, float roundin
     bool gradient = fx.mode == 3;
     ImVec4 c1 = gradient ? detail::live_color(s, 1.f) : c0;
     if (c0.w < 0.999f || c1.w < 0.999f) checker(dl, a, b, rounding, 6_dp);
-    if (gradient) gradient_rect(dl, a, b, rounding, a, ImVec2(b.x, a.y), with_alpha(c0, c0.w * ImGui::GetStyle().Alpha), with_alpha(c1, c1.w * ImGui::GetStyle().Alpha));
+    if (gradient) gradient_rect(dl, a, b, rounding, a, ImVec2(b.x, a.y), with_alpha(c0, c0.w * style_alpha_for(c0)), with_alpha(c1, c1.w * style_alpha_for(c1)));
     else dl->AddRectFilled(a, b, col(c0), rounding);
     dl->AddRect(a, b, col(mix(T().border, T().text, hover * 0.35f)), rounding);
 }
@@ -16290,7 +16562,7 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     pos.x = clampf(pos.x, 4_dp, std::max(4_dp, disp.x - width - 4_dp));
     ImGui::SetNextWindowPos(ImVec2(std::round(pos.x), std::round(pos.y - motion((1.f - e) * 8_dp))));
     ImGui::SetNextWindowSize(ImVec2(width, st.h));
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * e);
+    push_panel_fade(e);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2_dp));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
@@ -16316,8 +16588,8 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     dl->PushClipRectFullScreen();   // the shadow lives outside the window
     draw_shadow(dl, wp, wp + ws, 10_dp, 0.9f, 0.45f);
     dl->PopClipRect();
-    dl->AddRectFilled(wp, wp + ws, col(mix(T().surface, T().raised, *c.dark ? 0.5f : 0.f)), 10_dp);
-    dl->AddRect(wp, wp + ws, col(T().border), 10_dp);
+    dl->AddRectFilled(wp, wp + ws, panel_col(mix(T().surface, T().raised, *c.dark ? 0.5f : 0.f)), 10_dp);
+    dl->AddRect(wp, wp + ws, panel_col(T().border), 10_dp);
     return true;
 }
 
@@ -16330,7 +16602,8 @@ void end_popup_anim() {
         st.h = std::round(h);
     }
     ImGui::End();
-    ImGui::PopStyleVar(3);
+    ImGui::PopStyleVar(2);
+    pop_fade();
     c.current_popup = 0;
 }
 
@@ -16399,8 +16672,9 @@ void key_label(const Keybind& k, char* buf, size_t n) {
     };
     for (auto& p : pretty) if (p.key == k.key) name = p.label;
     // ImGui maps Cmd to ImGuiMod_Ctrl on macOS (and the Ctrl key to ImGuiMod_Super), so name them as pressed
-    bool mac = ImGui::GetIO().ConfigMacOSXBehaviors;
-    const char* ctrl = mac ? "Cmd+" : "Ctrl+";
+    bool mac = mac_keys();
+    char ctrl[24];
+    snprintf(ctrl, sizeof ctrl, "%s+", shortcut_mod());
     const char* super = mac ? "Ctrl+" : "Win+";
     snprintf(buf, n, "%s%s%s%s%s", (k.mods & ImGuiMod_Ctrl) ? ctrl : "", (k.mods & ImGuiMod_Super) ? super : "", (k.mods & ImGuiMod_Shift) ? "Shift+" : "",
              (k.mods & ImGuiMod_Alt) ? (mac ? "Opt+" : "Alt+") : "", name);
@@ -16702,7 +16976,10 @@ static bool picker(Item& it, Setting* s, bool alpha) {
     ImGui::SetCursorScreenPos(ImVec2(fa.x + 2_dp, text_top_for(c.body, c.fs, fa.y + fh * 0.5f) - 7_dp));
     ImGui::SetNextItemWidth(w - 42_dp);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8_dp, 7_dp));
-    if (ImGui::InputText("##hex", hexbuf, sizeof hexbuf, ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_AutoSelectAll)) {
+    push_text_colors(T().text, T().faint);
+    bool hex_edited = ImGui::InputText("##hex", hexbuf, sizeof hexbuf, ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_AutoSelectAll);
+    ImGui::PopStyleColor(2);
+    if (hex_edited) {
         const char* h = hexbuf[0] == '#' ? hexbuf + 1 : hexbuf;
         size_t n = strlen(h);
         if (n == 6 || n == 8) {
@@ -16971,7 +17248,9 @@ static void draw_slider(Item& it, float w) {
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8_dp, epad));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
         if (!was_editing) ImGui::SetKeyboardFocusHere();
+        push_text_colors(T().text, T().faint);
         bool done = ImGui::InputText("##edit", it.edit_buf, sizeof it.edit_buf, ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        ImGui::PopStyleColor(2);
         ImGui::PopStyleVar(2);
         bool cancel = ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape);
         bool lost = was_editing && !ImGui::IsItemActive();
@@ -17161,10 +17440,10 @@ static void draw_input(Item& it, float w) {
     std::string& s = *(std::string*)it.s->ptr();
     ImGui::SetCursorScreenPos(ImVec2(fa.x + 1_dp, text_top_for(c.body, c.fs, fa.y + K_FIELD * 0.5f) - 7_dp));
     ImGui::SetNextItemWidth(fw - 2_dp);
-    ImGui::PushStyleColor(ImGuiCol_TextDisabled, T().faint);
+    push_text_colors(T().text, T().faint);
     if (ImGui::InputTextWithHint("##in", it.hint.c_str(), (char*)s.c_str(), s.capacity() + 1, ImGuiInputTextFlags_CallbackResize, input_resize, &s))
         fire_changed(it.s);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
     tooltip_for(it, ImGui::IsItemHovered());
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, K_FIELD));
@@ -17196,7 +17475,7 @@ void clamp_value(Setting* s, Value& v) {
         if (opt_count() > 0) v.i = std::max(0, std::min(v.i, opt_count() - 1));
         break;
     case IT_Multi: if (opt_count() < 64) v.m &= (1ull << opt_count()) - 1ull; break;
-    case IT_Curve:   // handles stay in the unit square (x must, for the curve to be a function)
+    case IT_Curve: normalize_curve(v.cv); break;
     case IT_Color:
         v.c = ImVec4(saturate(v.c.x), saturate(v.c.y), saturate(v.c.z), saturate(v.c.w));
         break;
@@ -17332,7 +17611,7 @@ void draw_item(Item& it, float w) {
     // disabled rows explain themselves on hover
     if ((disabled || group_off) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(p, p + ImVec2(w, h))) {
         const char* why = group_off ? ui("ui.group_off") : (it.reason.empty() ? nullptr : it.reason.c_str());
-        if (why) tip(true, &it.reason, why);
+        if (why) tip(true, &it.reason, why, true);   // clicking a disabled row does nothing, so the reason stays up
     }
     // a small accent dot right after the label marks values that differ from their defaults
     float ly = label_center_y(it, w);
@@ -17447,81 +17726,141 @@ void draw_segmented(Item& it, float w) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Curve editor: CSS-style cubic bezier, two handles. y is up; values stay within 0..1.
+// Curve editor: points joined by a smooth monotone line. Click empty space to add a point, drag a
+// point to move it, double-click (or hover + Delete) to remove it. The end points only move up and down.
 // ---------------------------------------------------------------------------------------------
 void draw_curve(Item& it, float w) {
     Context& c = ctx();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    ImVec4& cv = *(ImVec4*)it.s->ptr();
-    const float label_h = 20_dp, bh = 132_dp, pad = 12_dp;
-    char val[48];
-    snprintf(val, sizeof val, "%.2f, %.2f, %.2f, %.2f", cv.x, cv.y, cv.z, cv.w);
-    // the numbers show only when they fit beside the label (or while a handle is dragged)
-    float vw = text_w(c.body, c.fs - 2_dp, val);
-    float need = text_w(c.body, c.fs, it.label.c_str()) + 60_dp + (it.badge.empty() ? 0.f : 40_dp) + (it.tooltip.empty() ? 0.f : 18_dp);
-    bool show_val = need + vw <= w || ImGui::GetActiveID() == ImGui::GetID("##curve");
-    label_text(dl, it, p, label_h, 0.f, show_val ? w - vw - 12_dp : w);
-    if (show_val) text_in(dl, c.body, c.fs - 2_dp, Box(ImVec2(p.x + w - vw, p.y), ImVec2(p.x + w, p.y + label_h)), col(T().faint), val, AlignRight);
+    Curve& cv = *(Curve*)it.s->ptr();
+    if (cv.points.size() < 2) normalize_curve(cv);
+    std::vector<ImVec2>& pts = cv.points;
+    const float label_h = 20_dp, bh = 132_dp, pad = 12_dp, grab = 9_dp;
 
     ImVec2 a(p.x, p.y + label_h + 6_dp), b(p.x + w, a.y + bh);
-    dl->AddRectFilled(a, b, col(T().raised), 8_dp);
-    dl->AddRect(a, b, col(T().border), 8_dp);
     ImVec2 ia = a + ImVec2(pad, pad), ib = b - ImVec2(pad, pad);
-    auto map = [&](float x, float y) { return ImVec2(ia.x + (ib.x - ia.x) * x, ib.y - (ib.y - ia.y) * y); };
+    auto map = [&](ImVec2 q) { return ImVec2(ia.x + (ib.x - ia.x) * q.x, ib.y - (ib.y - ia.y) * q.y); };
+    auto unmap = [&](ImVec2 m) {
+        return ImVec2(std::round(saturate((m.x - ia.x) / (ib.x - ia.x)) * 100.f) / 100.f, std::round(saturate((ib.y - m.y) / (ib.y - ia.y)) * 100.f) / 100.f);
+    };
+
+    // interaction
+    ImGui::SetCursorScreenPos(a);
+    ImGui::InvisibleButton("##curve", b - a);
+    bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+    ImVec2 m = ImGui::GetIO().MousePos;
+    int near = -1;
+    float best = grab * grab;
+    for (int i = 0; i < (int)pts.size(); i++) {
+        float d = ImLengthSqr(m - map(pts[i]));
+        if (d <= best) { best = d; near = i; }
+    }
+    bool changed = false;
+    auto removable = [&](int i) { return i > 0 && i < (int)pts.size() - 1; };
+    if (ImGui::IsItemActivated()) {
+        it.handle = near;
+        if (near < 0 && (int)pts.size() < Curve::kMaxPoints) {   // add a point here and start dragging it
+            ImVec2 q = unmap(m);
+            size_t at = 1;
+            while (at < pts.size() - 1 && pts[at].x < q.x) at++;
+            if (q.x - pts[at - 1].x >= 0.01f && pts[at].x - q.x >= 0.01f) {
+                pts.insert(pts.begin() + (long)at, q);
+                it.handle = (int)at;
+                changed = true;
+            }
+        }
+    }
+    if (hov && near >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && removable(near)) {
+        pts.erase(pts.begin() + near);
+        it.handle = -1;
+        near = -1;
+        changed = true;
+    } else if (act && it.handle >= 0 && it.handle < (int)pts.size()) {
+        int i = it.handle;
+        ImVec2 q = unmap(m);
+        if (i == 0) q.x = 0.f;
+        else if (i == (int)pts.size() - 1) q.x = 1.f;
+        else q.x = clampf(q.x, pts[i - 1].x + 0.01f, pts[i + 1].x - 0.01f);   // points keep their order
+        if (q.x != pts[i].x || q.y != pts[i].y) { pts[i] = q; changed = true; }
+    }
+    if (!act) it.handle = -1;
+    if (hov && !act && near >= 0 && removable(near) && !ImGui::GetIO().WantTextInput &&
+        (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
+        pts.erase(pts.begin() + near);
+        near = -1;
+        changed = true;
+    }
+    if (changed) fire_changed(it.s);
+    tip(hov && !act, &it, it.tooltip.empty() ? ui("ui.curve_hint") : it.tooltip.c_str());
+    if (hov || act) ImGui::SetMouseCursor(near >= 0 || it.handle >= 0 ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
+
+    // label row: the point under the cursor (or being dragged) reads out its position
+    int focus = it.handle >= 0 ? it.handle : (hov ? near : -1);
+    char val[48] = "";
+    if (focus >= 0 && focus < (int)pts.size()) snprintf(val, sizeof val, "%.2f, %.2f", pts[focus].x, pts[focus].y);
+    else snprintf(val, sizeof val, "%d", (int)pts.size());
+    float vw = text_w(c.body, c.fs - 2_dp, val);
+    float need = text_w(c.body, c.fs, it.label.c_str()) + 40_dp + (it.badge.empty() ? 0.f : 40_dp) + (it.tooltip.empty() ? 0.f : 18_dp);
+    bool show_val = need + vw <= w || focus >= 0;
+    label_text(dl, it, p, label_h, 0.f, show_val ? w - vw - 12_dp : w);
+    if (show_val) {
+        float inset = focus < 0 ? 6_dp : 0.f;   // the count pill's padding stays inside the row
+        Box vb(ImVec2(p.x + w - vw - inset, p.y), ImVec2(p.x + w - inset, p.y + label_h));
+        if (focus < 0) {   // a point count in a small pill
+            Box pill = vb.inset(-6_dp, 1_dp);
+            dl->AddRectFilled(pill.min, pill.max, col(T().raised), 9_dp);
+        }
+        text_in(dl, c.body, c.fs - 2_dp, vb, col(focus >= 0 ? T().accent_text : T().muted), val, AlignRight);
+    }
+
+    // canvas
+    dl->AddRectFilled(a, b, col(T().raised), 8_dp);
+    dl->AddRect(a, b, col(mix(T().border, T().faint, hov ? 0.4f : 0.f)), 8_dp);
     for (int i = 1; i < 4; i++) {   // quarter grid
         float gx = std::floor(ia.x + (ib.x - ia.x) * i / 4.f) + 0.5f, gy = std::floor(ia.y + (ib.y - ia.y) * i / 4.f) + 0.5f;
         dl->AddLine(ImVec2(gx, ia.y), ImVec2(gx, ib.y), col(T().border));
         dl->AddLine(ImVec2(ia.x, gy), ImVec2(ib.x, gy), col(T().border));
     }
-    dl->AddLine(map(0, 0), map(1, 1), col(T().faint, 0.35f), 1_dp);
+    dl->AddLine(map(ImVec2(0, 0)), map(ImVec2(1, 1)), col(T().faint, 0.35f), 1_dp);
 
-    // interaction: grab the nearest handle
-    ImGui::SetCursorScreenPos(a);
-    ImGui::InvisibleButton("##curve", b - a);
-    bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
-    ImVec2 m = ImGui::GetIO().MousePos;
-    ImVec2 h1 = map(cv.x, cv.y), h2 = map(cv.z, cv.w);
-    int near = ImLengthSqr(m - h1) <= ImLengthSqr(m - h2) ? 0 : 1;
-    if (ImGui::IsItemActivated()) it.handle = near;
-    if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { cv = it.s->def.c; fire_changed(it.s); }
-    else if (act) {
-        float x = std::round(saturate((m.x - ia.x) / (ib.x - ia.x)) * 100.f) / 100.f;
-        float y = std::round(saturate((ib.y - m.y) / (ib.y - ia.y)) * 100.f) / 100.f;
-        ImVec4 nv = cv;
-        if (it.handle == 0) { nv.x = x; nv.y = y; } else { nv.z = x; nv.w = y; }
-        if (nv.x != cv.x || nv.y != cv.y || nv.z != cv.z || nv.w != cv.w) { cv = nv; fire_changed(it.s); }
+    // the curve, with a soft fill under it
+    const int samples = 72;
+    ImVec2 line[samples + 1];
+    for (int i = 0; i <= samples; i++) { float x = (float)i / samples; line[i] = map(ImVec2(x, cv.eval(x))); }
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    ImU32 top = col(T().accent, 0.16f), bot = col(T().accent, 0.f);
+    dl->PrimReserve(samples * 6, samples * 4);
+    for (int i = 0; i < samples; i++) {
+        ImDrawIdx idx = (ImDrawIdx)dl->_VtxCurrentIdx;
+        dl->PrimWriteVtx(line[i], uv, top);
+        dl->PrimWriteVtx(line[i + 1], uv, top);
+        dl->PrimWriteVtx(ImVec2(line[i + 1].x, ib.y), uv, bot);
+        dl->PrimWriteVtx(ImVec2(line[i].x, ib.y), uv, bot);
+        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 1)); dl->PrimWriteIdx((ImDrawIdx)(idx + 2));
+        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 2)); dl->PrimWriteIdx((ImDrawIdx)(idx + 3));
     }
-    tip(hov && !act, &it, it.tooltip.empty() ? ui("ui.curve_hint") : it.tooltip.c_str());
-    h1 = map(cv.x, cv.y); h2 = map(cv.z, cv.w);
+    polyline(dl, line, samples + 1, col(T().accent), 2_dp);
 
-    // handle arms, the curve, then the knobs
-    dl->AddLine(map(0, 0), h1, col(T().accent, 0.45f), 1.5_dp);
-    dl->AddLine(map(1, 1), h2, col(T().accent, 0.45f), 1.5_dp);
-    ImVec2 pts[49];
-    for (int i = 0; i <= 48; i++) {
-        float t = i / 48.f, u = 1.f - t;
-        float x = 3.f * u * u * t * cv.x + 3.f * u * t * t * cv.z + t * t * t;
-        float y = 3.f * u * u * t * cv.y + 3.f * u * t * t * cv.w + t * t * t;
-        pts[i] = map(x, y);
-    }
-    polyline(dl, pts, 49, col(T().accent), 2_dp);
     // a dot running along the curve previews the timing
     if (!reduced_motion()) {
         float x = std::fmod((float)c.time * 0.6f, 1.4f);
-        if (x <= 1.f) {
-            ImVec2 d = map(x, bezier(cv, x));
-            dl->AddCircleFilled(d, 3.5_dp, col(T().text, 0.8f));
-        }
+        if (x <= 1.f) dl->AddCircleFilled(map(ImVec2(x, cv.eval(x))), 3.5_dp, col(T().text, 0.8f));
     }
-    dl->AddCircleFilled(map(0, 0), 3_dp, col(T().faint));
-    dl->AddCircleFilled(map(1, 1), 3_dp, col(T().faint));
-    for (int i = 0; i < 2; i++) {
-        ImVec2 hc = i == 0 ? h1 : h2;
-        float hh = anim(it.uid ^ (0xC0u + i), ((hov && near == i) || (act && it.handle == i)) ? 1.f : 0.f, 18.f);
-        dl->AddCircleFilled(hc, 6_dp + 4_dp * hh, col(T().accent, 0.15f * hh));
-        dl->AddCircleFilled(hc, 6_dp, col(T().accent));
-        dl->AddCircleFilled(hc, 3.5_dp, col(ImVec4(1, 1, 1, 1)));
+    // a ghost of where a click would add a point
+    if (hov && !act && near < 0 && (int)pts.size() < Curve::kMaxPoints) {
+        ImVec2 q = unmap(m);
+        dl->AddCircle(map(ImVec2(q.x, cv.eval(q.x))), 5_dp, col(T().accent, 0.5f), 0, 1.5_dp);
+    }
+    // points: ends are smaller (they only move vertically)
+    for (int i = 0; i < (int)pts.size(); i++) {
+        ImVec2 hc = map(pts[i]);
+        bool end = !removable(i);
+        float hh = anim(it.uid ^ (0xC0u + (ImGuiID)i * 7919u), (i == near && hov) || i == it.handle ? 1.f : 0.f, 18.f);
+        float r = end ? 4.5_dp : 6_dp;
+        dl->AddCircleFilled(hc, r + 4_dp * hh, col(T().accent, 0.15f * hh));
+        dl->AddCircleFilled(hc, r, col(T().accent));
+        dl->AddCircleFilled(hc, r - 2.5_dp, col(ImVec4(1, 1, 1, 1)));
     }
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, label_h + 6_dp + bh));
@@ -17529,12 +17868,14 @@ void draw_curve(Item& it, float w) {
 
 // ---------------------------------------------------------------------------------------------
 // List editor: rows with a grip (drag to reorder) and a remove button, plus an add field.
+// Rows animate: new ones grow in, removed ones collapse out, and the rest slide to their places.
+// A dragged row lifts out of the list and follows the cursor while the others make room, then
+// settles into its new place when dropped.
 // ---------------------------------------------------------------------------------------------
 static const float kListRow = 30.f;
 
 float list_height(Item& it) {
-    int n = (int)((std::vector<std::string>*)it.s->ptr())->size();
-    return 20_dp + 4_dp + std::max(1, n) * dp(kListRow) + 6_dp + 6_dp + 32_dp;
+    return 20_dp + 4_dp + std::max(1.f, it.list_rows_shown) * dp(kListRow) + 6_dp + 6_dp + 32_dp;
 }
 
 static int add_cb(ImGuiInputTextCallbackData* d) {
@@ -17544,6 +17885,30 @@ static int add_cb(ImGuiInputTextCallbackData* d) {
         d->Buf = (char*)s->c_str();
     }
     return 0;
+}
+
+// match the animated rows to the entries (by text; repeated entries by occurrence)
+static void list_sync(Item& it, const std::vector<std::string>& v) {
+    std::vector<Item::ListRow>& rows = it.list_rows;
+    for (auto& r : rows) if (r.alive) { r.alive = false; r.order -= 0.5f; }   // leaving rows hold their spot
+    std::unordered_map<std::string, int> seen;
+    for (size_t i = 0; i < v.size(); i++) {
+        int dup = seen[v[i]]++;
+        Item::ListRow* row = nullptr;
+        for (auto& r : rows) if (!r.alive && r.key == v[i] && r.dup == dup && r.t > 0.f) { row = &r; break; }
+        if (!row) {
+            Item::ListRow n;
+            n.key = v[i]; n.dup = dup;
+            n.t = it.list_init ? 0.f : 1.f;   // the first time the list is shown, rows are just there
+            n.y = (float)i;
+            rows.push_back(n);
+            row = &rows.back();
+        }
+        row->alive = true;
+        row->order = (float)i;
+    }
+    it.list_init = true;
+    std::stable_sort(rows.begin(), rows.end(), [](const Item::ListRow& a, const Item::ListRow& b) { return a.order < b.order; });
 }
 
 void draw_list(Item& it, float w) {
@@ -17560,50 +17925,122 @@ void draw_list(Item& it, float w) {
     dl->AddRectFilled(badge.min, badge.max, col(T().raised), 9_dp);
     text_in(dl, c.body, c.fs - 2.5_dp, badge, col(T().muted), n, AlignCenter);
 
-    int rows = std::max(1, (int)v.size());
-    ImVec2 la(p.x, p.y + 24_dp), lb(p.x + w, la.y + rows * rstep + 6_dp);
+    list_sync(it, v);
+    std::vector<Item::ListRow>& rows = it.list_rows;
+    float k = anim_k(18.f), ky = reduced_motion() ? 1.f : anim_k(22.f);
+    // the box is as tall as the rows it shows (in row units, eased)
+    float shown = 0.f;
+    for (auto& r : rows) { r.t += ((r.alive ? 1.f : 0.f) - r.t) * k; if (std::fabs((r.alive ? 1.f : 0.f) - r.t) < 0.002f) r.t = r.alive ? 1.f : 0.f; shown += r.t; }
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Item::ListRow& r) { return !r.alive && r.t <= 0.f; }), rows.end());   // done leaving
+    it.list_rows_shown = shown;
+    float box_rows = std::max(1.f, shown);
+    ImVec2 la(p.x, p.y + 24_dp), lb(p.x + w, la.y + box_rows * rstep + 6_dp);
     dl->AddRectFilled(la, lb, col(T().raised), 8_dp);
     dl->AddRect(la, lb, col(T().border), 8_dp);
-    if (v.empty()) text_in(dl, c.body, c.fs - 1_dp, Box(la, lb), col(T().faint), ui("ui.list_empty"), AlignCenter);
+    float empty = anim(ImGui::GetID("empty"), v.empty() ? 1.f : 0.f, 18.f);
+    if (empty > 0.01f) text_in(dl, c.body, c.fs - 1_dp, Box(la, ImVec2(lb.x, la.y + rstep + 6_dp)), col(T().faint, empty), ui("ui.list_empty"), AlignCenter);
+
+    // targets: each row's slot, in row units, below the rows (growing or shrinking) before it
+    float acc = 0.f;
+    for (auto& r : rows) {
+        float target = acc;
+        acc += r.t;
+        r.y += (target - r.y) * ky;
+        if (std::fabs(target - r.y) < 0.001f) r.y = target;
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) it.drag_row = -1;
+
     bool changed = false;
     int remove = -1;
-    for (int i = 0; i < (int)v.size(); i++) {
-        ImVec2 ra(la.x + 3_dp, la.y + 3_dp + i * rstep);
-        float rw = w - 6_dp;
-        ImGui::PushID(v[i].c_str());   // by content: the active row keeps its id while it moves
-        // remove button (right), the rest of the row is the drag handle
-        ImVec2 xa(ra.x + rw - 26_dp, ra.y + (rh - 22_dp) * 0.5f);
-        ImGui::SetCursorScreenPos(ra);
-        ImGui::InvisibleButton("##row", ImVec2(rw - 30_dp, rh));
-        bool rhov = ImGui::IsItemHovered(), ract = ImGui::IsItemActive();
-        if (ract && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3_dp)) {
-            it.drag_row = i;
-            int target = (int)std::floor((ImGui::GetIO().MousePos.y - la.y - 3_dp) / rstep);
-            target = std::min(std::max(target, 0), (int)v.size() - 1);
-            if (target != i) { std::string moved = v[i]; v.erase(v.begin() + i); v.insert(v.begin() + target, moved); it.drag_row = target; changed = true; }
+    const float x0 = la.x + 3_dp, y0 = la.y + 3_dp, rw = w - 6_dp;
+    float drag_y = 0.f;        // its free position (pixels from y0)
+    int drawn_drag = -1;       // index into rows
+    // a row: a = appear (it grows in from its centre), lift_t = raised card, h_t / x_t = hover
+    auto draw_row = [&](const std::string& key, float y, float a, float lift_t, float h_t, float x_t) {
+        float hh = rh * std::min(1.f, a * 1.15f);
+        ImVec2 ra(x0, std::round(y + (rh - hh) * 0.5f)), rb(x0 + rw, ra.y + hh);
+        int vtx0 = dl->VtxBuffer.Size;
+        if (lift_t > 0.01f) {   // lifted: a raised card with a soft shadow
+            for (int s = 4; s >= 1; s--) {
+                float e = s * 2_dp * lift_t;
+                dl->AddRectFilled(ra - ImVec2(e, e - 3_dp * lift_t), rb + ImVec2(e, e + 3_dp * lift_t), col(T().shadow, 0.10f * lift_t * a), 6_dp + e);
+            }
+            dl->AddRectFilled(ra, rb, col(mix(T().raised, *c.dark ? T().hover : T().surface, lift_t), a), 6_dp);
+            stroke_rect(dl, ra, rb, col(T().accent, 0.6f * lift_t * a), 6_dp, 1.f);
+        } else if (h_t > 0.f) dl->AddRectFilled(ra, rb, col(T().hover, h_t * 0.5f * a), 6_dp);
+        Box row = Box(ra, rb).inset(8_dp, 0.f);
+        icon_in(dl, row.take_left(14_dp, 8_dp), 13_dp, col(mix(T().faint, lift_t > 0.5f ? T().accent_text : T().muted, std::max(h_t, lift_t)), a), TS_ICON_GRIP_VERTICAL);
+        row.take_right(26_dp, 4_dp);
+        text_in(dl, c.body, c.fs - 0.5_dp, row, col(T().text, a), key.c_str());
+        if (h_t > 0.01f && lift_t < 0.5f) {
+            ImVec2 xa(x0 + rw - 26_dp, ra.y + (hh - 22_dp) * 0.5f);
+            if (x_t > 0.f) dl->AddRectFilled(xa, xa + ImVec2(22_dp, 22_dp), col(with_alpha(T().danger, 0.14f), x_t * a), 6_dp);
+            icon_centered(dl, xa + ImVec2(11_dp, 11_dp), 13_dp, col(mix(T().faint, T().danger, x_t), h_t * a), TS_ICON_X);
         }
-        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) it.drag_row = -1;
-        ImGui::SetCursorScreenPos(xa);
-        if (ImGui::InvisibleButton("##x", ImVec2(22_dp, 22_dp))) remove = i;
-        bool xhov = ImGui::IsItemHovered();
-        float hv = anim(ImGui::GetID("h"), (rhov || xhov || it.drag_row == i) ? 1.f : 0.f, 20.f);
+        float sc = 1.f + 0.025f * lift_t;   // comes forward a little
+        if (sc > 1.0005f && !reduced_motion()) scale_verts(dl, vtx0, (ra + rb) * 0.5f, sc, false);
+    };
+    dl->PushClipRect(la, lb, true);
+    for (size_t ri = 0; ri < rows.size(); ri++) {
+        Item::ListRow& r = rows[ri];
+        if (r.t <= 0.f) continue;
+        int i = r.alive ? (int)r.order : -1;
+        float ry = y0 + r.y * rstep;
+        bool lifted = r.alive && it.drag_row == i;
+        float lift = anim(ImHashStr(r.key.c_str(), 0, it.uid ^ (ImGuiID)r.dup), lifted ? 1.f : 0.f, 20.f);
+        r.lift = lift;
+        ImGui::PushID(r.key.c_str());
+        ImGui::PushID(r.dup);
+        bool rhov = false, xhov = false;
+        if (r.alive) {
+            // the row (minus its remove button) is the drag handle
+            ImGui::SetCursorScreenPos(ImVec2(x0, ry));
+            ImGui::InvisibleButton("##row", ImVec2(rw - 30_dp, rh));
+            rhov = ImGui::IsItemHovered();
+            bool ract = ImGui::IsItemActive();
+            if (ImGui::IsItemActivated()) it.drag_grab = ImGui::GetIO().MousePos.y - ry;
+            if (ract && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3_dp)) it.drag_row = i;
+            if (it.drag_row == i) {
+                // follows the cursor freely; the entry moves to whichever slot its centre is over
+                float maxy = (float)(v.size() - 1) * rstep;
+                drag_y = clampf(ImGui::GetIO().MousePos.y - it.drag_grab - y0, 0.f, std::max(0.f, maxy));
+                int target = std::min(std::max((int)std::floor((drag_y + rstep * 0.5f) / rstep), 0), (int)v.size() - 1);
+                if (target != i) {
+                    std::string moved = v[i];
+                    v.erase(v.begin() + i);
+                    v.insert(v.begin() + target, moved);
+                    // the rows it passed move one slot the other way (so none of them is
+                    // mistaken for the dragged row later in this loop)
+                    for (auto& o : rows) {
+                        if (&o == &r || !o.alive) continue;
+                        int oi = (int)o.order;
+                        if (target > i && oi > i && oi <= target) o.order -= 1.f;
+                        else if (target < i && oi >= target && oi < i) o.order += 1.f;
+                    }
+                    it.drag_row = target;
+                    i = target;
+                    r.order = (float)target;
+                    changed = true;
+                }
+                drawn_drag = (int)ri;
+                r.y = drag_y / rstep;   // when it's dropped it eases from here into its slot
+            }
+            ImVec2 xa(x0 + rw - 26_dp, ry + (rh - 22_dp) * 0.5f);
+            ImGui::SetCursorScreenPos(xa);
+            if (ImGui::InvisibleButton("##x", ImVec2(22_dp, 22_dp))) remove = i;
+            xhov = ImGui::IsItemHovered();
+            if (ract || rhov) ImGui::SetMouseCursor(it.drag_row == i ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
+        }
+        float hv = anim(ImGui::GetID("h"), (rhov || xhov) && it.drag_row < 0 ? 1.f : 0.f, 20.f);
         float xh = anim(ImGui::GetID("xh"), xhov ? 1.f : 0.f, 20.f);
         ImGui::PopID();
-        bool dragging = it.drag_row == i;
-        if (dragging) {
-            dl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(*c.dark ? T().hover : T().surface), 6_dp);
-            stroke_rect(dl, ra, ra + ImVec2(rw, rh), col(T().accent, 0.7f), 6_dp, 1.f);
-        } else if (hv > 0.f) dl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().hover, hv * 0.5f), 6_dp);
-        Box row = Box::at(ra, ImVec2(rw, rh)).inset(8_dp, 0.f);
-        icon_in(dl, row.take_left(14_dp, 8_dp), 13_dp, col(mix(T().faint, T().muted, hv)), TS_ICON_GRIP_VERTICAL);
-        row.take_right(26_dp, 4_dp);
-        text_in(dl, c.body, c.fs - 0.5_dp, row, col(T().text), v[i].c_str());
-        if (hv > 0.01f) {
-            if (xh > 0.f) dl->AddRectFilled(xa, xa + ImVec2(22_dp, 22_dp), col(with_alpha(T().danger, 0.14f), xh), 6_dp);
-            icon_centered(dl, xa + ImVec2(11_dp, 11_dp), 13_dp, col(mix(T().faint, T().danger, xh), hv), TS_ICON_X);
-        }
-        if (ract || rhov) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+        ImGui::PopID();
+        if ((int)ri == drawn_drag) continue;   // drawn last, above the others
+        draw_row(r.key, ry, r.t, lift, hv, xh);
     }
+    dl->PopClipRect();
+    // the lifted row, above the rest (and not clipped by the box, so it can float over its edge)
+    if (drawn_drag >= 0) draw_row(rows[drawn_drag].key, y0 + drag_y, 1.f, std::max(rows[drawn_drag].lift, 0.01f), 0.f, 0.f);
     if (remove >= 0) { v.erase(v.begin() + remove); changed = true; }
 
     // add row
@@ -17616,10 +18053,10 @@ void draw_list(Item& it, float w) {
     field_frame(dl, fa, fa + ImVec2(fw, fh), 0.f, ac);
     ImGui::SetCursorScreenPos(ImVec2(fa.x + 1_dp, text_top_for(c.body, c.fs, fa.y + fh * 0.5f) - 7_dp));
     ImGui::SetNextItemWidth(fw - 2_dp);
-    ImGui::PushStyleColor(ImGuiCol_TextDisabled, T().faint);
+    push_text_colors(T().text, T().faint);
     bool enter = ImGui::InputTextWithHint("##add", it.hint.empty() ? ui("ui.list_add_hint") : it.hint.c_str(), (char*)it.add_buf.c_str(), it.add_buf.capacity() + 1,
                                           ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_EnterReturnsTrue, add_cb, &it.add_buf);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
     ImGui::SetCursorScreenPos(ImVec2(fa.x + fw + 6_dp, fa.y));
     bool add = small_button("##addb", TS_ICON_PLUS, nullptr, ImVec2(bw, fh), true);
     tip(ImGui::IsItemHovered(), &it.add_buf, ui("ui.list_add"));
@@ -18003,7 +18440,9 @@ void value_binds_popup(Item& it) {
 // shadow copy once nothing is being dragged, typed or clicked: whatever changed since the last
 // quiet frame is one step. A slider drag, a config load or a group paste therefore undo at once.
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 namespace ts {
 
@@ -18051,11 +18490,50 @@ static void apply(Setting& s, const Value& v) {
     fire_changed(&s);
 }
 
-static void announce(const char* verb, const HistoryEntry& e) {
+// A value as its widget shows it: On / Off, an option's name, the slider's format, a key chord...
+static std::string describe(Setting* s, const Value& v) {
+    std::string r;
+    if (s->owner && s->owner->s == s && s->kind != Kind::Curve && s->kind != Kind::List && s->kind != Kind::Key) r = format_value(*s->owner, v);
+    else switch (s->kind) {
+    case Kind::Key: { char b[64]; key_label(v.k, b, sizeof b); r = b; break; }
+    case Kind::Curve: r = std::to_string(v.cv.points.size()) + " pts"; break;
+    case Kind::List:
+        for (size_t i = 0; i < v.l.size(); i++) r += (i ? ", " : "") + v.l[i];
+        if (v.l.empty()) r = ui("ui.none");
+        break;
+    case Kind::Text:
+        if (s->role && !strcmp(s->role, "animation")) {   // colour animation: its mode
+            static const char* modes[] = {"ui.fx_static", "ui.fx_rainbow", "ui.fx_pulse", "ui.fx_gradient"};
+            int m = v.s.empty() ? 0 : std::min(std::max(atoi(v.s.c_str()), 0), 3);
+            r = ui(modes[m]);
+        } else if (s->role && !strcmp(s->role, "key binds")) {   // value binds: how many
+            r = v.s.empty() ? "0" : std::to_string(1 + std::count(v.s.begin(), v.s.end(), ';'));
+        } else r = v.s.empty() ? ui("ui.none") : v.s;
+        break;
+    default: r = value_to_text(v); break;
+    }
+    for (char& ch : r) if (ch == '\n') ch = ' ';
+    // keep the toast short: cut on a UTF-8 boundary
+    const size_t max_len = 28;
+    if (r.size() > max_len) {
+        size_t cut = max_len;
+        while (cut > 0 && ((unsigned char)r[cut] & 0xC0) == 0x80) cut--;
+        r = r.substr(0, cut) + "\xE2\x80\xA6";
+    }
+    return r;
+}
+
+// "Enabled: On -> Off" for one setting (the values it had and now has), "3 settings" for more
+static void announce(const char* verb, const HistoryEntry& e, bool backwards) {
     Context& c = ctx();
     std::string body;
-    if (e.changes.size() == 1) body = setting_label(&c.settings[e.changes[0].index]);
-    else { char b[48]; snprintf(b, sizeof b, ui("ui.n_settings"), (int)e.changes.size()); body = b; }
+    if (e.changes.size() == 1) {
+        const Change& ch = e.changes[0];
+        Setting* s = &c.settings[ch.index];
+        const Value& from = backwards ? ch.after : ch.before;
+        const Value& to = backwards ? ch.before : ch.after;
+        body = setting_label(s) + ": " + describe(s, from) + "  \xE2\x86\x92  " + describe(s, to);
+    } else { char b[48]; snprintf(b, sizeof b, ui("ui.n_settings"), (int)e.changes.size()); body = b; }
     notify(verb, body, Toast::Info, 1.6f);
 }
 
@@ -18068,7 +18546,7 @@ static bool step(std::vector<HistoryEntry>& from, std::vector<HistoryEntry>& to,
     from.pop_back();
     if (backwards) for (auto it = e.changes.rbegin(); it != e.changes.rend(); ++it) { apply(c.settings[it->index], it->before); c.shadow[it->index] = it->before; }
     else for (auto& ch : e.changes) { apply(c.settings[ch.index], ch.after); c.shadow[ch.index] = ch.after; }
-    announce(backwards ? ui("ui.undone") : ui("ui.redone"), e);
+    announce(backwards ? ui("ui.undone") : ui("ui.redone"), e, backwards);
     e.time = -1.0;   // never merge into a step that came back from the other stack
     to.push_back(std::move(e));
     return true;
@@ -18197,6 +18675,12 @@ static void put_entry(std::vector<uint8_t>& o, Setting& s, const Value& v) {
     }
     case Kind::Text: head(7); put_bytes(o, v.s); break;
     case Kind::List: head(7); put_bytes(o, value_to_text(v)); break;
+    case Kind::Curve: {   // bytes: varint(x * 1000), varint(y * 1000) per point
+        std::vector<uint8_t> b;
+        for (const ImVec2& p : v.cv.points) { put_varint(b, (uint64_t)std::lround(saturate(p.x) * 1000.f)); put_varint(b, (uint64_t)std::lround(saturate(p.y) * 1000.f)); }
+        head(7); put_bytes(o, std::string(b.begin(), b.end()));
+        break;
+    }
     }
 }
 
@@ -18280,8 +18764,26 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
 
     std::vector<Setting*> touched;
     for (Setting& s : ctx().settings) if (f(s)) { s.reset(); touched.push_back(&s); }
+    // which stored types each kind reads (see the format at the top)
+    auto readable = [](Kind k, uint32_t t) {
+        switch (k) {
+        case Kind::Bool: case Kind::Int: case Kind::Float: return t <= 3;
+        case Kind::Mask: return t <= 2;
+        case Kind::Color: return t == 4;
+        case Kind::Key: return t == 5;
+        case Kind::Vec2: return t == 6;
+        case Kind::Text: case Kind::List: case Kind::Curve: return t == 7;
+        }
+        return false;
+    };
     for (Val& v : vals) {
         Setting& s = *v.s;
+        if (!readable(s.kind, v.type)) {
+            // the setting changed type since this was saved: it keeps its default. Give a setting
+            // a new id when its type changes, so old values are skipped instead of misread
+            fprintf(stderr, "[tessera] config: '%s' was saved as another type; using its default\n", s.path.c_str());
+            continue;
+        }
         Value nv = s.stored();
         double num = v.type == 0 ? 0.0 : v.type == 1 ? 1.0 : v.type == 3 ? (double)v.f : v.num;
         bool numeric = v.type <= 3;
@@ -18309,6 +18811,18 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
         case Kind::Vec2: if (v.type == 6) nv.v = v.v; break;
         case Kind::Text: if (v.type == 7) nv.s = v.t; break;
         case Kind::List: if (v.type == 7) value_from_text(Kind::List, v.t.c_str(), nv); break;
+        case Kind::Curve:
+            if (v.type == 7) {
+                Reader cr{(const uint8_t*)v.t.data(), (const uint8_t*)v.t.data() + v.t.size()};
+                Curve c;
+                c.points.clear();
+                while (cr.ok && cr.p < cr.e && (int)c.points.size() < Curve::kMaxPoints * 2) {
+                    float x = (float)cr.varint() / 1000.f, y = (float)cr.varint() / 1000.f;
+                    if (cr.ok) c.points.push_back(ImVec2(x, y));
+                }
+                if (cr.ok && c.points.size() >= 2) nv.cv = c;   // sanitize() below normalises it
+            }
+            break;
         }
         store_value(&s, nv);
         // shared configs come from other people: keep what they set inside what the widget allows.
@@ -18674,9 +19188,9 @@ static bool name_row(const char* id, std::string& name, const char* hint, const 
     snprintf(buf, sizeof buf, "%s", name.c_str());
     ImGui::SetCursorScreenPos(ImVec2(p.x + 1_dp, text_top_for(c.body, c.fs, p.y + h * 0.5f) - 7_dp));   // cap-centred
     ImGui::SetNextItemWidth(fw - 2_dp);
-    ImGui::PushStyleColor(ImGuiCol_TextDisabled, t.faint);
+    push_text_colors(t.text, t.faint);
     bool enter = ImGui::InputTextWithHint(id, hint, buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
     name = buf;
     ImGui::SetCursorScreenPos(p + ImVec2(fw + 8_dp, 0));
     ImGui::PushID(id);
@@ -19010,8 +19524,10 @@ void build_settings_tab() {
     c.menu_key = in.keybind("menu_key", "Menu key", c.opt.menu_key, BindMode::Toggle).local();
     in.text("Shown and hidden with this key. Right-click a key to change how it triggers.");
 
-    Setting* ms = make_setting("menu.size", Kind::Vec2);
-    ms->cur.v = ms->def.v = c.opt.size;
+    // the menu's size as a fraction of the display (x10000 per axis), like its position, so it keeps
+    // its proportions across resolutions. (-1,-1) = Options::size at the current scale
+    Setting* ms = make_setting("menu.extent", Kind::Vec2);
+    ms->cur.v = ms->def.v = ImVec2(-1, -1);
     ms->local = true;
     ms->history = false;
     c.menu_size = Var<ImVec2>(ms);
@@ -19480,17 +19996,19 @@ static void draw_grid(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
 static void draw_drag_hint(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
     Context& c = ctx();
     const Theme& th = c.theme;
-    float a = ease_out(t), ca = a * a;
+    float a = ease_out(t), ca = 1.f;
+    push_panel_fade(a);
     const char* text = snap_t > 0.5f ? ui("ui.snapping") : ui("ui.hold_shift");
     const float h = 34_dp, fs = c.fs - 1_dp;
     float tw = text_w(c.body, fs, text);
     float w = std::round(14_dp + 16_dp + 8_dp + tw + 14_dp);
     Box pill = Box::at(ImVec2(std::round((disp.x - w) * 0.5f), std::round(18_dp - motion((1.f - a) * 8_dp))), ImVec2(w, h));
-    draw_card(dl, pill.min, pill.max, a, h * 0.5f);
+    draw_card(dl, pill.min, pill.max, 1.f, h * 0.5f);
     Box row = pill.inset(14_dp, 0.f);
     ImVec4 ic = mix(th.muted, th.accent_text, snap_t);
     icon_in(dl, row.take_left(16_dp, 8_dp), 15_dp, col(ic, ca), snap_t > 0.5f ? TS_ICON_MAGNET : TS_ICON_ARROW_BIG_UP);
     text_in(dl, c.body, fs, row, col(mix(th.text, th.accent_text, snap_t), ca), text);
+    pop_fade();
 }
 
 void overlays_frame() {
@@ -19503,7 +20021,8 @@ void overlays_frame() {
 
     if (c.dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { fire_changed(c.dragging->pos.setting()); c.dragging = nullptr; }
     if (!editing) c.dragging = nullptr;
-    c.grid_t += ((c.dragging ? 1.f : 0.f) - c.grid_t) * (1.f - std::exp(-14.f * c.dt));
+    c.grid_t += ((c.dragging ? 1.f : 0.f) - c.grid_t) * anim_k(14.f);   // also drives the menu's fade (draw_menu)
+    if (std::fabs((c.dragging ? 1.f : 0.f) - c.grid_t) < 0.001f) c.grid_t = c.dragging ? 1.f : 0.f;
     c.snap_guides = ImVec2(-1, -1);
 
     // positions first (so the grid can show guides), then the grid, then the widgets
@@ -19546,7 +20065,11 @@ void overlays_frame() {
         // fade + a slight scale from the centre: the motion keeps card and content reading as one piece
         float e = ease_out(o.alpha_);
         int vtx0 = odl->VtxBuffer.Size;
-        o.size_ = o.draw(odl, p, e);
+        // built-in overlays fade through the style alpha (uniformly, see style_alpha_for); others get it as `alpha`
+        bool styled = o.fades_with_style();
+        if (styled) push_panel_fade(e);
+        o.size_ = o.draw(odl, p, styled ? 1.f : e);
+        if (styled) pop_fade();
         float sc = reduced_motion() ? 1.f : 0.94f + 0.06f * e;
         if (sc < 0.999f) scale_verts(odl, vtx0, p + o.size_ * 0.5f, sc, false);
         bool hov = editing && !over_window && ImGui::IsMouseHoveringRect(p, p + o.size_, false);
@@ -19612,8 +20135,9 @@ void toasts_frame() {
         const Theme& th = T();
         ImVec4 tint = t.type == Toast::Success ? th.success : t.type == Toast::Warning ? th.warning : t.type == Toast::Error ? th.danger : th.info;
         const char* icon = t.type == Toast::Success ? TS_ICON_CHECK : t.type == Toast::Warning ? TS_ICON_TRIANGLE_ALERT : t.type == Toast::Error ? TS_ICON_X : TS_ICON_INFO;
-        card(dl, a, b, e, 12_dp);
-        const float ce = e * e;   // content fades steeper than the card
+        push_panel_fade(e);   // card first, then its content (see push_panel_fade)
+        card(dl, a, b, 1.f, 12_dp);
+        const float ce = 1.f;
 
         // icon in a tinted disc, centred on the text block (near the title when the body is long)
         float block_top = a.y + (h - block_h) * 0.5f;
@@ -19638,6 +20162,7 @@ void toasts_frame() {
             dl->AddCircleFilled(xc, 9_dp, col(th.hover, hv * ce));
             icon_centered(dl, xc, 12_dp, col(th.muted, hv * ce), TS_ICON_X);
         }
+        pop_fade();
         bottom -= (h + gap) * (t.closing ? e : 1.f);   // closing toasts hand their space back
     }
     for (const ToastItem& t : c.toasts)
@@ -19669,7 +20194,9 @@ struct UiString { const char* key; const char* en; };
 static const UiString kUi[] = {
     {"ui.search_title", "Search"},
     {"ui.search_placeholder", "Search settings"},
-    {"ui.search_hint", "Search (Ctrl+F)"},
+    {"ui.search_hint", "Search (%s+F)"},
+    {"ui.key_ctrl", "Ctrl"},
+    {"ui.key_cmd", "Cmd"},
     {"ui.result", "%d result"},
     {"ui.results", "%d results"},
     {"ui.no_results", "Nothing matches \"%s\""},
@@ -19710,7 +20237,7 @@ static const UiString kUi[] = {
     {"ui.none", "None"},
     {"ui.on", "On"},
     {"ui.off", "Off"},
-    {"ui.curve_hint", "Drag a handle. Double-click to reset."},
+    {"ui.curve_hint", "Click to add a point and drag to move it. Double-click a point to remove it."},
     {"ui.list_empty", "No entries yet"},
     {"ui.list_add", "Add"},
     {"ui.list_add_hint", "Add an entry"},
@@ -19721,7 +20248,7 @@ static const UiString kUi[] = {
     {"ui.mode_hold", "Hold"},
     {"ui.mode_toggle", "Toggle"},
     {"ui.mode_always", "Always"},
-    {"ui.key_hint", "Click to bind (hold Ctrl, Shift or Alt for a combination). Right-click for hold / toggle / always. Esc cancels, Backspace clears."},
+    {"ui.key_hint", "Click to bind (hold modifier keys for a combination). Right-click for hold / toggle / always. Esc cancels, Backspace clears."},
     {"ui.key_hint_short", "Click to bind. Esc cancels, Backspace clears."},
     {"ui.key_binds", "Key binds"},
     {"ui.vb_none", "No key binds yet"},
@@ -19844,6 +20371,9 @@ const char* ui(const char* key) {
     cache[key] = r;
     return r;
 }
+
+bool mac_keys() { return ImGui::GetIO().ConfigMacOSXBehaviors; }
+const char* shortcut_mod() { return mac_keys() ? ui("ui.key_cmd") : ui("ui.key_ctrl"); }
 
 const char* tr(const char* key, const char* fallback) {
     Context& c = ctx();
@@ -22694,9 +23224,17 @@ static void build_item(Group& g, const json& j) {
         if (j.contains("default")) for (auto& x : j["default"]) def.push_back(x.get<std::string>());
         common(g.list(id, label, def, j.value("hint", "")), j);
     } else if (type == "curve") {
-        ImVec4 def(0.25f, 0.1f, 0.25f, 1.f);
-        if (j.contains("default") && j["default"].is_array() && j["default"].size() == 4)
-            def = ImVec4(j["default"][0].get<float>(), j["default"][1].get<float>(), j["default"][2].get<float>(), j["default"][3].get<float>());
+        // "default": [[0, 0], [0.3, 0.6], [1, 1]] (points) or [x1, y1, x2, y2] (a CSS cubic bezier)
+        Curve def = Curve::from_bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f));
+        if (j.contains("default") && j["default"].is_array()) {
+            const json& d = j["default"];
+            if (d.size() == 4 && d[0].is_number())
+                def = Curve::from_bezier(ImVec4(d[0].get<float>(), d[1].get<float>(), d[2].get<float>(), d[3].get<float>()));
+            else if (d.size() >= 2 && d[0].is_array()) {
+                def.points.clear();
+                for (auto& q : d) def.points.push_back(ImVec2(q.at(0).get<float>(), q.at(1).get<float>()));
+            }
+        }
         common(g.curve(id, label, def), j);
     } else if (type == "button") {
         std::string action = j.value("action", "");

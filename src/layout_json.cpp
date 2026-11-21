@@ -187,9 +187,17 @@ static void build_item(Group& g, const json& j) {
         if (j.contains("default")) for (auto& x : j["default"]) def.push_back(x.get<std::string>());
         common(g.list(id, label, def, j.value("hint", "")), j);
     } else if (type == "curve") {
-        ImVec4 def(0.25f, 0.1f, 0.25f, 1.f);
-        if (j.contains("default") && j["default"].is_array() && j["default"].size() == 4)
-            def = ImVec4(j["default"][0].get<float>(), j["default"][1].get<float>(), j["default"][2].get<float>(), j["default"][3].get<float>());
+        // "default": [[0, 0], [0.3, 0.6], [1, 1]] (points) or [x1, y1, x2, y2] (a CSS cubic bezier)
+        Curve def = Curve::from_bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f));
+        if (j.contains("default") && j["default"].is_array()) {
+            const json& d = j["default"];
+            if (d.size() == 4 && d[0].is_number())
+                def = Curve::from_bezier(ImVec4(d[0].get<float>(), d[1].get<float>(), d[2].get<float>(), d[3].get<float>()));
+            else if (d.size() >= 2 && d[0].is_array()) {
+                def.points.clear();
+                for (auto& q : d) def.points.push_back(ImVec2(q.at(0).get<float>(), q.at(1).get<float>()));
+            }
+        }
         common(g.curve(id, label, def), j);
     } else if (type == "button") {
         std::string action = j.value("action", "");

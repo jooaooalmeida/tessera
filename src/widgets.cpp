@@ -42,7 +42,15 @@ void label_text(ImDrawList* dl, Item& it, ImVec2 p, float h, float hover, float 
     highlight_matches(dl, c.body, c.fs, label, it.label.c_str());
     text_in(dl, c.body, c.fs, label, col(mix(mix(T().text, T().muted, 0.12f), T().text, hover)), it.label.c_str());
     float x = label.max.x, cy = label.center().y;
-    if (!it.tooltip.empty()) { icon_centered(dl, ImVec2(x + 12_dp, cy), c.fs - 1.5_dp, col(mix(T().faint, T().muted, hover)), TS_ICON_INFO); x += 18_dp; }
+    if (!it.tooltip.empty()) {
+        // the info icon explains itself on hover, whatever part of the row normally shows the tooltip
+        ImVec2 ic(x + 12_dp, cy);
+        bool ih = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ic - ImVec2(9_dp, 9_dp), ic + ImVec2(9_dp, 9_dp));
+        bool row_disabled = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;   // its "why" tooltip wins
+        if (ih && !row_disabled) tip(true, &it, it.tooltip.c_str());
+        icon_centered(dl, ic, c.fs - 1.5_dp, col(mix(T().faint, T().muted, ih ? 1.f : hover)), TS_ICON_INFO);
+        x += 18_dp;
+    }
     if (has_binds(it)) {   // this setting has value binds; lit while one is holding a value
         float on = anim(it.uid ^ 0xB1Du, binds_lit(it) ? 1.f : 0.f, 18.f);
         icon_centered(dl, ImVec2(x + 12_dp, cy), c.fs - 2_dp, col(mix(T().faint, T().accent_text, on)), TS_ICON_KEYBOARD);
@@ -80,7 +88,7 @@ static void swatch(ImDrawList* dl, ImVec2 a, ImVec2 b, Setting* s, float roundin
     bool gradient = fx.mode == 3;
     ImVec4 c1 = gradient ? detail::live_color(s, 1.f) : c0;
     if (c0.w < 0.999f || c1.w < 0.999f) checker(dl, a, b, rounding, 6_dp);
-    if (gradient) gradient_rect(dl, a, b, rounding, a, ImVec2(b.x, a.y), with_alpha(c0, c0.w * ImGui::GetStyle().Alpha), with_alpha(c1, c1.w * ImGui::GetStyle().Alpha));
+    if (gradient) gradient_rect(dl, a, b, rounding, a, ImVec2(b.x, a.y), with_alpha(c0, c0.w * style_alpha_for(c0)), with_alpha(c1, c1.w * style_alpha_for(c1)));
     else dl->AddRectFilled(a, b, col(c0), rounding);
     dl->AddRect(a, b, col(mix(T().border, T().text, hover * 0.35f)), rounding);
 }
@@ -127,7 +135,7 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     pos.x = clampf(pos.x, 4_dp, std::max(4_dp, disp.x - width - 4_dp));
     ImGui::SetNextWindowPos(ImVec2(std::round(pos.x), std::round(pos.y - motion((1.f - e) * 8_dp))));
     ImGui::SetNextWindowSize(ImVec2(width, st.h));
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * e);
+    push_panel_fade(e);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2_dp));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
@@ -153,8 +161,8 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     dl->PushClipRectFullScreen();   // the shadow lives outside the window
     draw_shadow(dl, wp, wp + ws, 10_dp, 0.9f, 0.45f);
     dl->PopClipRect();
-    dl->AddRectFilled(wp, wp + ws, col(mix(T().surface, T().raised, *c.dark ? 0.5f : 0.f)), 10_dp);
-    dl->AddRect(wp, wp + ws, col(T().border), 10_dp);
+    dl->AddRectFilled(wp, wp + ws, panel_col(mix(T().surface, T().raised, *c.dark ? 0.5f : 0.f)), 10_dp);
+    dl->AddRect(wp, wp + ws, panel_col(T().border), 10_dp);
     return true;
 }
 
@@ -167,7 +175,8 @@ void end_popup_anim() {
         st.h = std::round(h);
     }
     ImGui::End();
-    ImGui::PopStyleVar(3);
+    ImGui::PopStyleVar(2);
+    pop_fade();
     c.current_popup = 0;
 }
 
@@ -236,8 +245,9 @@ void key_label(const Keybind& k, char* buf, size_t n) {
     };
     for (auto& p : pretty) if (p.key == k.key) name = p.label;
     // ImGui maps Cmd to ImGuiMod_Ctrl on macOS (and the Ctrl key to ImGuiMod_Super), so name them as pressed
-    bool mac = ImGui::GetIO().ConfigMacOSXBehaviors;
-    const char* ctrl = mac ? "Cmd+" : "Ctrl+";
+    bool mac = mac_keys();
+    char ctrl[24];
+    snprintf(ctrl, sizeof ctrl, "%s+", shortcut_mod());
     const char* super = mac ? "Ctrl+" : "Win+";
     snprintf(buf, n, "%s%s%s%s%s", (k.mods & ImGuiMod_Ctrl) ? ctrl : "", (k.mods & ImGuiMod_Super) ? super : "", (k.mods & ImGuiMod_Shift) ? "Shift+" : "",
              (k.mods & ImGuiMod_Alt) ? (mac ? "Opt+" : "Alt+") : "", name);
@@ -539,7 +549,10 @@ static bool picker(Item& it, Setting* s, bool alpha) {
     ImGui::SetCursorScreenPos(ImVec2(fa.x + 2_dp, text_top_for(c.body, c.fs, fa.y + fh * 0.5f) - 7_dp));
     ImGui::SetNextItemWidth(w - 42_dp);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8_dp, 7_dp));
-    if (ImGui::InputText("##hex", hexbuf, sizeof hexbuf, ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_AutoSelectAll)) {
+    push_text_colors(T().text, T().faint);
+    bool hex_edited = ImGui::InputText("##hex", hexbuf, sizeof hexbuf, ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_AutoSelectAll);
+    ImGui::PopStyleColor(2);
+    if (hex_edited) {
         const char* h = hexbuf[0] == '#' ? hexbuf + 1 : hexbuf;
         size_t n = strlen(h);
         if (n == 6 || n == 8) {
@@ -808,7 +821,9 @@ static void draw_slider(Item& it, float w) {
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8_dp, epad));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
         if (!was_editing) ImGui::SetKeyboardFocusHere();
+        push_text_colors(T().text, T().faint);
         bool done = ImGui::InputText("##edit", it.edit_buf, sizeof it.edit_buf, ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        ImGui::PopStyleColor(2);
         ImGui::PopStyleVar(2);
         bool cancel = ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape);
         bool lost = was_editing && !ImGui::IsItemActive();
@@ -998,10 +1013,10 @@ static void draw_input(Item& it, float w) {
     std::string& s = *(std::string*)it.s->ptr();
     ImGui::SetCursorScreenPos(ImVec2(fa.x + 1_dp, text_top_for(c.body, c.fs, fa.y + K_FIELD * 0.5f) - 7_dp));
     ImGui::SetNextItemWidth(fw - 2_dp);
-    ImGui::PushStyleColor(ImGuiCol_TextDisabled, T().faint);
+    push_text_colors(T().text, T().faint);
     if (ImGui::InputTextWithHint("##in", it.hint.c_str(), (char*)s.c_str(), s.capacity() + 1, ImGuiInputTextFlags_CallbackResize, input_resize, &s))
         fire_changed(it.s);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
     tooltip_for(it, ImGui::IsItemHovered());
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, K_FIELD));
@@ -1033,7 +1048,7 @@ void clamp_value(Setting* s, Value& v) {
         if (opt_count() > 0) v.i = std::max(0, std::min(v.i, opt_count() - 1));
         break;
     case IT_Multi: if (opt_count() < 64) v.m &= (1ull << opt_count()) - 1ull; break;
-    case IT_Curve:   // handles stay in the unit square (x must, for the curve to be a function)
+    case IT_Curve: normalize_curve(v.cv); break;
     case IT_Color:
         v.c = ImVec4(saturate(v.c.x), saturate(v.c.y), saturate(v.c.z), saturate(v.c.w));
         break;
@@ -1169,7 +1184,7 @@ void draw_item(Item& it, float w) {
     // disabled rows explain themselves on hover
     if ((disabled || group_off) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(p, p + ImVec2(w, h))) {
         const char* why = group_off ? ui("ui.group_off") : (it.reason.empty() ? nullptr : it.reason.c_str());
-        if (why) tip(true, &it.reason, why);
+        if (why) tip(true, &it.reason, why, true);   // clicking a disabled row does nothing, so the reason stays up
     }
     // a small accent dot right after the label marks values that differ from their defaults
     float ly = label_center_y(it, w);

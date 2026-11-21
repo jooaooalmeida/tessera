@@ -13,7 +13,8 @@ it works with every backend.
   combo, multi-combo, select list, segmented control, colour picker (SV square, hue, alpha, hex,
   plus rainbow / pulse / two-colour gradient animation), keybind (hold / toggle / always, with
   modifier combinations like Ctrl+Shift+X), text input, list editor (add, remove, drag to
-  reorder), curve editor (cubic bezier), preview canvas, button, text, separator, raw ImGui.
+  reorder), curve editor (click to add points, drag to move, double-click to remove; a smooth
+  line through every point that never overshoots), preview canvas, button, text, separator, raw ImGui.
 - **Key binds, one place for all of them:** right-click any setting and choose *Key binds*.
   A toggle's activation key (`.keybind()`, "only on while M4 is held") lives there, next to value
   binds like "hold Alt: FOV = 10", "toggle V: 110" or "press K: next option". A small key icon
@@ -139,7 +140,7 @@ ts::render();
 ImGui::Render();
 
 if (enabled.active())                               // enabled AND its key condition holds
-    aim_at(*bone, *fov, ts::bezier(*curve, t));
+    aim_at(*bone, *fov, curve->eval(t));          // t in 0..1
 draw_box(ts::live(enabled.color_var(), height01));  // animated colours: the colour right now
 ```
 
@@ -211,8 +212,9 @@ auto fov = ts::get<int>("misc.general.fov");
 
 Item types: `toggle checkbox slider range combo multi select segmented color keybind input list
 curve button text separator`. Common fields: `tooltip`, `badge`, `local`, `visible_if` /
-`enabled_if` (a toggle's path, `!` to negate) with `reason`. Icons use Lucide names. See
-`examples/layout.json`.
+`enabled_if` (a toggle's path, `!` to negate) with `reason`. Icons use Lucide names. A curve's
+`default` is a list of points (`[[0, 0], [0.3, 0.6], [1, 1]]`) or a CSS cubic bezier
+(`[0.25, 0.1, 0.25, 1]`). See `examples/layout.json`.
 
 ## Config format
 
@@ -239,6 +241,12 @@ or truncated pastes are caught by the checksum before anything is applied. Since
 shared, loaded values are kept inside what their widget allows (slider ranges, option counts),
 and integers and multi-select masks are decoded exactly. `config::rename` never replaces an
 existing config.
+
+Keeping configs working across versions of your app: values are matched by path, so adding and
+removing settings is always safe. Renaming an id, or changing a setting's type (say a slider
+becomes a combo), makes saved values for it fall back to the default; a type change is reported
+on stderr. When a setting's meaning changes, give it a new id.
+
 The clipboard text is the same bytes in base85 (Z85 alphabet: no quotes, backslashes or
 spaces). An untouched config is 3 characters; 13 changed values come to about 100.
 

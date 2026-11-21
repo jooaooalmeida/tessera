@@ -8,12 +8,13 @@
 #include <fstream>
 
 static int g_fail = 0;
+static ImVec2 g_display(1280, 800);
 #define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); g_fail++; } } while (0)
 
 static void frame(int n = 1) {
     for (int i = 0; i < n; i++) {
         ImGuiIO& io = ImGui::GetIO();
-        io.DisplaySize = ImVec2(1280, 800);
+        io.DisplaySize = g_display;
         io.DeltaTime = 1.f / 60.f;
         ImGui::NewFrame();
         ts::render();
@@ -64,7 +65,21 @@ int main() {
     frame(2);
     CHECK(ts::can_undo());
     CHECK(ts::undo() && *fov == 90.f);
+    CHECK(ts::ctx().toasts.front().body == "Field of view: 42  \xE2\x86\x92  90");   // what changed, from -> to
     CHECK(ts::redo() && *fov == 42.f);
+    CHECK(ts::ctx().toasts.front().body == "Field of view: 90  \xE2\x86\x92  42");
+    {   // key widgets show the chord
+        auto panic = g.keybind("panic", "Panic");
+        frame(2);
+        panic.set(ts::Keybind(ImGuiMod_Ctrl | ImGuiKey_K, ts::BindMode::Hold));
+        frame(2);
+        CHECK(ts::undo() && panic->key == ImGuiKey_None);
+        CHECK(ts::ctx().toasts.front().body == "Panic: Ctrl+K  \xE2\x86\x92  None");
+    }
+    on.set(false);
+    frame(2);
+    CHECK(ts::undo() && *on == true);
+    CHECK(ts::ctx().toasts.front().body == "Enabled: Off  \xE2\x86\x92  On");
     // several settings changed in one go (like a config load) undo together
     *style = 2; *inner = 7; names->push_back("b");
     frame(2);
@@ -183,12 +198,64 @@ int main() {
     CHECK(!ts::load_language_text("ui.results = %s broken\n") || strcmp(ts::ui("ui.results"), "%d results") == 0);   // placeholder mismatch is ignored
     ts::reset_language();
     CHECK(fov.item()->label == "Field of view");
-    (void)curve;
+    // list rows that finished leaving are dropped (nothing piles up over a session)
+    {
+        ts::select("Aim");
+        frame(5);
+        for (int i = 0; i < 20; i++) { names->push_back("n" + std::to_string(i)); frame(); names->pop_back(); frame(); }
+        frame(90);
+        CHECK(names.item()->list_rows.size() == names->size());
+    }
+
+    // the curve editor: undo sees point edits
+    curve.set(ts::Curve{{0.f, 0.f}, {0.5f, 0.7f}, {1.f, 1.f}});
+    frame(2);
+    CHECK(ts::undo() && curve->points.size() == 5);
 
     // reduced motion and high contrast don't break anything
     ts::get<bool>("settings.interface.reduced_motion").set(true);
     ts::get<bool>("settings.interface.high_contrast").set(true);
     frame(10);
+
+    // the menu's size is a share of the screen: it keeps its proportions at another resolution
+    {
+        ts::set_open(true);
+        *ts::ctx().menu_size = ImVec2(6000.f, 7000.f);   // 60% x 70%
+        frame(30);
+        ImGuiWindow* mw = ImGui::FindWindowByName("##tessera");
+        CHECK(mw && mw->Size.x == 768.f && mw->Size.y == 560.f);
+        g_display = ImVec2(2560, 1600);
+        frame(5);
+        CHECK(mw->Size.x == 1536.f && mw->Size.y == 1120.f);
+        g_display = ImVec2(1280, 800);
+        *ts::ctx().menu_size = ImVec2(100.f, 100.f);     // tiny: the layout's minimum wins
+        frame(5);
+        CHECK(mw->Size.x == 620.f && mw->Size.y == 440.f);
+        ts::ctx().menu_size.set(ImVec2(-1, -1));
+        frame(5);
+    }
+
+    // fades: colours that stand out from the background fade faster, so a panel fades as one;
+    // disabled dimming stays plain
+    {
+        ImVec4 white(1, 1, 1, 1), surface = ts::ctx().theme.surface;
+        ts::push_fade(0.5f);
+        float text_a = ts::style_alpha_for(white), card_a = ts::style_alpha_for(surface);
+        ts::pop_fade();
+        CHECK(text_a < card_a && card_a > 0.45f && text_a < 0.3f);
+        // a panel's base fades over the first half, its content over the second
+        ts::push_panel_fade(0.25f);
+        CHECK(((ts::panel_col(white) >> IM_COL32_A_SHIFT) & 0xFF) == 128);
+        CHECK(((ts::col(white) >> IM_COL32_A_SHIFT) & 0xFF) == 0);
+        ts::pop_fade();
+        ts::push_panel_fade(0.75f);
+        CHECK(((ts::panel_col(white) >> IM_COL32_A_SHIFT) & 0xFF) == 255);
+        CHECK(((ts::col(surface) >> IM_COL32_A_SHIFT) & 0xFF) > 110);
+        ts::pop_fade();
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.5f);   // what BeginDisabled does
+        CHECK(std::fabs(ts::style_alpha_for(white) - 0.5f) < 1e-4f);
+        ImGui::PopStyleVar();
+    }
 
     // a toast's hover animation entry goes away with the toast
     {
@@ -221,8 +288,20 @@ int main() {
         frame(2);
         CHECK(strcmp(ts::ui("ui.search_placeholder"), "Procurar") == 0);
         int fonts = ImGui::GetIO().Fonts->Fonts.Size;
+        // a saved interface scale and menu size come back as they were (no rescaling at startup)
+        ts::set_scale(1.5f);
+        frame(5);
+        *ts::ctx().menu_size = ImVec2(5000.f, 6000.f);
+        ts::ctx().menu_size.set(ImVec2(5000.f, 6000.f));
+        frame(30);   // the per-machine file saves itself
         ts::shutdown();
         ts::init(o);
+        frame(3);
+        CHECK(ts::scale() == 1.5f);
+        CHECK(ts::ctx().menu_size->x == 5000.f && ts::ctx().menu_size->y == 6000.f);
+        ts::set_scale(1.f);
+        ts::ctx().menu_size.set(ImVec2(-1, -1));
+        frame(30);
         CHECK(ImGui::GetIO().Fonts->Fonts.Size == fonts);
         CHECK(ts::load_language_text("ui.search_placeholder = Suchen\n"));   // same language counter as before
         CHECK(strcmp(ts::ui("ui.search_placeholder"), "Suchen") == 0);

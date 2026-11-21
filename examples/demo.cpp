@@ -175,7 +175,8 @@ void demo_build(const char* layout_path) {
         s.slider("smooth", "Smoothing", 1.f, 20.f, 6.5f, "%.1f");
         s.range("reaction", "Reaction time", 0.f, 500.f, 80.f, 160.f, "%.0f ms");
         s.toggle("humanize", "Humanize movement", true);
-        s.curve("curve", "Smoothing curve", ImVec4(0.3f, 0.05f, 0.2f, 1.f)).badge("NEW").tooltip("How the aim eases onto a target over time.");
+        s.curve("curve", "Smoothing curve", ts::Curve{{0.f, 0.f}, {0.25f, 0.08f}, {0.55f, 0.62f}, {1.f, 1.f}}).badge("NEW")
+            .tooltip("How the aim eases onto a target over time. Click to add a point, drag to move it, double-click a point to remove it.");
 
         auto& r = aim.subtab("Accuracy").group("Recoil");
         r.toggle("rcs", "Recoil control", true);

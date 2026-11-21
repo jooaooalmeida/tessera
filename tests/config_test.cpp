@@ -183,11 +183,70 @@ int main() {
     CHECK(std::fabs(ts::bezier(ImVec4(0.f, 0.f, 1.f, 1.f), 0.3f) - 0.3f) < 0.01f);
     CHECK(ts::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 0.f) < 0.001f && ts::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 1.f) > 0.999f);
 
+    // point curves: smooth through every point, never past them
+    {
+        ts::Curve lin;
+        CHECK(std::fabs(lin.eval(0.3f) - 0.3f) < 1e-4f);
+        ts::Curve c{{0.f, 0.f}, {0.3f, 0.8f}, {0.6f, 0.2f}, {1.f, 1.f}};
+        for (auto& q : c.points) CHECK(std::fabs(c.eval(q.x) - q.y) < 1e-4f);   // passes through
+        bool inside = true, smooth = true;
+        float prev = c.eval(0.f);
+        for (int i = 1; i <= 1000; i++) {
+            float x = i / 1000.f, y = c.eval(x);
+            if (y < -1e-4f || y > 1.0001f) inside = false;
+            // between neighbouring points it stays within their values (no overshoot)
+            for (size_t k = 0; k + 1 < c.points.size(); k++)
+                if (x >= c.points[k].x && x <= c.points[k + 1].x) {
+                    float lo = std::min(c.points[k].y, c.points[k + 1].y), hi = std::max(c.points[k].y, c.points[k + 1].y);
+                    if (y < lo - 1e-4f || y > hi + 1e-4f) inside = false;
+                }
+            if (std::fabs(y - prev) > 0.02f) smooth = false;   // no jumps
+            prev = y;
+        }
+        CHECK(inside && smooth);
+        ts::Curve ease = ts::Curve::from_bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f));
+        CHECK(ease.points.size() == 5 && ease.eval(0.f) == 0.f && ease.eval(1.f) == 1.f);
+        CHECK(std::fabs(ease.eval(0.5f) - ts::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 0.5f)) < 0.03f);
+
+        auto curve = ts::tab("Aim").subtab("General").group("Curves").curve("smooth_curve", "Curve");
+        *curve = ts::Curve{{0.f, 0.1f}, {0.2f, 0.5f}, {0.45f, 0.45f}, {0.8f, 0.9f}, {1.f, 0.95f}};
+        std::string t = ts::config::export_text();
+        ts::config::reset();
+        CHECK(curve->points.size() == 5);   // the default (ease)
+        CHECK(ts::config::import_text(t, &err));
+        CHECK(*curve == (ts::Curve{{0.f, 0.1f}, {0.2f, 0.5f}, {0.45f, 0.45f}, {0.8f, 0.9f}, {1.f, 0.95f}}));
+        // a bad curve from a config or the clipboard comes back in shape
+        ts::Value v;
+        CHECK(ts::value_from_text(ts::Kind::Curve, "0.5,0.5; 0.2,2; -1,0.3; 0.205,0.4; 3,1", v));
+        CHECK(v.cv.points.size() == 4 && v.cv.points.front().x == 0.f && v.cv.points.back().x == 1.f);   // 0.205 is too close to 0.2
+        CHECK(v.cv.points[1].y == 1.f);   // clamped into the unit square
+        CHECK(ts::value_from_text(ts::Kind::Curve, ts::value_to_text(ts::get_value(curve.setting())).c_str(), v) && v.cv == *curve);
+        // a point the editor leaves exactly 0.01 from the end (or a neighbour) survives a reload
+        *curve = ts::Curve{{0.f, 0.f}, {0.56f, 0.4f}, {0.57f, 0.5f}, {1.f - 0.01f, 0.9f}, {1.f, 1.f}};
+        std::string edge = ts::config::export_text();
+        ts::config::reset();
+        CHECK(ts::config::import_text(edge, &err) && curve->points.size() == 5);
+        ts::Curve many;
+        many.points.clear();
+        for (int i = 0; i < 40; i++) many.points.push_back(ImVec2(i / 39.f, 0.5f));
+        ts::normalize_curve(many);
+        CHECK((int)many.points.size() == ts::Curve::kMaxPoints && many.points.back().x == 1.f);
+        // JSON: points or a bezier
+        CHECK(ts::load_layout(R"({ "tabs": [ { "name": "Aim", "subtabs": [ { "name": "General", "groups": [ { "name": "Curves", "items": [
+            { "type": "curve", "id": "json_points", "default": [[0, 0], [0.5, 0.8], [1, 1]] },
+            { "type": "curve", "id": "json_bezier", "default": [0.42, 0, 0.58, 1] } ] } ] } ] } ] })", &err));
+        CHECK(ts::get<ts::Curve>("aim.general.json_points")->points.size() == 3);
+        CHECK(ts::get<ts::Curve>("aim.general.json_bezier")->points.size() == 5);
+        ts::config::reset();
+    }
+
     // themes: only theme settings travel
     {
         std::string t = ts::theme::export_text();
         CHECK(ts::theme::import_text(t, &err));
+        *fov = 33.f;
         CHECK(!ts::theme::import_text(ts::config::export_text(), &err));   // a config is not a theme
+        ts::config::reset();
     }
 
     // multi-selects keep every bit, up to 60 options (a double would drop bits past 53)
@@ -248,6 +307,20 @@ int main() {
         CHECK(ts::config::decode(b.data(), b.size(), &err));
         CHECK(key->key == ImGuiKey_None);
         ts::config::reset();
+    }
+
+    // an entry saved under another type (the setting changed type since) leaves the default alone
+    {
+        std::vector<uint8_t> b = {1, 0};
+        uint32_t k = (count.setting()->key << 3) | 7;   // count is an int; 7 = bytes
+        b.push_back((uint8_t)k); b.push_back((uint8_t)(k >> 8)); b.push_back((uint8_t)(k >> 16));
+        b.push_back(2); b.push_back('4'); b.push_back('2');
+        uint8_t crc = 0;
+        for (size_t i = 2; i < b.size(); i++) { crc ^= b[i]; for (int j = 0; j < 8; j++) crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07) : (uint8_t)(crc << 1); }
+        b[1] = crc;
+        *count = 5;
+        CHECK(ts::config::decode(b.data(), b.size(), &err));
+        CHECK(*count == 0);
     }
 
     // a key chip shows held modifiers while it waits for the key
