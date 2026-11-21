@@ -77,6 +77,37 @@ cmake --build build
 ./build/tessera_tests && ./build/tessera_smoke
 ```
 
+### Windows
+
+You need Visual Studio 2022 or newer with the **Desktop development with C++** workload
+(it includes CMake) and Git, which CMake uses to download GLFW. From a PowerShell prompt in
+the repository:
+
+```powershell
+cmake -S . -B build                          # picks the newest Visual Studio
+cmake --build build --config Release
+.\build\Release\tessera_demo_dx11.exe        # Win32 + Direct3D 11; Insert toggles the menu
+.\build\Release\tessera_demo_gl3.exe         # GLFW + OpenGL 3
+ctest --test-dir build -C Release            # config codec + single-header smoke test
+```
+
+Visual Studio is a multi-config generator, so binaries land in `build\Release\` (or
+`build\Debug\` with `--config Debug`). You can also open the folder in Visual Studio
+(**File > Open > Folder**) and build from there, or use Ninja from a *Developer PowerShell
+for VS* (`cmake -S . -B build -G Ninja`, binaries in `build\`).
+
+FreeType is optional; without it CMake prints a warning and falls back to stb_truetype. To
+use it, install it with [vcpkg](https://vcpkg.io) and point CMake at vcpkg's toolchain file
+(start from a fresh `build` folder):
+
+```powershell
+vcpkg install freetype:x64-windows
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake"
+```
+
+Python 3 is optional too. With it, the build regenerates `single_include/tessera.h` from
+`src/`. Without it, the committed copy is used.
+
 Demo hosts, all sharing `examples/demo.cpp`:
 
 | host | folder | platforms |
