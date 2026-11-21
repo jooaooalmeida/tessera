@@ -83,7 +83,7 @@
   "ui.drag_to_move": "Zum Verschieben ziehen",
   "ui.hold_shift": "Umschalt halten, um am Raster einzurasten",
   "ui.snapping": "Rastet am Raster ein",
-  "ui.no_configs": "Noch keine Konfigurationen - unten benennen",
+  "ui.no_configs": "Noch keine Konfigurationen. Unten einen Namen eingeben.",
   "ui.new_config_hint": "Name der neuen Konfiguration",
   "ui.create": "Erstellen",
   "ui.selected": "Ausgewählt",

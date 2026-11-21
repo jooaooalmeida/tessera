@@ -20280,7 +20280,7 @@ static const UiString kUi[] = {
     {"ui.hold_shift", "Hold Shift to snap to the grid"},
     {"ui.snapping", "Snapping to the grid"},
     // configs
-    {"ui.no_configs", "No configs yet - name one below"},
+    {"ui.no_configs", "No configs yet. Name one below."},
     {"ui.new_config_hint", "New config name"},
     {"ui.create", "Create"},
     {"ui.selected", "Selected"},

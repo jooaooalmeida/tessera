@@ -5,6 +5,9 @@ Sidebar tabs, sliding subtabs, animated custom widgets, search, notifications, o
 overlay widgets and a compact config system. It only talks to ImGui and `ImDrawList`, so
 it works with every backend.
 
+To add Tessera to an existing ImGui project by dropping in one file, with no build system, see
+[Getting started](docs/getting-started.md).
+
 ![Tessera](docs/screenshots/01_aim.png)
 
 ## Features
@@ -80,6 +83,7 @@ Demo hosts, all sharing `examples/demo.cpp`:
 |---|---|---|
 | GLFW + Metal (with the headless screenshot mode) | `examples/glfw_metal` | macOS |
 | GLFW + OpenGL 3 | `examples/glfw_opengl3` | Windows, Linux, macOS |
+| Minimal: the single header in a stock ImGui app ([guide](docs/getting-started.md)) | `examples/minimal` | Windows, Linux, macOS |
 | Win32 + Direct3D 11 | `examples/win32_dx11` | Windows |
 | SDL3 + OpenGL 3 (`-DTESSERA_EXAMPLE_SDL3=ON`, downloads SDL3) | `examples/sdl3_opengl3` | Windows, Linux, macOS |
 
@@ -103,7 +107,8 @@ tagged 1.93.0 release.
 
 Everywhere else just `#include "tessera.h"`. JSON layouts and JSON language files are opt-in
 there: define `TESSERA_JSON` and have `nlohmann/json.hpp` on the include path. The text language
-format works without it.
+format works without it. [Getting started](docs/getting-started.md) walks through the whole
+setup, with compile commands for each platform.
 
 ## Usage
 
