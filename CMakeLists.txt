@@ -62,8 +62,8 @@ target_include_directories(tessera
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/third_party ${IMGUI_DIR})
 target_link_libraries(tessera PUBLIC imgui)
-if(NOT TESSERA_JSON)
-    target_compile_definitions(tessera PRIVATE TESSERA_NO_JSON)
+if(TESSERA_JSON)
+    target_compile_definitions(tessera PRIVATE TESSERA_JSON)
 endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(tessera PRIVATE -Wall -Wextra -Wno-unused-parameter)
@@ -104,6 +104,10 @@ function(tessera_demo name)
     target_include_directories(${name} PRIVATE ${IMGUI_DIR}/backends ${CMAKE_CURRENT_SOURCE_DIR}/examples)
     target_compile_definitions(${name} PRIVATE TESSERA_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
     target_link_libraries(${name} PRIVATE tessera)
+    # the demo's assets beside the binary, so it runs outside the source tree
+    add_custom_command(TARGET ${name} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/examples/lang $<TARGET_FILE_DIR:${name}>/lang
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/examples/layout.json $<TARGET_FILE_DIR:${name}>/layout.json)
 endfunction()
 
 if(TESSERA_BUILD_EXAMPLES)

@@ -24,9 +24,9 @@ void history_frame() {
     if (ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsAnyItemActive() || c.capture_id) return;
     HistoryEntry e;
     for (Setting& s : c.settings) {
-        Value v = s.stored();
         Value& sh = c.shadow[s.index];
-        if (same_value(v, sh)) continue;
+        if (stored_equals(&s, sh)) continue;   // compared in place: no copies on quiet frames
+        Value v = s.stored();
         if (s.history) e.changes.push_back({s.index, sh, v});
         sh = std::move(v);
     }
@@ -47,8 +47,7 @@ void history_frame() {
 }
 
 static void apply(Setting& s, const Value& v) {
-    if (s.overridden) s.saved = v;
-    else set_value(&s, v);
+    store_value(&s, v);
     fire_changed(&s);
 }
 

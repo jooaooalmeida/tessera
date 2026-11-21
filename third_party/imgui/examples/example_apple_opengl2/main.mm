@@ -191,14 +191,19 @@
 -(void)setupMenu
 {
     NSMenu* mainMenuBar = [[NSMenu alloc] init];
-    NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"Dear ImGui OSX+OpenGL2 Example"];
-    NSMenuItem* quitMenuItem = [appMenu addItemWithTitle:@"Quit" action:@selector(terminate:) keyEquivalent:@"q"];
-    [quitMenuItem setTarget:NSApp];
-    [quitMenuItem setKeyEquivalentModifierMask:NSEventModifierFlagCommand];
+    NSMenu* appMenu;
+    NSMenuItem* menuItem;
 
-    NSMenuItem* appMenuItem = [[NSMenuItem alloc] init];
-    [appMenuItem setSubmenu:appMenu];
-    [mainMenuBar addItem:appMenuItem];
+    appMenu = [[NSMenu alloc] initWithTitle:@"Dear ImGui OSX+OpenGL2 Example"];
+    menuItem = [appMenu addItemWithTitle:@"Quit Dear ImGui OSX+OpenGL2 Example" action:@selector(terminate:) keyEquivalent:@"q"];
+    [menuItem setKeyEquivalentModifierMask:NSEventModifierFlagCommand];
+
+    menuItem = [[NSMenuItem alloc] init];
+    [menuItem setSubmenu:appMenu];
+
+    [mainMenuBar addItem:menuItem];
+
+    appMenu = nil;
     [NSApp setMainMenu:mainMenuBar];
 }
 
@@ -209,6 +214,10 @@
 
 -(void)applicationDidFinishLaunching:(NSNotification *)aNotification
 {
+    // Make the application a foreground application (else it won't receive keyboard events)
+    ProcessSerialNumber psn = {0, kCurrentProcess};
+    TransformProcessType(&psn, kProcessTransformToForegroundApplication);
+
     // Menu
     [self setupMenu];
 
@@ -232,8 +241,6 @@
         NSLog(@"No OpenGL Context!");
 
     [view initialize];
-
-    [NSApp activateIgnoringOtherApps:YES];
 }
 
 @end
@@ -242,17 +249,14 @@
 // Application main() function
 //-----------------------------------------------------------------------------------
 
-int main(int, const char**)
+int main(int argc, const char* argv[])
 {
     @autoreleasepool
     {
-        [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-
-        AppDelegate* appDelegate = [[AppDelegate alloc] init];
-        [NSApp setDelegate:appDelegate];
-
+        NSApp = [NSApplication sharedApplication];
+        AppDelegate* delegate = [[AppDelegate alloc] init];
+        [[NSApplication sharedApplication] setDelegate:delegate];
         [NSApp run];
     }
-    return 0;
+    return NSApplicationMain(argc, argv);
 }

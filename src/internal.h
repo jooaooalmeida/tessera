@@ -76,6 +76,8 @@ struct Setting {
     std::string vb_cache; std::vector<ValueBind> vbinds;
     bool overridden = false;   // a value bind is holding a temporary value
     Value saved;               // the real value while overridden
+    Value applied;             // the value of the bind that is holding it
+    bool user_edit = false;    // edited on its widget while overridden: kept when the key is released
 
     void* ptr();
     bool is_default();
@@ -88,6 +90,13 @@ Setting* make_setting(const std::string& path, Kind kind);
 void fire_changed(Setting* s);
 Value get_value(Setting* s);
 void set_value(Setting* s, const Value& v);
+// set the value configs and undo see: under a value bind it waits in `saved` until the key is released
+void store_value(Setting* s, const Value& v);
+// does the stored value equal v (compared in place, no copies)
+bool stored_equals(Setting* s, const Value& v);
+// clamp a value to what its widget allows (slider range, option count, ...)
+void clamp_value(Setting* s, Value& v);
+void sanitize(Setting* s);
 std::string setting_label(Setting* s);
 const ColorFx& color_fx(Setting* s);
 void set_color_fx(Setting* s, const ColorFx& fx);
@@ -164,6 +173,7 @@ inline float ease_out(float t) { t = saturate(t); return 1.f - (1.f - t) * (1.f 
 // Notifications / overlays
 // ---------------------------------------------------------------------------------------------
 struct ToastItem {
+    ImGuiID id = 0;
     std::string title, body;
     Toast type;
     float duration, age = 0.f, y = -1.f, in = 0.f;
@@ -188,9 +198,11 @@ struct RowAnim {
     void update(const std::vector<std::string>& keys);
     Row* find(const std::string& key);
 };
+struct BindRow { std::string key, label, chip; bool on = false; };
 class KeybindList : public Overlay {
 public:
     RowAnim anim;
+    std::unordered_map<std::string, BindRow> last;   // rows keep their text while fading out
     ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
     ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;
 };
@@ -202,6 +214,11 @@ public:
     ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
     ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;
 };
+
+// Animated popups (widgets.cpp): plain windows with their own open state.
+struct PopupState { bool open = false; float t = 0.f; int opened_frame = -1; ImVec2 opener_min, opener_max; float h = 0.f; float scale = 0.f; };
+// cap-height metrics cache (core.cpp)
+struct CapMetrics { ImFont* f; float size, top, bottom; };
 
 // ---------------------------------------------------------------------------------------------
 // Undo history
@@ -223,8 +240,6 @@ struct Context {
     std::vector<std::unique_ptr<Tab>> tabs;
     Tab* settings_tab = nullptr;
     Tab* active_tab = nullptr;
-    float tab_indicator_y = -1.f;
-    float sub_indicator_x = -1.f, sub_indicator_w = 0.f;
 
     std::deque<Setting> settings;   // deque: stable addresses
     std::unordered_map<std::string, Setting*> by_path;
@@ -264,7 +279,6 @@ struct Context {
     int capture_frames = 0;
     int capture_seen = -1;
     ImGuiKey capture_mod = ImGuiKey_None;   // a modifier pressed alone: bound on release
-    ImVec2 window_pos = ImVec2(-1, -1);
 
     std::vector<ToastItem> toasts;
     std::vector<std::unique_ptr<Overlay>> overlays;
@@ -303,6 +317,28 @@ struct Context {
     int theme_selected = -1;
     float theme_list_age = 1e9f;
     std::string new_theme_name;
+    float theme_delete_armed = 0.f;
+
+    // per-context UI state (kept here, not in statics, so shutdown() + init() starts clean)
+    std::unordered_map<ImGuiID, PopupState> popups;
+    ImGuiID current_popup = 0;
+    ImVec2 ctx_menu_at, vb_menu_at, group_menu_at;
+    std::unordered_map<std::string, float> search_heights;
+    std::vector<CapMetrics> cap_cache;
+    Tab* tab_slide_from = nullptr;
+    Tab* tab_slide_to = nullptr;
+    float tab_slide = 1.f;
+    Tab* sub_slide_tab = nullptr;
+    int sub_slide_from = 0, sub_slide_to = 0;
+    float sub_slide = 1.f;
+    bool menu_moving = false;
+    int resize_axes = 0;
+    const void* last_page = nullptr;
+    std::unordered_map<const char*, const char*> ui_cache;   // ui(): by key address
+    int ui_cache_gen = -1;
+    ImGuiID toast_counter = 0;
+    bool fonts_loaded = false;
+    bool in_widget = false;    // inside draw_item: value changes there are the user's edits
 
     // built-in settings
     Var<bool> dark;
@@ -447,7 +483,7 @@ float key_chip_ex(Keybind& kb, const void* id, ImVec2 right_top, float h, bool c
 // value binds
 void value_binds_frame();
 void value_binds_popup(Item& it);
-void open_value_binds(Item& it, ImVec2 at);
+void open_value_binds(ImVec2 at);
 std::string format_value(Item& it, const Value& v);
 bool bindable(Item& it);
 std::string vb_serialize(const std::vector<ValueBind>& binds);

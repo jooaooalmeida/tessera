@@ -81,6 +81,47 @@ int main() {
     CHECK(*fov == 42.f);
     CHECK(ts::undo() && *fov == 90.f);   // the bind didn't leave history steps behind
 
+    // an edit made while a bind holds its value is kept when the key is released
+    fov.set(42.f);
+    frame(2);
+    io.AddKeyEvent(ImGuiKey_LeftAlt, true); io.AddKeyEvent(ImGuiMod_Alt, true);
+    frame(2);
+    CHECK(*fov == 10.f);
+    ts::ctx().in_widget = true;   // what dragging the slider does
+    fov.set(55.f);
+    ts::ctx().in_widget = false;
+    frame(2);
+    CHECK(*fov == 55.f);    // the bind doesn't fight the drag
+    io.AddKeyEvent(ImGuiKey_LeftAlt, false); io.AddKeyEvent(ImGuiMod_Alt, false);
+    frame(2);
+    CHECK(*fov == 55.f && fov.setting()->stored().f == 55.f);
+    fov.set(42.f);
+    frame(2);
+    // the host writing the value (through bind(), Var::set) doesn't cancel the bind or lose the real value
+    io.AddKeyEvent(ImGuiKey_LeftAlt, true); io.AddKeyEvent(ImGuiMod_Alt, true);
+    frame(2);
+    fov.set(70.f);
+    frame(2);
+    CHECK(*fov == 10.f);
+    io.AddKeyEvent(ImGuiKey_LeftAlt, false); io.AddKeyEvent(ImGuiMod_Alt, false);
+    frame(2);
+    CHECK(*fov == 42.f);
+    // two binds: an edit under a latched toggle doesn't switch off the other bind
+    {
+        auto twin = g.slider("twin", "Twin", 0.f, 100.f, 50.f, "%.0f").hotkey(ImGuiKey_T, 20.f, ts::BindMode::Toggle).hotkey(ImGuiKey_H, 90.f);
+        frame(2);
+        io.AddKeyEvent(ImGuiKey_T, true); frame(); io.AddKeyEvent(ImGuiKey_T, false); frame(2);
+        CHECK(*twin == 20.f);
+        ts::ctx().in_widget = true; twin.set(33.f); ts::ctx().in_widget = false;
+        frame(2);
+        CHECK(*twin == 33.f);
+        io.AddKeyEvent(ImGuiKey_H, true); frame(2);
+        CHECK(*twin == 90.f);     // the hold bind still applies
+        io.AddKeyEvent(ImGuiKey_H, false); frame(2);
+        io.AddKeyEvent(ImGuiKey_T, true); frame(); io.AddKeyEvent(ImGuiKey_T, false); frame(2);
+        CHECK(*twin == 33.f);     // the user's edit is what's left once every bind lets go
+    }
+
     // key chords: Ctrl+K toggles the attached key
     CHECK(!on.active());
     io.AddKeyEvent(ImGuiMod_Ctrl, true); frame();
@@ -99,6 +140,13 @@ int main() {
     frame(3);
     CHECK(ts::ctx().search_count == 1);
     ts::set_search("");
+    // search ignores case for accented letters too
+    auto accent_item = g.toggle("acao", "A\xC3\xA7\xC3\xA3o r\xC3\xA1pida");
+    ts::set_search("A\xC3\x87\xC3\x83O R\xC3\x81PIDA");
+    frame(3);
+    CHECK(ts::ctx().search_count == 1);
+    ts::set_search("");
+    (void)accent_item;
 
     // animated colour
     ts::ColorFx fx; fx.mode = 1; fx.speed = 2.f;
@@ -141,6 +189,46 @@ int main() {
     ts::get<bool>("settings.interface.reduced_motion").set(true);
     ts::get<bool>("settings.interface.high_contrast").set(true);
     frame(10);
+
+    // a toast's hover animation entry goes away with the toast
+    {
+        ts::notify("Bye", "", ts::Toast::Info, 0.05f);
+        ImGuiID id = ImHashStr("tessera_toast") ^ ts::ctx().toast_counter;
+        frame(2);
+        CHECK(ts::ctx().anims.count(id) == 1);
+        frame(120);
+        CHECK(ts::ctx().anims.count(id) == 0);
+    }
+
+    // shutdown with another ImGui context current leaves that context's fonts alone
+    {
+        ImGuiContext* mine = ImGui::GetCurrentContext();
+        ImGuiContext* other = ImGui::CreateContext();
+        ImGui::SetCurrentContext(other);
+        ImGui::GetIO().Fonts->AddFontDefault();
+        int other_fonts = ImGui::GetIO().Fonts->Fonts.Size;
+        ts::shutdown();
+        CHECK(ImGui::GetIO().Fonts->Fonts.Size == other_fonts);
+        ImGui::DestroyContext(other);
+        ImGui::SetCurrentContext(mine);
+        ts::init(o);
+        frame(3);
+    }
+
+    // shutdown + init starts clean: no doubled fonts, no strings from the old context
+    {
+        CHECK(ts::load_language_text("ui.search_placeholder = Procurar\n"));
+        frame(2);
+        CHECK(strcmp(ts::ui("ui.search_placeholder"), "Procurar") == 0);
+        int fonts = ImGui::GetIO().Fonts->Fonts.Size;
+        ts::shutdown();
+        ts::init(o);
+        CHECK(ImGui::GetIO().Fonts->Fonts.Size == fonts);
+        CHECK(ts::load_language_text("ui.search_placeholder = Suchen\n"));   // same language counter as before
+        CHECK(strcmp(ts::ui("ui.search_placeholder"), "Suchen") == 0);
+        ts::tab("Again").group("G").toggle("x", "X");
+        frame(10);
+    }
 
     ts::shutdown();
     ImGui::DestroyContext();

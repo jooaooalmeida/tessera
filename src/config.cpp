@@ -149,12 +149,10 @@ struct Reader {
         }
         return v;
     }
-    double number() {
-        uint64_t v = varint();
-        int d = (int)(v & 3);
-        double q = (double)unzigzag(v >> 2);
+    double number() { return number_of(varint()); }
+    static double number_of(uint64_t v) {
         static const double pow10[] = {1, 10, 100, 1000};
-        return q / pow10[d];
+        return (double)unzigzag(v >> 2) / pow10[v & 3];
     }
 };
 
@@ -169,7 +167,7 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
     if (crc8(r.p, (size_t)(r.e - r.p)) != crc) return fail(ui("ui.err_damaged"));
 
     // parse fully before touching any value, so a bad config never half-applies
-    struct Val { Setting* s; uint32_t type; double num = 0; uint32_t u = 0; uint64_t key = 0; float f = 0; ImVec2 v; std::string t; };
+    struct Val { Setting* s; uint32_t type; double num = 0; uint64_t raw = 0; uint32_t u = 0; uint64_t key = 0; float f = 0; ImVec2 v; std::string t; };
     std::vector<Val> vals;
     int entries = 0, hits = 0;
     while (r.ok && r.p < r.e) {
@@ -180,7 +178,7 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
         v.s = it != ctx().by_key.end() ? it->second : nullptr;
         switch (v.type) {
         case 0: case 1: break;
-        case 2: v.num = r.number(); break;
+        case 2: v.raw = r.varint(); v.num = Reader::number_of(v.raw); break;
         case 3: case 4: for (int i = 0; i < 4; i++) v.u |= (uint32_t)r.u8() << (8 * i); memcpy(&v.f, &v.u, 4); break;
         case 5: v.key = r.varint(); break;
         case 6: v.v.x = (float)r.number(); v.v.y = (float)r.number(); break;
@@ -207,21 +205,34 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
         bool numeric = v.type <= 3;
         switch (s.kind) {
         case Kind::Bool: if (numeric) nv.b = num != 0.0; break;
-        case Kind::Int: if (numeric) nv.i = (int)std::lround(num); break;
+        case Kind::Int:
+            if (v.type == 2 && (v.raw & 3) == 0) nv.i = (int)unzigzag(v.raw >> 2);   // exact, no float rounding
+            else if (numeric) nv.i = (int)std::lround(num);
+            break;
         case Kind::Float: if (numeric) nv.f = (float)num; break;
-        case Kind::Mask: if (numeric) nv.m = (uint64_t)(int64_t)num; break;
+        case Kind::Mask:   // exact: a double only holds 53 bits, masks use up to 60
+            if (v.type == 2 && (v.raw & 3) == 0) nv.m = (uint64_t)unzigzag(v.raw >> 2);
+            else if (v.type <= 1) nv.m = v.type;
+            break;
         case Kind::Color: if (v.type == 4) nv.c = ImGui::ColorConvertU32ToFloat4(v.u); break;
         case Kind::Key:
             if (v.type == 5) {
                 uint64_t code = v.key >> 2;
-                nv.k = Keybind((ImGuiKey)(code & 0xFFFF), (BindMode)std::min<uint64_t>(v.key & 3u, 2u), mods_from_bits((uint32_t)(code >> 16) & 0xF));
+                ImGuiKey key = (ImGuiKey)(code & 0xFFFF);
+                // a crafted config could name any 16-bit code; ImGui indexes its key tables with it
+                if (key != ImGuiKey_None && !ImGui::IsNamedKey(key)) key = ImGuiKey_None;
+                nv.k = Keybind(key, (BindMode)std::min<uint64_t>(v.key & 3u, 2u), key == ImGuiKey_None ? 0 : mods_from_bits((uint32_t)(code >> 16) & 0xF));
             }
             break;
         case Kind::Vec2: if (v.type == 6) nv.v = v.v; break;
         case Kind::Text: if (v.type == 7) nv.s = v.t; break;
         case Kind::List: if (v.type == 7) value_from_text(Kind::List, v.t.c_str(), nv); break;
         }
-        if (s.overridden) s.saved = nv; else set_value(&s, nv);
+        store_value(&s, nv);
+        // shared configs come from other people: keep what they set inside what the widget allows.
+        // Only these: settings left at their default keep it, even one outside the range on purpose
+        // (a combo at -1 for "nothing chosen")
+        sanitize(&s);
     }
     for (Setting* s : touched) fire_changed(s);
     return true;
@@ -398,7 +409,10 @@ bool config::rename(std::string_view from, std::string_view to) {
     std::error_code ec;
     std::string a = clean_name(from), b = clean_name(to);
     if (b.empty()) return false;
-    fs::rename(dir() / (a + kExt), dir() / (b + kExt), ec);
+    fs::path src = dir() / (a + kExt), dst = dir() / (b + kExt);
+    // never replace another config (a case-only rename of the same file is fine)
+    if (fs::exists(dst, ec) && !fs::equivalent(src, dst, ec)) return false;
+    fs::rename(src, dst, ec);
     if (!ec && ctx().config_name == a) ctx().config_name = b;
     ctx().config_list_age = 1e9f;
     return !ec;
@@ -452,8 +466,10 @@ bool theme::load(std::string_view name) {
 
 bool theme::remove(std::string_view name) {
     std::error_code ec;
-    bool ok = fs::remove(theme_dir() / (clean_name(name) + kThemeExt), ec);
+    std::string n = clean_name(name);
+    bool ok = fs::remove(theme_dir() / (n + kThemeExt), ec);
     ctx().theme_list_age = 1e9f;
+    if (ok) notify(ui("ui.theme_deleted"), n, Toast::Info, 2.5f);
     return ok;
 }
 
@@ -529,7 +545,7 @@ static int file_list(const char* id, std::vector<config::Info>& list, int& selec
         const config::Info& info = list[i];
         ImGui::PushID(i);
         ImVec2 ra = ImGui::GetCursorScreenPos();
-        if (ImGui::InvisibleButton("##r", ImVec2(rw, row))) { selected = i; c.delete_armed = 0.f; }
+        if (ImGui::InvisibleButton("##r", ImVec2(rw, row))) { selected = i; c.delete_armed = c.theme_delete_armed = 0.f; }
         bool dbl = ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
         bool sel = selected == i;
         bool is_loaded = info.name == loaded;
@@ -639,16 +655,7 @@ static void actions_ui(float w) {
     p.y += h + gap;
     ImGui::SetCursorScreenPos(p);
     if (small_button("##reset", TS_ICON_ROTATE_CCW, ui("ui.reset_all"), ImVec2(w, h))) { config::reset(); notify(ui("ui.settings_reset"), ui("ui.settings_reset_body")); }
-    p.y += h + 10_dp;
-
-    // live size readout: the whole point of the format
-    std::vector<uint8_t> blob = config::encode(false);
-    int changed = 0;
-    for (Setting& s : c.settings) if (!s.local && !s.is_default()) changed++;
-    char info[128];
-    snprintf(info, sizeof info, ui("ui.size_readout"), changed, blob.size(), blob.size() + (blob.size() + 3) / 4);
-    text_in(dl, c.body, c.fs - 2_dp, Box::at(p, ImVec2(w, 16_dp)), col(t.faint), info);
-    p.y += 18_dp;
+    p.y += h;
     ImGui::SetCursorScreenPos(p - ImVec2(0, 1));
     ImGui::Dummy(ImVec2(w, 1));
 }
@@ -783,7 +790,12 @@ static void theme_files_ui(float w) {
     if (!has_sel) ImGui::BeginDisabled();
     if (small_button("##tload", TS_ICON_FOLDER_OPEN, ui("ui.load"), ImVec2(third, h))) theme::load(c.theme_list[c.theme_selected].name);
     ImGui::SetCursorScreenPos(p + ImVec2(third + gap, 0));
-    if (small_button("##tdel", TS_ICON_TRASH_2, ui("ui.delete"), ImVec2(third, h))) { theme::remove(c.theme_list[c.theme_selected].name); c.theme_selected = -1; }
+    c.theme_delete_armed = std::max(0.f, c.theme_delete_armed - c.dt);
+    bool armed = c.theme_delete_armed > 0.f;
+    if (small_button("##tdel", TS_ICON_TRASH_2, armed ? ui("ui.confirm_delete") : ui("ui.delete"), ImVec2(third, h), false, armed)) {
+        if (armed) { theme::remove(c.theme_list[c.theme_selected].name); c.theme_selected = -1; c.theme_delete_armed = 0.f; }
+        else c.theme_delete_armed = 3.f;
+    }
     if (!has_sel) ImGui::EndDisabled();
     ImGui::SetCursorScreenPos(p + ImVec2((third + gap) * 2.f, 0));
     if (small_button("##treset", TS_ICON_ROTATE_CCW, ui("ui.reset"), ImVec2(w - (third + gap) * 2.f, h))) theme::reset();

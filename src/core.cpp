@@ -44,20 +44,24 @@ void* Value::ptr() {
 
 static ImU32 rgba8(const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c); }
 
-bool same_value(const Value& a, const Value& b) {
-    if (a.kind != b.kind) return false;
-    switch (a.kind) {
-    case Kind::Bool: return a.b == b.b;
-    case Kind::Int: return a.i == b.i;
-    case Kind::Float: return a.f == b.f;
-    case Kind::Color: return a.c.x == b.c.x && a.c.y == b.c.y && a.c.z == b.c.z && a.c.w == b.c.w;
-    case Kind::Key: return a.k == b.k;
-    case Kind::Mask: return a.m == b.m;
-    case Kind::Text: return a.s == b.s;
-    case Kind::Vec2: return a.v.x == b.v.x && a.v.y == b.v.y;
-    case Kind::List: return a.l == b.l;
+// the value of `kind` stored at p (a Value field or a setting's storage) equals v
+static bool equal_at(Kind kind, const void* p, const Value& v) {
+    switch (kind) {
+    case Kind::Bool: return *(const bool*)p == v.b;
+    case Kind::Int: return *(const int*)p == v.i;
+    case Kind::Float: return *(const float*)p == v.f;
+    case Kind::Color: { const ImVec4& c = *(const ImVec4*)p; return c.x == v.c.x && c.y == v.c.y && c.z == v.c.z && c.w == v.c.w; }
+    case Kind::Key: return *(const Keybind*)p == v.k;
+    case Kind::Mask: return *(const uint64_t*)p == v.m;
+    case Kind::Text: return *(const std::string*)p == v.s;
+    case Kind::Vec2: { const ImVec2& q = *(const ImVec2*)p; return q.x == v.v.x && q.y == v.v.y; }
+    case Kind::List: return *(const std::vector<std::string>*)p == v.l;
     }
     return true;
+}
+
+bool same_value(const Value& a, const Value& b) {
+    return a.kind == b.kind && equal_at(a.kind, const_cast<Value&>(a).ptr(), b);
 }
 
 static std::string key_text(const Keybind& k) {
@@ -195,7 +199,18 @@ void set_value(Setting* s, const Value& v) {
     }
 }
 
-Value Setting::stored() { return overridden ? saved : get_value(this); }
+Value Setting::stored() { return overridden && !user_edit ? saved : get_value(this); }
+
+void store_value(Setting* s, const Value& v) {
+    if (s->overridden && !s->user_edit) { s->saved = v; return; }
+    set_value(s, v);
+    if (s->overridden) s->saved = v;   // the user's edit stays the live value
+}
+
+bool stored_equals(Setting* s, const Value& v) {
+    if (s->overridden && !s->user_edit) return same_value(s->saved, v);
+    return v.kind == s->kind && equal_at(s->kind, s->ptr(), v);
+}
 
 bool Setting::is_default() {
     Value v = stored();
@@ -204,8 +219,7 @@ bool Setting::is_default() {
 }
 
 void Setting::reset() {
-    if (overridden) { saved = def; return; }
-    set_value(this, def);
+    store_value(this, def);
     latch = false;
 }
 
@@ -235,6 +249,11 @@ Setting* make_setting(const std::string& path, Kind kind) {
 }
 
 void fire_changed(Setting* s) {
+    // a widget wrote over the value a bind is holding: the user's edit wins (see value_binds_frame)
+    if (s->overridden && !s->user_edit && ctx().in_widget && !same_value(get_value(s), s->applied)) {
+        s->user_edit = true;
+        s->saved = get_value(s);
+    }
     for (auto& fn : s->on_change) fn();
 }
 
@@ -341,10 +360,8 @@ Setting* lookup(std::string_view path, Kind kind) {
     return (it != ctx().by_path.end() && it->second->kind == kind) ? it->second : nullptr;
 }
 void bind(Setting* s, void* ext) {
-    Value v = get_value(s);   // the bound variable's value becomes the default
     s->external = ext;
-    s->def = get_value(s);
-    (void)v;
+    s->def = get_value(s);   // the bound variable's value becomes the default
 }
 void set_local(Setting* s) {
     s->local = true;
@@ -731,6 +748,7 @@ void init(const Options& o) {
         c.body = add_font(fonts::font_inter_medium_compressed_data, fonts::font_inter_medium_compressed_size, o.font_size);
         c.bold = add_font(fonts::font_inter_semibold_compressed_data, fonts::font_inter_semibold_compressed_size, o.font_size);
         ImGui::GetIO().FontDefault = c.body;
+        c.fonts_loaded = true;
     }
     build_settings_tab();          // configs are core: always present, always last
     apply_palettes_to_theme();
@@ -738,14 +756,35 @@ void init(const Options& o) {
     overlays_init();
 }
 
-void shutdown() { delete g_ctx; g_ctx = nullptr; }
+void shutdown() {
+    if (!g_ctx) return;
+    // fonts we added go with us, so init() again doesn't stack a second copy in the atlas
+    if (g_ctx->fonts_loaded && ImGui::GetCurrentContext()) {
+        ImGuiIO& io = ImGui::GetIO();
+        for (ImFont* f : {g_ctx->body, g_ctx->bold}) {
+            // another ImGui context may be current (multi-context hosts, a recreated context):
+            // only touch fonts that live in this atlas
+            if (!f || f->OwnerAtlas != io.Fonts || !io.Fonts->Fonts.contains(f)) continue;
+            if (io.FontDefault == f) io.FontDefault = nullptr;
+            io.Fonts->RemoveFont(f);
+        }
+    }
+    delete g_ctx;
+    g_ctx = nullptr;
+    g_dp = 1.f;
+}
 bool is_open() { return ctx().open; }
 void set_open(bool o) { ctx().open = o; }
 void toggle() { ctx().open = !ctx().open; }
 bool select(std::string_view name, int sub) {
     Context& c = ctx();
     for (auto& t : c.tabs)
-        if (t->name_ == name || t->slug_ == name || t->label_ == name) { c.active_tab = t.get(); t->active_ = sub; c.search[0] = 0; return true; }
+        if (t->name_ == name || t->slug_ == name || t->label_ == name) {
+            c.active_tab = t.get();
+            t->active_ = std::max(0, std::min(sub, (int)t->subs_.size() - 1));
+            c.search[0] = 0;
+            return true;
+        }
     return false;
 }
 void set_search(std::string_view text) { snprintf(ctx().search, sizeof ctx().search, "%.*s", (int)text.size(), text.data()); }
@@ -811,9 +850,8 @@ void arc(ImDrawList* dl, ImVec2 center, float r, float a0, float a1, ImU32 c, fl
 
 // Cap-height metrics per (font, size): the ink top/bottom of "H" relative to the text origin.
 static void cap_metrics(ImFont* f, float size, float& top, float& bottom) {
-    struct Key { ImFont* f; float s; float top, bottom; };
-    static std::vector<Key> cache;
-    for (auto& k : cache) if (k.f == f && k.s == size) { top = k.top; bottom = k.bottom; return; }
+    std::vector<CapMetrics>& cache = ctx().cap_cache;
+    for (auto& k : cache) if (k.f == f && k.size == size) { top = k.top; bottom = k.bottom; return; }
     top = size * 0.25f; bottom = size * 0.95f;
     if (ImFontBaked* b = f->GetFontBaked(size)) {
         if (const ImFontGlyph* g = b->FindGlyph((ImWchar)'H')) {
@@ -1074,9 +1112,33 @@ float draw_badge(ImDrawList* dl, ImVec2 lc, const char* text, float alpha) {
 // ---------------------------------------------------------------------------------------------
 // Search helpers
 // ---------------------------------------------------------------------------------------------
+// Lower-case ASCII plus the two-byte UTF-8 letters the embedded font covers (Latin-1, Latin
+// Extended-A, Greek, Cyrillic). Every mapping keeps the byte length, so offsets into the result
+// still line up with the original text (search highlights rely on that).
+static unsigned lower_cp(unsigned cp) {
+    if (cp >= 0xC0 && cp <= 0xDE && cp != 0xD7) return cp + 0x20;
+    if (cp >= 0x100 && cp <= 0x137 && !(cp & 1)) return cp + 1;
+    if (cp >= 0x139 && cp <= 0x148 && (cp & 1)) return cp + 1;
+    if (cp >= 0x14A && cp <= 0x177 && !(cp & 1)) return cp + 1;
+    if (cp == 0x178) return 0xFF;
+    if (cp >= 0x179 && cp <= 0x17E && (cp & 1)) return cp + 1;
+    if (cp >= 0x391 && cp <= 0x3AB && cp != 0x3A2) return cp + 0x20;
+    if (cp >= 0x400 && cp <= 0x40F) return cp + 0x50;
+    if (cp >= 0x410 && cp <= 0x42F) return cp + 0x20;
+    return cp;
+}
 static std::string lower(std::string_view s) {
     std::string r(s);
-    for (char& ch : r) ch = (char)std::tolower((unsigned char)ch);
+    for (size_t i = 0; i < r.size(); i++) {
+        unsigned char b0 = (unsigned char)r[i];
+        if (b0 < 0x80) { r[i] = (char)std::tolower(b0); continue; }
+        if ((b0 & 0xE0) == 0xC0 && i + 1 < r.size() && ((unsigned char)r[i + 1] & 0xC0) == 0x80) {
+            unsigned cp = ((b0 & 0x1Fu) << 6) | ((unsigned char)r[i + 1] & 0x3Fu);
+            unsigned lc = lower_cp(cp);
+            if (lc != cp && lc < 0x800) { r[i] = (char)(0xC0 | (lc >> 6)); r[i + 1] = (char)(0x80 | (lc & 0x3F)); }
+            i++;
+        }
+    }
     return r;
 }
 
@@ -1153,7 +1215,6 @@ static void group_settings(Group* g, std::vector<Setting*>& out) {
 }
 
 static void group_menu(Group* g, ImVec2 at) {
-    Context& c = ctx();
     if (!begin_popup_anim("##gmenu", at, 224_dp, 6_dp, 3 * 32_dp - 2_dp)) return;
     std::vector<Setting*> ss;
     group_settings(g, ss);
@@ -1191,7 +1252,6 @@ static void group_menu(Group* g, ImVec2 at) {
         }
         popup_close_current();
     }
-    (void)c;
     end_popup_anim();
 }
 
@@ -1296,7 +1356,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
             Box mb = r.take_right(22_dp, 6_dp).right(22_dp, 22_dp);
             ImGui::SetCursorScreenPos(mb.min);
             bool menu_open = popup_is_open("##gmenu");
-            static ImVec2 menu_at;
+            ImVec2& menu_at = c.group_menu_at;
             if (ImGui::InvisibleButton("##gm", mb.size())) { popup_toggle("##gmenu"); menu_at = ImVec2(mb.max.x - 224_dp, mb.max.y + 6_dp); }
             bool mhov = ImGui::IsItemHovered();
             tip(mhov, g, ui("ui.group_menu"));
@@ -1379,8 +1439,6 @@ static bool item_matches(Item& it, Group& g, Subtab& sub, Tab& tab, const std::v
     return true;
 }
 
-static std::unordered_map<std::string, float> g_search_heights;
-
 static void draw_content(float w) {
     Context& c = ctx();
     std::vector<CardSpec> cards;
@@ -1402,7 +1460,7 @@ static void draw_content(float w) {
                         if (item_matches(*it, *g, sub, *tab, words)) card.items.push_back(it.get());
                     }
                 if (card.items.empty()) continue;
-                card.height = &g_search_heights[card.title + "/" + card.crumb];
+                card.height = &c.search_heights[card.title + "/" + card.crumb];
                 card.column = -1;
                 card.jump_tab = tab.get();
                 card.jump_sub = (int)si;
@@ -1538,9 +1596,9 @@ static void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw) {
         // the highlight slides from the previous tab's row to the new one, both read from this
         // frame's layout: moving or resizing the menu (the Settings row sits at the bottom) can
         // never leave it behind, even mid-slide
-        static Tab* from = nullptr;
-        static Tab* to = nullptr;
-        static float slide = 1.f;
+        Tab*& from = c.tab_slide_from;
+        Tab*& to = c.tab_slide_to;
+        float& slide = c.tab_slide;
         Tab* cur = c.active_tab;
         if (cur != to) { from = to ? to : cur; to = cur; slide = reduced_motion() ? 1.f : 0.f; }
         slide += (1.f - slide) * anim_k(18.f);
@@ -1548,8 +1606,7 @@ static void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw) {
         auto fy = row_y.find(from), ty = row_y.find(to);
         float y1 = ty != row_y.end() ? ty->second : active_y - wp.y;
         float y0 = fy != row_y.end() ? fy->second : y1;
-        c.tab_indicator_y = y0 + (y1 - y0) * slide;
-        float iy = std::round(wp.y + c.tab_indicator_y);
+        float iy = std::round(wp.y + y0 + (y1 - y0) * slide);
         dl->AddRectFilled(ImVec2(x0, iy), ImVec2(x0 + rw, iy + row_h), col(t.raised), 8_dp);
         dl->AddRect(ImVec2(x0, iy), ImVec2(x0 + rw, iy + row_h), col(t.border), 8_dp);
         dl->AddRectFilled(ImVec2(wp.x, iy + 11_dp), ImVec2(wp.x + 3_dp, iy + row_h - 11_dp), col(t.accent), 2_dp, TS_ROUND_RIGHT);
@@ -1607,12 +1664,11 @@ static bool icon_button(const char* id, ImVec2 p, float s, const char* icon, con
 static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
     Context& c = ctx();
     const Theme& t = c.theme;
-    const float h = 62_dp, bs = 34_dp, bgap = 6_dp, sh = 32_dp, pad = 3_dp;
+    const float h = 62_dp, bs = 34_dp, sh = 32_dp, pad = 3_dp;
     const float x0 = a.x + 24_dp;
     float right = a.x + w - 20_dp;
     ImVec2 tb(std::round(right - bs), std::round(a.y + (h - bs) * 0.5f));
     float limit = tb.x - 8_dp;   // everything else lives between x0 and here (undo / redo are Ctrl+Z / Ctrl+Shift+Z)
-    (void)bgap;
 
     // --- layout: try roomy first, then give things up one at a time -----------------------------
     Tab* tab = c.active_tab;
@@ -1675,7 +1731,6 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         ImVec2 sa(std::round(x), std::round(a.y + (h - sh) * 0.5f));
         dl->AddRectFilled(sa, sa + ImVec2(subs_w, sh), col(t.raised), 9_dp);
         float sx = sa.x + pad;
-        float act_x = sx, act_w = widths[0];
         ImDrawListSplitter split;
         split.Split(dl, 2);
         split.SetCurrentChannel(dl, 1);
@@ -1687,7 +1742,6 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
             float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
             ImGui::PopID();
             bool act = tab->active_ == (int)i;
-            if (act) { act_x = sx; act_w = widths[i]; }
             float at = anim(ImHashData(&tab->subs_[i], sizeof(void*)), act ? 1.f : 0.f, 16.f);
             text_in(dl, c.body, c.fs - 0.5_dp, Box(ImVec2(sx, sa.y), ImVec2(sx + widths[i], sa.y + sh)), col(mix(mix(t.muted, t.text, hv * 0.6f), t.text, at)), tab->subs_[i]->label_.c_str(), AlignCenter);
             sx += widths[i];
@@ -1697,9 +1751,10 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         // switching tabs (or layouts) snaps it instead of flying in from elsewhere
         // slides between the previous and the new subtab, both measured in this frame's layout,
         // so a change of scale, language or spacing puts it straight where it belongs
-        static Tab* last_tab = nullptr;
-        static int from = 0, to = 0;
-        static float slide = 1.f;
+        Tab*& last_tab = c.sub_slide_tab;
+        int& from = c.sub_slide_from;
+        int& to = c.sub_slide_to;
+        float& slide = c.sub_slide;
         int cur = std::min(tab->active_, (int)tab->subs_.size() - 1);
         if (last_tab != tab) { from = to = cur; slide = 1.f; last_tab = tab; }
         if (cur != to) { from = to; to = cur; slide = reduced_motion() ? 1.f : 0.f; }
@@ -1707,10 +1762,10 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         slide += (1.f - slide) * anim_k(18.f);
         if (slide > 0.999f) slide = 1.f;
         auto seg_x = [&](int i) { float x = pad; for (int j = 0; j < i; j++) x += widths[j]; return x; };
-        c.sub_indicator_x = seg_x(from) + (seg_x(to) - seg_x(from)) * slide;
-        c.sub_indicator_w = widths[from] + (widths[to] - widths[from]) * slide;
-        (void)act_x; (void)act_w;
-        ImVec2 pa(sa.x + c.sub_indicator_x, sa.y + pad), pb(pa.x + c.sub_indicator_w, sa.y + sh - pad);
+        to = std::min(to, (int)widths.size() - 1);
+        float ind_x = seg_x(from) + (seg_x(to) - seg_x(from)) * slide;
+        float ind_w = widths[from] + (widths[to] - widths[from]) * slide;
+        ImVec2 pa(sa.x + ind_x, sa.y + pad), pb(pa.x + ind_w, sa.y + sh - pad);
         bool dark = *c.dark;
         if (!dark) dl->AddRectFilled(pa + ImVec2(0, 1_dp), pb + ImVec2(0, 1.5_dp), col(t.shadow, 0.6f), 7_dp);
         dl->AddRectFilled(pa, pb, col(dark ? t.hover : t.surface), 7_dp);
@@ -1842,7 +1897,7 @@ static void draw_menu() {
     // position: a fraction of the free space, so it lands in the same place at any resolution.
     // ImGui moves the window while it's dragged; we read it back and store the fraction.
     ImVec2 room(std::max(0.f, io.DisplaySize.x - size.x), std::max(0.f, io.DisplaySize.y - size.y));
-    static bool moving = false;
+    bool& moving = c.menu_moving;
     // while it's dragged, keep it on screen *before* Begin: Begin sets up the window's clipping
     // from its position, so clamping afterwards drew the menu clipped away (only its shadow showed)
     if (ImGuiWindow* mw = ImGui::FindWindowByName("##tessera"))
@@ -1892,7 +1947,7 @@ static void draw_menu() {
         bool inside = m.x >= wp.x && m.y >= wp.y && m.x < br.x && m.y < br.y;
         bool menu_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         bool free = ImGui::GetActiveID() == 0 || ImGui::GetActiveID() == rid;
-        static int axes = 0;   // 1 = width, 2 = height while dragging
+        int& axes = c.resize_axes;   // 1 = width, 2 = height while dragging
         int hover = 0;
         if (inside && menu_hovered && free && c.open && !c.dragging) {
             if (m.x > br.x - corner && m.y > br.y - corner) hover = 3;
@@ -1936,7 +1991,7 @@ static void draw_menu() {
     }
 
     // content fades/slides in when the page changes
-    static const void* last_page = nullptr;
+    const void*& last_page = c.last_page;
     const void* page = c.search[0] ? (const void*)&c.search : (c.active_tab && !c.active_tab->subs_.empty() ? (const void*)c.active_tab->subs_[std::min(c.active_tab->active_, (int)c.active_tab->subs_.size() - 1)].get() : nullptr);
     ImGuiID page_anim = ImHashStr("tessera_page");
     if (page != last_page) { c.anims[page_anim] = 0.f; last_page = page; }
@@ -1962,7 +2017,6 @@ static void draw_menu() {
     if (bot_a > 0.f) dl->AddRectFilledMultiColor(ImVec2(c0.x, c1.y - 22_dp), c1, clear, clear, col(t.bg, bot_a), col(t.bg, bot_a));
 
     dl->AddRect(wp, wp + ws, col(t.border), 12_dp);
-    c.window_pos = wp;
 
     // open / close: the whole window scales up slightly from its centre as it fades in
     float sc = reduced_motion() ? 1.f : 0.965f + 0.035f * e;

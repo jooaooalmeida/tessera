@@ -107,8 +107,6 @@ ImVec2 Watermark::draw(ImDrawList* dl, ImVec2 p, float a) {
 // ---------------------------------------------------------------------------------------------
 // Keybind list: toggles with a key, standalone keybinds and value binds
 // ---------------------------------------------------------------------------------------------
-struct BindRow { std::string key, label, chip; bool on; };
-
 static void collect_binds(std::vector<BindRow>& out) {
     Context& c = ctx();
     char kb[48];
@@ -143,7 +141,6 @@ ImVec2 KeybindList::draw(ImDrawList* dl, ImVec2 p, float a) {
     std::vector<std::string> keys;
     for (auto& b : binds) keys.push_back(b.key);
     anim.update(keys);
-    static std::unordered_map<std::string, BindRow> last;   // leaving rows keep their text
     for (auto& b : binds) last[b.key] = b;
 
     const float w = 232_dp, head = 38_dp, row = 28_dp;
@@ -179,6 +176,7 @@ ImVec2 KeybindList::draw(ImDrawList* dl, ImVec2 p, float a) {
         y += row * et;
     }
     dl->PopClipRect();
+    for (auto it = last.begin(); it != last.end();) it = anim.find(it->first) ? std::next(it) : last.erase(it);
     return ImVec2(w, h);
 }
 
@@ -352,33 +350,49 @@ void overlays_init() {
 
 Graph& overlay::graph(std::string_view id, std::string_view title, std::string_view unit, float mn, float mx, int n) {
     Context& c = ctx();
-    for (auto& o : c.overlays) if (o->id == id) return *static_cast<Graph*>(o.get());
+    std::string reg_id(id);
+    for (auto& o : c.overlays) {
+        if (o->id != reg_id) continue;
+        if (Graph* g = dynamic_cast<Graph*>(o.get())) return *g;
+        IM_ASSERT(false && "overlay id already used by another kind of overlay");
+        reg_id += ".graph";   // release builds: register it under a distinct id instead
+    }
     auto* g = new Graph();
     g->title = g->title_src = std::string(title);
     g->unit = g->unit_src = std::string(unit);
     g->min = mn;
     g->max = mx;
     g->samples.assign((size_t)std::max(2, n), 0.f);
-    register_overlay(g, id, title, true);
+    register_overlay(g, reg_id, title, true);
     c.overlays.emplace_back(g);
     return *g;
 }
 
 Overlay& overlay::custom(std::string_view id, std::string_view name, std::function<ImVec2(ImDrawList*, ImVec2, float)> fn, bool enabled) {
     Context& c = ctx();
+    std::string reg_id(id);
+    for (auto& e : c.overlays) {
+        if (e->id != reg_id) continue;
+        if (auto* co = dynamic_cast<CustomOverlay*>(e.get())) { co->fn = std::move(fn); return *co; }   // same id: replace its drawing
+        IM_ASSERT(false && "overlay id already used by another kind of overlay");
+        reg_id += ".custom";
+    }
     auto* o = new CustomOverlay();
     o->fn = std::move(fn);
-    register_overlay(o, id, name, enabled);
+    register_overlay(o, reg_id, name, enabled);
     c.overlays.emplace_back(o);
     return *o;
 }
 
 Overlay& overlay::spectators(std::function<std::vector<Spectator>()> fn, bool enabled) {
     Context& c = ctx();
-    for (auto& o : c.overlays) if (o->id == "spectators") { static_cast<SpectatorList*>(o.get())->fn = std::move(fn); return *o; }
+    for (auto& o : c.overlays)
+        if (auto* sl = dynamic_cast<SpectatorList*>(o.get())) { sl->fn = std::move(fn); return *sl; }
     auto* s = new SpectatorList();
     s->fn = std::move(fn);
-    register_overlay(s, "spectators", "Spectators", enabled);
+    std::string reg_id = "spectators";
+    for (auto& o : c.overlays) if (o->id == reg_id) { IM_ASSERT(false && "overlay id already used by another kind of overlay"); reg_id += ".list"; }
+    register_overlay(s, reg_id, "Spectators", enabled);
     c.overlays.emplace_back(s);
     return *s;
 }
@@ -519,6 +533,7 @@ void notify(std::string_view title, std::string_view body, Toast type, float sec
     t.body = std::string(body);
     t.type = type;
     t.duration = seconds;
+    t.id = ++c.toast_counter;
     c.toasts.insert(c.toasts.begin(), std::move(t));
     int live = 0;
     for (auto& x : c.toasts) if (!x.closing && ++live > 4) x.closing = true;
@@ -550,7 +565,7 @@ void toasts_frame() {
         float x = io.DisplaySize.x - 20_dp - w + motion((1.f - e) * 40_dp);
         ImVec2 a(std::round(x), std::round(t.y)), b(a.x + w, a.y + h);
         bool hov = ImGui::IsMouseHoveringRect(a, b, false);
-        float hv = anim(ImHashData(&t, sizeof(void*)) ^ (ImGuiID)i, hov ? 1.f : 0.f, 16.f);
+        float hv = anim(ImHashStr("tessera_toast") ^ t.id, hov ? 1.f : 0.f, 16.f);
         if (!hov && !t.closing) t.age += c.dt;
         if (hov && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) t.closing = true;
         if (t.age >= t.duration) t.closing = true;
@@ -586,6 +601,8 @@ void toasts_frame() {
         }
         bottom -= (h + gap) * (t.closing ? e : 1.f);   // closing toasts hand their space back
     }
+    for (const ToastItem& t : c.toasts)
+        if (t.closing && t.in < 0.02f) c.anims.erase(ImHashStr("tessera_toast") ^ t.id);   // its hover animation goes with it
     c.toasts.erase(std::remove_if(c.toasts.begin(), c.toasts.end(), [](const ToastItem& t) { return t.closing && t.in < 0.02f; }), c.toasts.end());
 }
 

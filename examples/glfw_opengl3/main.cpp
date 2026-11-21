@@ -43,9 +43,9 @@ int main() {
     ImGui_ImplOpenGL3_Init(glsl);
 
     ts::Options opt;                                   // 1. after the ImGui context and backends
-    opt.language_dir = TESSERA_EXAMPLES_DIR "/lang";
+    opt.language_dir = demo_asset("lang");
     ts::init(opt);
-    demo_build(TESSERA_EXAMPLES_DIR "/layout.json");
+    demo_build(demo_asset("layout.json").c_str());
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();

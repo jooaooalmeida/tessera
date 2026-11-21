@@ -48,6 +48,7 @@ void vb_parse(Setting* s, const std::string& text, std::vector<ValueBind>& out) 
         vb.key = k.k;
         vb.action = (uint8_t)std::min(std::max(atoi(part.substr(a + 1, b - a - 1).c_str()), 0), 2);
         if (!value_from_text(s->kind, part.substr(b + 1).c_str(), vb.value)) continue;
+        clamp_value(s, vb.value);
         out.push_back(vb);
     }
 }
@@ -123,19 +124,25 @@ void value_binds_frame() {
                     Value v = s.stored();
                     if (s.kind == Kind::Bool) v.b = !v.b;
                     else if (s.kind == Kind::Int && !s.owner->options.empty()) v.i = (v.i + 1) % (int)s.owner->options.size();
-                    if (s.overridden) s.saved = v; else set_value(&s, v);
+                    store_value(&s, v);
                     fire_changed(&s);
                 }
                 break;
             }
         }
         if (want) {
-            if (!s.overridden) { s.saved = get_value(&s); s.overridden = true; }
-            if (!same_value(get_value(&s), *want)) { set_value(&s, *want); fire_changed(&s); }
+            if (!s.overridden) { s.saved = get_value(&s); s.overridden = true; s.user_edit = false; s.applied = *want; }
+            // another bind took over: it applies again, over an earlier edit on the widget
+            if (!same_value(s.applied, *want)) { s.applied = *want; s.user_edit = false; }
+            // the user edited the widget while held (fire_changed flags it): that edit is the value
+            // now and is kept on release. Anything else that writes the value (the host through
+            // bind(), Var::set) is overridden again, like before.
+            if (s.user_edit) s.saved = get_value(&s);
+            else if (!same_value(get_value(&s), *want)) { set_value(&s, *want); fire_changed(&s); }
         } else if (s.overridden) {
             s.overridden = false;
-            set_value(&s, s.saved);
-            fire_changed(&s);
+            if (!s.user_edit) { set_value(&s, s.saved); fire_changed(&s); }
+            s.user_edit = false;
         }
     }
 }
@@ -167,11 +174,8 @@ std::string format_value(Item& it, const Value& v) {
 // ---------------------------------------------------------------------------------------------
 // Editor popup (from the right-click menu)
 // ---------------------------------------------------------------------------------------------
-static ImVec2 g_vb_at;
-
-void open_value_binds(Item& it, ImVec2 at) {
-    (void)it;
-    g_vb_at = at;
+void open_value_binds(ImVec2 at) {
+    ctx().vb_menu_at = at;
     popup_open("##vbinds", false);
 }
 
@@ -188,7 +192,7 @@ void value_binds_popup(Item& it) {
     const float pw = 320_dp, pad = 10_dp, iw = pw - pad * 2.f;
     int n = (int)s->vbinds.size();
     float est = 30_dp + std::max(n, 1) * 34_dp + 40_dp + 60_dp + (it.bind ? 41_dp : 0.f);
-    if (!begin_popup_anim("##vbinds", g_vb_at + ImVec2(2_dp, 2_dp), pw, pad, est)) return;
+    if (!begin_popup_anim("##vbinds", c.vb_menu_at + ImVec2(2_dp, 2_dp), pw, pad, est)) return;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     vb_sync(s);
     std::vector<ValueBind> binds = s->vbinds;

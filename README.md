@@ -86,7 +86,8 @@ CMake options: `TESSERA_BUILD_IMGUI` (use the vendored ImGui, or turn off and pr
 own `imgui` target), `TESSERA_FREETYPE`, `TESSERA_JSON`, `TESSERA_BUILD_EXAMPLES`,
 `TESSERA_EXAMPLE_SDL3`, `TESSERA_BUILD_TESTS`.
 
-Requires C++17 and Dear ImGui 1.92 or newer (master or docking).
+Requires C++17 and Dear ImGui 1.92 or newer (master or docking). The vendored copy is the
+tagged 1.93.0 release.
 
 ### Single header
 
@@ -234,7 +235,10 @@ defaults are written. Numbers use the shortest exact decimal form (`42.5` takes 
 colours are RGBA8, booleans live in the type bits, keybinds pack key, modifiers and mode into
 one varint, and lists are stored as text. Unknown keys are skipped, so older
 configs load in newer builds. Newer configs are refused with a clear message, and damaged
-or truncated pastes are caught by the checksum before anything is applied.
+or truncated pastes are caught by the checksum before anything is applied. Since configs are
+shared, loaded values are kept inside what their widget allows (slider ranges, option counts),
+and integers and multi-select masks are decoded exactly. `config::rename` never replaces an
+existing config.
 The clipboard text is the same bytes in base85 (Z85 alphabet: no quotes, backslashes or
 spaces). An untouched config is 3 characters; 13 changed values come to about 100.
 

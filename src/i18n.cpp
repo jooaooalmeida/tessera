@@ -27,8 +27,6 @@ static const UiString kUi[] = {
     {"ui.no_results", "Nothing matches \"%s\""},
     {"ui.no_results_hint", "Try a shorter word, or the name of a tab"},
     {"ui.open_page", "Open this page"},
-    {"ui.undo_hint", "Undo (Ctrl+Z)"},
-    {"ui.redo_hint", "Redo (Ctrl+Shift+Z)"},
     {"ui.undone", "Undone"},
     {"ui.redone", "Redone"},
     {"ui.n_settings", "%d settings"},
@@ -124,7 +122,6 @@ static const UiString kUi[] = {
     {"ui.paste_config_hint", "Apply settings someone copied as text"},
     {"ui.settings_reset", "Settings reset"},
     {"ui.settings_reset_body", "Every value is back to its default"},
-    {"ui.size_readout", "%d changed  -  %zu bytes  -  %zu chars as text"},
     {"ui.file_meta", "%s  -  %zu bytes"},
     {"ui.just_now", "just now"},
     {"ui.minutes_ago", "%lldm ago"},
@@ -166,6 +163,7 @@ static const UiString kUi[] = {
     {"ui.reset_theme_hint", "Default colours and accent"},
     {"ui.theme_saved", "Theme saved"},
     {"ui.theme_loaded", "Theme loaded"},
+    {"ui.theme_deleted", "Theme deleted"},
     {"ui.theme_copied", "Theme copied"},
     {"ui.theme_copied_body", "Paste it in Settings > Theme on another machine"},
     {"ui.theme_applied", "Theme applied"},
@@ -185,10 +183,9 @@ static const char* english(const char* key) {
 
 const char* ui(const char* key) {
     // cached by the key's address (keys are literals), rebuilt when the language changes
-    static std::unordered_map<const char*, const char*> cache;
-    static int gen = -1;
     Context& c = ctx();
-    if (gen != c.lang_gen) { cache.clear(); gen = c.lang_gen; }
+    auto& cache = c.ui_cache;
+    if (c.ui_cache_gen != c.lang_gen) { cache.clear(); c.ui_cache_gen = c.lang_gen; }
     auto it = cache.find(key);
     if (it != cache.end()) return it->second;
     const char* r = nullptr;

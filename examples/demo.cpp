@@ -6,8 +6,17 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <tessera/tessera.h>
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 namespace {
 ts::Graph* g_speed = nullptr;
@@ -23,12 +32,27 @@ struct Esp {
 
 ImU32 u32(ImVec4 c, float a = 1.f) { c.w *= a * ImGui::GetStyle().Alpha; return ImGui::ColorConvertFloat4ToU32(c); }
 
+// ImGui 1.92.8 swapped AddRect's thickness / flags arguments and 1.93 renamed the corner flags;
+// these keep the demo building on any version Tessera supports.
+void outline(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 c, float thickness) {
+#if IMGUI_VERSION_NUM >= 19280
+    dl->AddRect(a, b, c, 0.f, thickness, 0);
+#else
+    dl->AddRect(a, b, c, 0.f, 0, thickness);
+#endif
+}
+#if IMGUI_VERSION_NUM >= 19300
+const ImDrawFlags kRoundBottom = ImDrawFlags_RoundBottomLeft | ImDrawFlags_RoundBottomRight;
+#else
+const ImDrawFlags kRoundBottom = ImDrawFlags_RoundCornersBottom;
+#endif
+
 // A stand-in player drawn from the ESP settings, so changes show up as you make them.
 void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     float s = (b.y - a.y) / 200.f;   // follows the interface scale
     // a dusky scene behind the player, the same in both themes (it stands in for the game)
     dl->AddRectFilled(a, b, u32(ImVec4(0.09f, 0.11f, 0.15f, 1)), 7.f * s);
-    dl->AddRectFilled(ImVec2(a.x, (a.y + b.y) * 0.5f + 60.f * s), b, u32(ImVec4(0, 0, 0, 0.18f)), 7.f * s, ImDrawFlags_RoundBottomLeft | ImDrawFlags_RoundBottomRight);
+    dl->AddRectFilled(ImVec2(a.x, (a.y + b.y) * 0.5f + 60.f * s), b, u32(ImVec4(0, 0, 0, 0.18f)), 7.f * s, kRoundBottom);
     ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f + 8.f * s);
     float h = 128.f * s, w = 56.f * s;
     ImVec2 p0(c.x - w * 0.5f, c.y - h * 0.5f), p1(c.x + w * 0.5f, c.y + h * 0.5f);
@@ -53,7 +77,7 @@ void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
         ImVec4 bc = ts::live(g_esp.box_col);
         ImU32 col = u32(bc, alpha), shade = u32(ImVec4(0, 0, 0, 0.5f), alpha);
         int style = *g_esp.style;
-        if (style == 0) { dl->AddRect(p0 - ImVec2(1, 1), p1 + ImVec2(1, 1), shade, 0.f, 3.f * s); dl->AddRect(p0, p1, col, 0.f, 1.5f * s); }
+        if (style == 0) { outline(dl, p0 - ImVec2(1, 1), p1 + ImVec2(1, 1), shade, 3.f * s); outline(dl, p0, p1, col, 1.5f * s); }
         else if (style == 1) {
             float l = 12.f * s;
             ImVec2 cs[4] = {p0, ImVec2(p1.x, p0.y), p1, ImVec2(p0.x, p1.y)};
@@ -64,8 +88,8 @@ void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
             }
         } else {   // a simple 3D box: two faces joined at the corners
             ImVec2 d(10.f * s, -8.f * s);
-            dl->AddRect(p0, p1, col, 0.f, 1.25f * s);
-            dl->AddRect(p0 + d, p1 + d, u32(bc, alpha * 0.55f), 0.f, 1.25f * s);
+            outline(dl, p0, p1, col, 1.25f * s);
+            outline(dl, p0 + d, p1 + d, u32(bc, alpha * 0.55f), 1.25f * s);
             ImVec2 cs[4] = {p0, ImVec2(p1.x, p0.y), p1, ImVec2(p0.x, p1.y)};
             for (auto& q : cs) dl->AddLine(q, q + d, u32(bc, alpha * 0.55f), 1.25f * s);
         }
@@ -91,6 +115,41 @@ void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     dl->AddText(ts::font_body(), fs - 1.f, ImVec2(c.x - ds.x * 0.5f, p1.y + 4.f * s), u32(ImVec4(0.75f, 0.78f, 0.84f, 0.9f), alpha), dist);
 }
 } // namespace
+
+// The folder holding the running executable ("" if the platform won't say).
+static std::filesystem::path exe_dir() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+#if defined(_WIN32)
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) return fs::path(buf).parent_path();
+#elif defined(__APPLE__)
+    char buf[4096];
+    uint32_t size = sizeof buf;
+    if (_NSGetExecutablePath(buf, &size) == 0) return fs::weakly_canonical(fs::path(buf), ec).parent_path();
+#else
+    fs::path p = fs::read_symlink("/proc/self/exe", ec);
+    if (!ec) return p.parent_path();
+#endif
+    return {};
+}
+
+std::string demo_asset(const char* rel) {
+    // beside the executable (the build copies the assets there), then the working directory and
+    // its examples folder, then the source checkout the build was configured from
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path exe = exe_dir();
+    if (!exe.empty() && fs::exists(exe / rel, ec)) return (exe / rel).string();
+    for (fs::path p : {fs::path(rel), fs::path("examples") / rel})
+        if (fs::exists(p, ec)) return p.string();
+#ifdef TESSERA_EXAMPLES_DIR
+    return (fs::path(TESSERA_EXAMPLES_DIR) / rel).string();
+#else
+    return rel;
+#endif
+}
 
 void demo_build(const char* layout_path) {
     using namespace ts;

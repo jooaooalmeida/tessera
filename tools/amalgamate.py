@@ -55,9 +55,6 @@ for name in files:
         seen_helpers.add(line)
         return line
     text = re.sub(r"^static const Theme& T\(\) \{ return ctx\(\)\.theme; \}\n", dedupe, text, flags=re.M)
-    if name == "layout_json.cpp":
-        # JSON is opt-in for the single header
-        text = text.replace("#ifndef TESSERA_NO_JSON", "#ifdef TESSERA_JSON")
     parts.append(f"// ---- {name} " + "-" * (90 - len(name)) + "\n" + text)
 
 header = f"""// Tessera {version} - a small, modern menu framework for Dear ImGui (>= 1.92).

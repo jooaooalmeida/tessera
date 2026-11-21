@@ -92,11 +92,9 @@ static void swatch(ImDrawList* dl, ImVec2 a, ImVec2 b, Setting* s, float roundin
 // margin can cover (and steal clicks from) the control that opened it.
 // Height comes from the previous frame's measured content, so the window never needs ImGui's
 // hidden first auto-fit frame (which made opening feel a frame late).
-struct PopupState { bool open = false; float t = 0.f; int opened_frame = -1; ImVec2 opener_min, opener_max; float h = 0.f; float scale = 0.f; };
-static std::unordered_map<ImGuiID, PopupState> g_popups;
-static ImGuiID g_current_popup = 0;
 
 void popup_open(const char* id, bool from_item) {
+    auto& g_popups = ctx().popups;
     ImGuiID gid = ImGui::GetID(id);
     for (auto& kv : g_popups) if (kv.first != gid) kv.second.open = false;   // one at a time
     PopupState& st = g_popups[gid];
@@ -105,19 +103,19 @@ void popup_open(const char* id, bool from_item) {
     st.opener_min = from_item ? ImGui::GetItemRectMin() : ImVec2(0, 0);
     st.opener_max = from_item ? ImGui::GetItemRectMax() : ImVec2(0, 0);
 }
-bool popup_is_open(const char* id) { auto it = g_popups.find(ImGui::GetID(id)); return it != g_popups.end() && it->second.open; }
+bool popup_is_open(const char* id) { auto& g_popups = ctx().popups; auto it = g_popups.find(ImGui::GetID(id)); return it != g_popups.end() && it->second.open; }
 void popup_toggle(const char* id) {
-    if (popup_is_open(id)) g_popups[ImGui::GetID(id)].open = false;
+    if (popup_is_open(id)) ctx().popups[ImGui::GetID(id)].open = false;
     else popup_open(id, true);
 }
-void popup_close_current() { if (g_current_popup) g_popups[g_current_popup].open = false; }
-void popups_close_all() { for (auto& kv : g_popups) kv.second.open = false; }
+void popup_close_current() { Context& c = ctx(); if (c.current_popup) c.popups[c.current_popup].open = false; }
+void popups_close_all() { for (auto& kv : ctx().popups) kv.second.open = false; }
 
 bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float est_h) {
     Context& c = ctx();
     ImGuiID gid = ImGui::GetID(id);
-    auto found = g_popups.find(gid);
-    if (found == g_popups.end()) return false;
+    auto found = c.popups.find(gid);
+    if (found == c.popups.end()) return false;
     PopupState& st = found->second;
     st.t += ((st.open ? 1.f : 0.f) - st.t) * anim_k(22.f);
     if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
@@ -139,7 +137,7 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     ImGui::Begin(name, nullptr, flags);
     ImGui::PopStyleColor();
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-    g_current_popup = gid;
+    c.current_popup = gid;
     ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
 
     // close on a press outside the popup (and outside its opener, which toggles it itself), or Esc
@@ -162,14 +160,15 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
 
 void end_popup_anim() {
     // measure content for next frame's height
-    if (g_current_popup) {
-        PopupState& st = g_popups[g_current_popup];
+    Context& c = ctx();
+    if (c.current_popup) {
+        PopupState& st = c.popups[c.current_popup];
         float h = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y;
         st.h = std::round(h);
     }
     ImGui::End();
     ImGui::PopStyleVar(3);
-    g_current_popup = 0;
+    c.current_popup = 0;
 }
 
 bool small_button(const char* id, const char* icon, const char* label, ImVec2 size, bool primary, bool danger) {
@@ -227,8 +226,8 @@ bool menu_row(const char* id, const char* icon, const char* label, const char* h
 // Keybinds
 // ---------------------------------------------------------------------------------------------
 void key_label(const Keybind& k, char* buf, size_t n) {
-    if (k.key == ImGuiKey_None) { snprintf(buf, n, "%s", k.mode == BindMode::Always ? ui("ui.key_always") : ui("ui.key_none")); return; }
-    const char* name = ImGui::GetKeyName(k.key);
+    if (k.key == ImGuiKey_None && !k.mods) { snprintf(buf, n, "%s", k.mode == BindMode::Always ? ui("ui.key_always") : ui("ui.key_none")); return; }
+    const char* name = k.key == ImGuiKey_None ? "" : ImGui::GetKeyName(k.key);   // no key: just the modifiers ("Ctrl+")
     struct { ImGuiKey key; const char* label; } pretty[] = {
         {ImGuiKey_MouseLeft, "M1"}, {ImGuiKey_MouseRight, "M2"}, {ImGuiKey_MouseMiddle, "M3"}, {ImGuiKey_MouseX1, "M4"},
         {ImGuiKey_MouseX2, "M5"}, {ImGuiKey_LeftShift, "LShift"}, {ImGuiKey_RightShift, "RShift"}, {ImGuiKey_LeftCtrl, "LCtrl"},
@@ -314,10 +313,9 @@ float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact,
     if (capturing) {
         if (c.capture_mod != ImGuiKey_None || (ImGui::GetIO().KeyMods & ImGuiMod_Mask_)) {
             Keybind preview(ImGuiKey_None, BindMode::Hold, ImGui::GetIO().KeyMods & ImGuiMod_Mask_);
-            key_label(preview, buf, sizeof buf);
-            std::string s = buf;
-            s = s.substr(0, s.size() - strlen(ui("ui.key_none")));
-            snprintf(buf, sizeof buf, "%s...", s.c_str());
+            char mods[48];
+            key_label(preview, mods, sizeof mods);   // "Ctrl+Shift+"
+            snprintf(buf, sizeof buf, "%s...", preview.mods ? mods : "");
         } else snprintf(buf, sizeof buf, "%s", ui("ui.press_key"));
     } else key_label(kb, buf, sizeof buf);
     const char* mode = kb.mode == BindMode::Hold ? ui("ui.mode_hold") : kb.mode == BindMode::Toggle ? ui("ui.mode_toggle") : "";
@@ -1010,6 +1008,46 @@ static void draw_input(Item& it, float w) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Validation: values from configs, the clipboard or value binds stay inside what the widget allows
+// ---------------------------------------------------------------------------------------------
+void clamp_value(Setting* s, Value& v) {
+    Item* it = s ? s->owner : nullptr;
+    if (!it || it->s != s || v.kind != s->kind) return;   // companions (colour, key, binds) have no range
+    auto opt_count = [&] { return (int)it->options.size(); };
+    switch (it->type) {
+    case IT_SliderF: {
+        float lo = std::min(it->fmin, it->fmax), hi = std::max(it->fmin, it->fmax);
+        v.f = std::isfinite(v.f) ? clampf(v.f, lo, hi) : s->def.f;
+        break;
+    }
+    case IT_SliderI: v.i = std::max(std::min(it->imin, it->imax), std::min(v.i, std::max(it->imin, it->imax))); break;
+    case IT_Range: {
+        float lo = std::min(it->fmin, it->fmax), hi = std::max(it->fmin, it->fmax);
+        if (!std::isfinite(v.v.x) || !std::isfinite(v.v.y)) { v.v = s->def.v; break; }
+        v.v.x = clampf(v.v.x, lo, hi);
+        v.v.y = clampf(v.v.y, lo, hi);
+        if (v.v.x > v.v.y) std::swap(v.v.x, v.v.y);
+        break;
+    }
+    case IT_Combo: case IT_Select: case IT_Segmented:
+        if (opt_count() > 0) v.i = std::max(0, std::min(v.i, opt_count() - 1));
+        break;
+    case IT_Multi: if (opt_count() < 64) v.m &= (1ull << opt_count()) - 1ull; break;
+    case IT_Curve:   // handles stay in the unit square (x must, for the curve to be a function)
+    case IT_Color:
+        v.c = ImVec4(saturate(v.c.x), saturate(v.c.y), saturate(v.c.z), saturate(v.c.w));
+        break;
+    default: break;
+    }
+}
+
+void sanitize(Setting* s) {
+    Value v = s->stored();
+    clamp_value(s, v);
+    if (!stored_equals(s, v)) store_value(s, v);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Right-click menu (reset / copy / paste / key binds) and the "changed" marker
 // ---------------------------------------------------------------------------------------------
 bool item_modified(Item& it) {
@@ -1030,7 +1068,7 @@ static float label_center_y(Item& it, float w) {
 static void item_context(Item& it, ImVec2 p, float w, float h) {
     Context& c = ctx();
     if (!it.s) return;
-    static ImVec2 menu_pos;
+    ImVec2& menu_pos = c.ctx_menu_at;
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && c.right_consumed_frame != ImGui::GetFrameCount() &&
         ImGui::IsMouseHoveringRect(p, p + ImVec2(w, h)) && ImGui::IsWindowHovered()) {
         popup_open("##ctx", false);
@@ -1061,7 +1099,7 @@ static void item_context(Item& it, ImVec2 p, float w, float h) {
     if (menu_row("##paste", TS_ICON_CLIPBOARD_PASTE, ui("ui.paste_value"), nullptr, true, rw)) {
         const char* clip = ImGui::GetClipboardText();
         Value nv;
-        if (clip && value_from_text(it.s->kind, clip, nv)) { set_value(it.s, nv); fire_changed(it.s); }
+        if (clip && value_from_text(it.s->kind, clip, nv)) { clamp_value(it.s, nv); store_value(it.s, nv); fire_changed(it.s); }
         else notify(ui("ui.cant_paste"), clip && *clip ? ui("ui.cant_paste_kind") : ui("ui.clipboard_empty"), Toast::Warning, 3.f);
         popup_close_current();
     }
@@ -1076,12 +1114,13 @@ static void item_context(Item& it, ImVec2 p, float w, float h) {
         }
     }
     end_popup_anim();
-    if (open_binds) open_value_binds(it, menu_pos);   // outside the menu window, so the id is the item's
+    if (open_binds) open_value_binds(menu_pos);   // outside the menu window, so the id is the item's
     value_binds_popup(it);
 }
 
 void draw_item(Item& it, float w) {
     Context& c = ctx();
+    c.in_widget = true;
     ImGui::PushID((int)it.uid);
     bool disabled = !is_enabled(it);
     bool group_off = it.group && it.group->header_ && !*(bool*)it.group->header_->ptr();
@@ -1146,6 +1185,7 @@ void draw_item(Item& it, float w) {
     }
     if (!disabled && !group_off) item_context(it, p, w, h);
     ImGui::PopID();
+    c.in_widget = false;
 }
 
 } // namespace ts

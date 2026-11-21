@@ -6,7 +6,7 @@
 #include <fstream>
 #include <sstream>
 
-#ifndef TESSERA_NO_JSON
+#ifdef TESSERA_JSON
 #include "nlohmann/json.hpp"
 #endif
 
@@ -35,7 +35,7 @@ std::string icon(std::string_view name) {
 
 void on_action(std::string_view name, std::function<void()> fn) { ctx().actions[std::string(name)] = std::move(fn); }
 
-#ifndef TESSERA_NO_JSON
+#ifdef TESSERA_JSON
 using json = nlohmann::json;
 
 static void flatten(const json& j, const std::string& prefix, std::unordered_map<std::string, std::string>& out) {
@@ -223,7 +223,70 @@ static void build_groups(Subtab& sub, const json& groups) {
     }
 }
 
+// What existed before a layout started building, so a layout that fails halfway can be undone
+// instead of leaving half its tabs behind.
+struct LayoutMark {
+    size_t tabs = 0, settings = 0;
+    std::vector<std::pair<Tab*, size_t>> subs;
+    std::vector<std::pair<Subtab*, size_t>> groups;
+    std::vector<std::pair<Group*, size_t>> items;
+    // a layout may re-use an existing id: make_ref then rewrites that setting (value, default,
+    // owner, local flag, companions), so all of it is kept to put back
+    struct Saved { Item* owner; Value value, def; bool local; Setting* fx; Setting* vb; size_t on_change; };
+    std::vector<Saved> saved;
+    std::vector<std::pair<Group*, Setting*>> headers;
+};
+
+static LayoutMark mark_layout() {
+    Context& c = ctx();
+    LayoutMark m;
+    m.tabs = c.tabs.size();
+    m.settings = c.settings.size();
+    for (Setting& s : c.settings) m.saved.push_back({s.owner, s.stored(), s.def, s.local, s.fx, s.vb, s.on_change.size()});
+    for (auto& t : c.tabs) {
+        m.subs.push_back({t.get(), t->subs_.size()});
+        for (auto& sub : t->subs_) {
+            m.groups.push_back({sub.get(), sub->groups_.size()});
+            for (auto& g : sub->groups_) { m.items.push_back({g.get(), g->items_.size()}); m.headers.push_back({g.get(), g->header_}); }
+        }
+    }
+    return m;
+}
+
+static void rollback_layout(const LayoutMark& m) {
+    Context& c = ctx();
+    for (auto& [g, n] : m.items) g->items_.resize(n);
+    for (auto& [g, h] : m.headers) g->header_ = h;
+    for (auto& [sub, n] : m.groups) sub->groups_.resize(n);
+    for (auto& [t, n] : m.subs) t->subs_.resize(n);
+    // tabs are kept with Settings last: drop the new ones, wherever they sit
+    std::vector<Tab*> keep;
+    for (auto& [t, n] : m.subs) keep.push_back(t);
+    for (auto it = c.tabs.begin(); it != c.tabs.end();) {
+        if (std::find(keep.begin(), keep.end(), it->get()) != keep.end()) { ++it; continue; }
+        if (c.active_tab == it->get()) c.active_tab = nullptr;
+        it = c.tabs.erase(it);
+    }
+    for (size_t i = 0; i < m.saved.size(); i++) {
+        Setting& s = c.settings[i];
+        const LayoutMark::Saved& v = m.saved[i];
+        s.owner = v.owner; s.def = v.def; s.local = v.local; s.fx = v.fx; s.vb = v.vb;
+        s.on_change.resize(v.on_change);
+        if (!stored_equals(&s, v.value)) store_value(&s, v.value);
+    }
+    while (c.settings.size() > m.settings) {
+        Setting& s = c.settings.back();
+        c.by_path.erase(s.path);
+        auto k = c.by_key.find(s.key);
+        if (k != c.by_key.end() && k->second == &s) c.by_key.erase(k);
+        c.settings.pop_back();
+    }
+    if (c.shadow.size() > c.settings.size()) c.shadow.resize(c.settings.size());
+    if (!c.active_tab && !c.tabs.empty()) c.active_tab = c.tabs.front().get();
+}
+
 bool load_layout(std::string_view text, std::string* error) {
+    LayoutMark mark = mark_layout();
     try {
         json root = json::parse(text.begin(), text.end(), nullptr, true, true);   // comments allowed
         for (auto& tj : root.at("tabs")) {
@@ -236,12 +299,13 @@ bool load_layout(std::string_view text, std::string* error) {
         if (!ctx().lang.empty()) apply_language();
         return true;
     } catch (const std::exception& e) {
+        rollback_layout(mark);
         if (error) *error = e.what();
         return false;
     }
 }
 #else
-bool load_layout(std::string_view, std::string* error) { if (error) *error = "built with TESSERA_NO_JSON"; return false; }
+bool load_layout(std::string_view, std::string* error) { if (error) *error = "JSON layouts need TESSERA_JSON (built without it)"; return false; }
 bool parse_language_json(std::string_view, std::unordered_map<std::string, std::string>&, std::string* error) {
     if (error) *error = "JSON language files need TESSERA_JSON; use the key = text format";
     return false;

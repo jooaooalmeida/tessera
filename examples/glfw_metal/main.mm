@@ -154,14 +154,14 @@ int main(int argc, char** argv) {
     ts::Options opt;
     opt.title = "Tessera";
     opt.menu_key = ImGuiKey_Insert;
-    opt.language_dir = TESSERA_EXAMPLES_DIR "/lang";   // translations listed in Settings > Interface
+    opt.language_dir = demo_asset("lang");   // translations listed in Settings > Interface
     if (shot) {   // never touch real configs from a screenshot run, and start clean every time
         opt.config_dir = args.configs ? args.configs : "/tmp/tessera-shot-configs";   // --configs: reproduce someone's saved state
         std::error_code ec;
         if (!args.configs) std::filesystem::remove_all(opt.config_dir, ec);
     }
     ts::init(opt);
-    demo_build(TESSERA_EXAMPLES_DIR "/layout.json");
+    demo_build(demo_asset("layout.json").c_str());
     if (shot) {
         ts::set_dark(!args.light);
         if (args.tab) ts::select(args.tab, args.sub);

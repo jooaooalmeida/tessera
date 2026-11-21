@@ -190,6 +190,111 @@ int main() {
         CHECK(!ts::theme::import_text(ts::config::export_text(), &err));   // a config is not a theme
     }
 
+    // multi-selects keep every bit, up to 60 options (a double would drop bits past 53)
+    {
+        std::vector<std::string> sixty(60, "x");
+        auto big = ts::tab("Aim").subtab("General").group("Big").multi("big", "Big", sixty);
+        uint64_t want = (1ull << 59) | (1ull << 54) | 1ull;
+        *big = want;
+        int saved_count = *count;
+        *count = -2000000000;    // ints decode exactly too (count's range is -100..100, so this also clamps)
+        std::string t = ts::config::export_text();
+        *big = 0;
+        CHECK(ts::config::import_text(t, &err));
+        CHECK(*big == want);
+        CHECK(*count == -100);
+        *big = 0; *count = saved_count;
+    }
+
+    // shared configs can't push values outside what the widget allows
+    {
+        *fov = 9999.f; *bone = 7; *boxes = ~0ull; *range = ImVec2(900.f, -50.f);
+        std::string t = ts::config::export_text();
+        ts::config::reset();
+        CHECK(ts::config::import_text(t, &err));
+        CHECK(*fov == 180.f);
+        CHECK(*bone == 2);
+        CHECK(*boxes == 0b1111);
+        CHECK(range->x == 0.f && range->y == 500.f);
+        ts::config::reset();
+        // the same check backs right-click > Paste value
+        ts::Value v; v.kind = ts::Kind::Float; v.f = -5.f;
+        ts::clamp_value(fov.setting(), v);
+        CHECK(v.f == 1.f);
+        // and value binds read from a config
+        std::vector<ts::ValueBind> vb;
+        ts::vb_parse(fov.setting(), "LeftAlt:0|0|500", vb);
+        CHECK(vb.size() == 1 && vb[0].value.f == 180.f);
+    }
+
+    // a default outside the range on purpose (-1 = nothing chosen) survives loading any config
+    {
+        auto pick = ts::tab("Aim").subtab("General").group("Pick").combo("pick", "Pick", {"A", "B"}, -1);
+        *fov = 50.f;
+        CHECK(ts::config::import_text(ts::config::export_text(), &err));
+        CHECK(*pick == -1 && pick.setting()->is_default());
+        ts::config::reset();
+    }
+
+    // a key code ImGui doesn't know is dropped instead of reaching its key tables
+    {
+        std::vector<uint8_t> b = {1, 0};
+        uint32_t k = (key.setting()->key << 3) | 5;
+        b.push_back((uint8_t)k); b.push_back((uint8_t)(k >> 8)); b.push_back((uint8_t)(k >> 16));
+        b.push_back(0x80); b.push_back(0x20);   // varint 0x1000 = key code 0x400, outside the named keys
+        uint8_t crc = 0;
+        for (size_t i = 2; i < b.size(); i++) { crc ^= b[i]; for (int j = 0; j < 8; j++) crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07) : (uint8_t)(crc << 1); }
+        b[1] = crc;
+        CHECK(ts::config::decode(b.data(), b.size(), &err));
+        CHECK(key->key == ImGuiKey_None);
+        ts::config::reset();
+    }
+
+    // a key chip shows held modifiers while it waits for the key
+    {
+        ImGui::GetIO().ConfigMacOSXBehaviors = false;
+        char b[64];
+        ts::key_label(ts::Keybind(ImGuiKey_None, ts::BindMode::Hold, ImGuiMod_Ctrl | ImGuiMod_Shift), b, sizeof b);
+        CHECK(strcmp(b, "Ctrl+Shift+") == 0);
+        ts::key_label(ts::Keybind(), b, sizeof b);
+        CHECK(strcmp(b, "None") == 0);
+    }
+
+    // rename never replaces another config
+    {
+        *fov = 11.f; CHECK(ts::config::save("rename a"));
+        *fov = 22.f; CHECK(ts::config::save("rename b"));
+        CHECK(!ts::config::rename("rename a", "rename b"));
+        CHECK(ts::config::load("rename b") && *fov == 22.f);
+        CHECK(ts::config::rename("rename a", "rename c"));
+        CHECK(ts::config::load("rename c") && *fov == 11.f);
+        ts::config::remove("rename b"); ts::config::remove("rename c");
+        ts::config::reset();
+    }
+
+    // a layout that fails halfway leaves nothing behind
+    {
+        *fov = 42.f;
+        size_t tabs = ts::ctx().tabs.size(), settings = ts::ctx().settings.size(), items = g.items_.size();
+        std::string lerr;
+        bool ok = ts::load_layout(R"({ "tabs": [
+            { "name": "Aim", "subtabs": [ { "name": "General", "groups": [ { "name": "Targeting", "items": [
+                { "type": "toggle", "id": "from_json", "label": "From JSON" },
+                { "type": "slider", "id": "fov", "label": "Reused", "min": 0, "max": 10, "default": 3 } ] } ] } ] },
+            { "name": "Broken", "groups": [ { "name": "G", "items": [
+                { "type": "slider", "id": "ok", "label": "Ok", "min": 0, "max": 5 },
+                { "type": "no_such_widget", "id": "bad" } ] } ] } ] })", &lerr);
+        CHECK(!ok && !lerr.empty());
+        CHECK(ts::ctx().tabs.size() == tabs);
+        CHECK(ts::ctx().settings.size() == settings);
+        CHECK(g.items_.size() == items);
+        CHECK(!ts::get<bool>("aim.general.from_json").valid());
+        CHECK(!ts::get<float>("broken.ok").valid() && !ts::get<int>("broken.ok").valid());
+        CHECK(fov.setting()->owner == fov.item());
+        CHECK(*fov == 42.f && fov.setting()->def.f == 90.f);   // a re-used id gets its value and default back
+        ts::config::reset();
+    }
+
     // files
     *fov = 7.f;
     CHECK(ts::config::save("test one"));

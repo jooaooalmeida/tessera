@@ -33,9 +33,9 @@ int main(int, char**) {
     ImGui_ImplOpenGL3_Init(glsl);
 
     ts::Options opt;
-    opt.language_dir = TESSERA_EXAMPLES_DIR "/lang";
+    opt.language_dir = demo_asset("lang");
     ts::init(opt);
-    demo_build(TESSERA_EXAMPLES_DIR "/layout.json");
+    demo_build(demo_asset("layout.json").c_str());
 
     bool running = true;
     while (running) {
