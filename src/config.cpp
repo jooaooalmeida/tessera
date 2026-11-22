@@ -1009,4 +1009,21 @@ void config_first_frame() {
     c.config_snapshot = config::encode(false);
 }
 
+// Settings that only appear later (the keybind list, once the app has binds) missed the loads
+// above: give them their per-machine value and the one from the config in use. A config that had
+// no unsaved changes still has none afterwards.
+void config_load_late(const std::vector<Setting*>& fresh) {
+    Context& c = ctx();
+    if (fresh.empty()) return;
+    bool was_clean = !c.config_dirty;
+    auto in = [&fresh](Setting& s) { return std::find(fresh.begin(), fresh.end(), &s) != fresh.end(); };
+    if (!c.local_blob.empty())
+        decode_filtered(c.local_blob.data(), c.local_blob.size(), nullptr, [&](Setting& s) { return s.local && in(s); });
+    std::vector<uint8_t> b;
+    if (!c.config_name.empty() && read_file(dir() / (c.config_name + kExt), b))
+        decode_filtered(b.data(), b.size(), nullptr, [&](Setting& s) { return !s.local && in(s); });
+    for (Setting* s : fresh) if (s->local) s->loaded = true;
+    if (was_clean) c.config_snapshot = config::encode(false);
+}
+
 } // namespace ts

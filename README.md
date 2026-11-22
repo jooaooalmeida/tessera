@@ -45,7 +45,10 @@ To add Tessera to an existing ImGui project by dropping in one file, with no bui
   closes it again.
 - **Overlays** drawn even when the menu is closed: watermark (user, fps, ping, clock), live graph,
   keybind list (only the binds in effect, or every bind while you learn them), spectator list, or
-  your own. Drag them while the menu is open; hold Shift to snap.
+  your own. Drag them while the menu is open; hold Shift to snap. Hosts choose which built-ins
+  they get: `opt.watermark = false` drops the watermark, and the keybind list only appears once
+  the app has a key bind (`opt.keybind_list` forces it on or off). Settings > Overlays hides
+  itself while there are no overlays.
 - **Configs** (always present): save / load / delete / rename files, copy and paste as text,
   reset, unsaved-changes indicator. The last config loads again on start. Theme, accent, scale,
   menu key and overlay positions are per-machine and save themselves.

@@ -2711,6 +2711,13 @@ public:
 // ---------------------------------------------------------------------------------------------
 // Setup and frame
 // ---------------------------------------------------------------------------------------------
+// When the built-in keybind list overlay is offered in Settings > Overlays.
+enum class KeybindListMode {
+    Auto,     // once the app has a bind: a toggle's .keybind(), a Group::keybind() or a value bind / .hotkey()
+    Always,   // from the start, even with nothing bound
+    Never,    // not at all
+};
+
 struct Options {
     std::string title = "Tessera";
     std::string subtitle = TESSERA_VERSION;
@@ -2729,6 +2736,10 @@ struct Options {
     std::string user_status = "Free plan";
     ImTextureID avatar = ImTextureID_Invalid;   // optional profile picture (your backend's texture)
     bool start_open = true;
+    // Built-in overlays. Settings > Overlays only appears while at least one overlay exists
+    // (these, or your own overlay::graph / custom / spectators).
+    bool watermark = true;             // false: no watermark overlay, no setting, no row in Settings > Overlays
+    KeybindListMode keybind_list = KeybindListMode::Auto;
 };
 
 void init(const Options& options = Options());
@@ -3250,6 +3261,8 @@ struct Context {
 
     std::vector<ToastItem> toasts;
     std::vector<std::unique_ptr<Overlay>> overlays;
+    int overlays_sub_at = -1;               // where Settings > Overlays goes once an overlay exists
+    bool keybinds_registered = false;       // the built-in keybind list (registered once the app has binds)
     Overlay* dragging = nullptr;
     float grid_t = 0.f;
     ImVec2 snap_guides = ImVec2(-1, -1);   // x / y of a centre guide being snapped to
@@ -3490,6 +3503,8 @@ void history_frame();
 void build_settings_tab();
 void config_frame();
 void config_first_frame();
+// settings registered after the first frame (lazy overlays): apply their saved values
+void config_load_late(const std::vector<Setting*>& fresh);
 std::string slugify(std::string_view s);
 using SettingFilter = std::function<bool(Setting&)>;
 // with_defaults: also write settings at their default, so the result lists exactly which settings it
@@ -3514,6 +3529,8 @@ bool parse_language_json(std::string_view text, std::unordered_map<std::string, 
 
 // overlay.cpp
 void overlays_init();
+// registers the keybind list once the app has binds; late = after saved values were applied
+void overlays_poll(bool late);
 void overlays_frame();
 void toasts_frame();
 
@@ -16486,7 +16503,15 @@ void render() {
     }
     g_dp = c.scale;
     c.fs = std::round(c.opt.font_size * c.scale * 2.f) * 0.5f;
-    if (c.first_frame) { c.first_frame = false; config_first_frame(); history_init(); }
+    if (c.first_frame) {
+        c.first_frame = false;
+        overlays_poll(false);   // binds declared in code: registered before saved values load
+        config_first_frame();
+        overlays_poll(true);    // binds that came with the config
+        history_init();
+    } else {
+        overlays_poll(true);
+    }
     if (!c.active_tab) c.active_tab = c.settings_tab;
     if (c.flash_t > 0.f) c.flash_t = std::max(0.f, c.flash_t - c.dt);
 
@@ -19677,6 +19702,23 @@ void config_first_frame() {
     c.config_snapshot = config::encode(false);
 }
 
+// Settings that only appear later (the keybind list, once the app has binds) missed the loads
+// above: give them their per-machine value and the one from the config in use. A config that had
+// no unsaved changes still has none afterwards.
+void config_load_late(const std::vector<Setting*>& fresh) {
+    Context& c = ctx();
+    if (fresh.empty()) return;
+    bool was_clean = !c.config_dirty;
+    auto in = [&fresh](Setting& s) { return std::find(fresh.begin(), fresh.end(), &s) != fresh.end(); };
+    if (!c.local_blob.empty())
+        decode_filtered(c.local_blob.data(), c.local_blob.size(), nullptr, [&](Setting& s) { return s.local && in(s); });
+    std::vector<uint8_t> b;
+    if (!c.config_name.empty() && read_file(dir() / (c.config_name + kExt), b))
+        decode_filtered(b.data(), b.size(), nullptr, [&](Setting& s) { return !s.local && in(s); });
+    for (Setting* s : fresh) if (s->local) s->loaded = true;
+    if (was_clean) c.config_snapshot = config::encode(false);
+}
+
 } // namespace ts
 // ---- overlay.cpp -------------------------------------------------------------------------------
 // Tessera overlay widgets (watermark, graph, keybinds, spectators, custom) and notifications.
@@ -19989,7 +20031,28 @@ ImVec2 Graph::draw(ImDrawList* dl, ImVec2 p, float a) {
 // ---------------------------------------------------------------------------------------------
 // Registry, dragging
 // ---------------------------------------------------------------------------------------------
-static Group* overlays_group() { return &ctx().settings_tab->subtab("Overlays").group("Widgets", 0); }
+// Settings > Overlays exists only while there's an overlay to list. It's created with the first
+// one, in the place it had when init() ran (hosts may add their own Settings subtabs afterwards).
+static Subtab& overlays_subtab() {
+    Context& c = ctx();
+    Tab* t = c.settings_tab;
+    std::string slug = slugify("Overlays");
+    for (auto& s : t->subs_) if (s->slug_ == slug) return *s;
+    Subtab* active = t->subs_.empty() ? nullptr : t->subs_[(size_t)std::min(std::max(t->active_, 0), (int)t->subs_.size() - 1)].get();
+    Subtab& sub = t->subtab("Overlays");
+    int at = c.overlays_sub_at;
+    if (at >= 0 && at < (int)t->subs_.size() - 1) std::rotate(t->subs_.begin() + at, t->subs_.end() - 1, t->subs_.end());
+    for (size_t i = 0; i < t->subs_.size(); i++) if (t->subs_[i].get() == active) t->active_ = (int)i;   // keep the open subtab open
+    sub.group("Widgets", 0);
+    Group& g = sub.group("Layout", 1);
+    g.text("Open the menu and drag any widget to move it. Hold Shift while dragging to snap it to the grid.");
+    g.button("Reset positions", [] {
+        for (auto& o : ctx().overlays) o->pos.set(ImVec2(-1, -1));
+    }, TS_ICON_ROTATE_CCW);
+    return sub;
+}
+
+static Group* overlays_group() { return &overlays_subtab().group("Widgets", 0); }
 
 static void register_overlay(Overlay* o, std::string_view id, std::string_view name, bool enabled) {
     o->id = std::string(id);
@@ -20010,28 +20073,65 @@ static void register_overlay(Overlay* o, std::string_view id, std::string_view n
     en->owner = it;
     pos->owner = it;
     pos->role = "position";
+    if (!ctx().first_frame) apply_language();   // registered after the language was applied
+}
+
+// The keybind list sits right after the watermark (in the overlay order and in Settings), however
+// late it's registered, so it looks the same as when it was always there.
+static void register_keybind_list(bool late) {
+    Context& c = ctx();
+    if (c.keybinds_registered) return;
+    c.keybinds_registered = true;
+    size_t first_setting = c.settings.size();
+    Group* g = overlays_group();
+    size_t first_item = g->items_.size();
+    auto* kb = new KeybindList();
+    register_overlay(kb, "keybinds", "Keybind list", false);
+    Var<bool> kb_on = kb->enabled;
+    kb->show_all = g->toggle("keybinds_all", "Show inactive binds", false).local()
+        .tooltip("List every bound key, not just the ones in effect. Handy while you learn your binds.")
+        .visible_if([kb_on] { return raw(kb_on); });
+    size_t at = 0;
+    for (size_t i = 0; i < c.overlays.size(); i++) if (c.overlays[i]->id == "watermark") at = i + 1;
+    c.overlays.emplace(c.overlays.begin() + (std::ptrdiff_t)at, kb);
+    size_t item_at = 0;
+    for (size_t i = 0; i < first_item; i++) if (g->items_[i]->id == "watermark") item_at = i + 1;
+    std::rotate(g->items_.begin() + (std::ptrdiff_t)item_at, g->items_.begin() + (std::ptrdiff_t)first_item, g->items_.end());
+    if (late) {
+        std::vector<Setting*> fresh;
+        for (size_t i = first_setting; i < c.settings.size(); i++) fresh.push_back(&c.settings[i]);
+        config_load_late(fresh);
+    }
+    if (!c.first_frame) apply_language();
+}
+
+// Anything for the keybind list to show: a key slot on a toggle, a keybind row (other than the
+// menu key) or a value bind.
+static bool app_has_binds() {
+    Context& c = ctx();
+    Setting* menu = c.menu_key.setting();
+    for (Setting& s : c.settings) {
+        if (s.kind == Kind::Key && &s != menu) return true;
+        if (s.vb && !((std::string*)s.vb->ptr())->empty()) return true;
+    }
+    return false;
 }
 
 void overlays_init() {
     Context& c = ctx();
-    Subtab& sub = c.settings_tab->subtab("Overlays");
-    sub.group("Widgets", 0);
-    Group& g = sub.group("Layout", 1);
-    g.text("Open the menu and drag any widget to move it. Hold Shift while dragging to snap it to the grid.");
-    g.button("Reset positions", [] {
-        for (auto& o : ctx().overlays) o->pos.set(ImVec2(-1, -1));
-    }, TS_ICON_ROTATE_CCW);
+    c.overlays_sub_at = (int)c.settings_tab->subs_.size();
+    if (c.opt.watermark) {
+        auto* wm = new Watermark();
+        register_overlay(wm, "watermark", "Watermark", true);
+        c.overlays.emplace_back(wm);
+    }
+    if (c.opt.keybind_list == KeybindListMode::Always) register_keybind_list(false);
+}
 
-    auto* wm = new Watermark();
-    register_overlay(wm, "watermark", "Watermark", true);
-    c.overlays.emplace_back(wm);
-    auto* kb = new KeybindList();
-    register_overlay(kb, "keybinds", "Keybind list", false);
-    Var<bool> kb_on = kb->enabled;
-    kb->show_all = overlays_group()->toggle("keybinds_all", "Show inactive binds", false).local()
-        .tooltip("List every bound key, not just the ones in effect. Handy while you learn your binds.")
-        .visible_if([kb_on] { return raw(kb_on); });
-    c.overlays.emplace_back(kb);
+void overlays_poll(bool late) {
+    Context& c = ctx();
+    if (c.keybinds_registered || c.opt.keybind_list != KeybindListMode::Auto) return;
+    if (app_has_binds()) register_keybind_list(late);
 }
 
 Graph& overlay::graph(std::string_view id, std::string_view title, std::string_view unit, float mn, float mx, int n) {

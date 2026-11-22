@@ -89,6 +89,26 @@ before the first `NewFrame()`. The menu starts open; **Insert** shows and hides 
 
 You can keep your own ImGui windows. They draw alongside Tessera as before.
 
+### Overlays
+
+Tessera draws a few widgets on top of your app even while the menu is closed, each with an
+on/off switch in Settings > Overlays:
+
+- **Watermark** (name, fps, ping, clock), on by default. Not every app wants one: set
+  `opt.watermark = false` and there is no watermark, no setting for it and no row for it.
+  `ts::overlay::watermark_ping` / `watermark_segments` then do nothing.
+- **Keybind list**, off until the user turns it on. It's only offered once your app has a key
+  bind: a toggle's `.keybind()`, a `group.keybind(...)` row, or a value bind (`.hotkey(...)` in
+  code, or one a user adds from a control's right-click menu). Binds that turn up later, even
+  while the app runs, bring it in then, with its saved state and position.
+  `opt.keybind_list = ts::KeybindListMode::Always` offers it from the start,
+  `ts::KeybindListMode::Never` never does.
+- Your own: `ts::overlay::graph`, `ts::overlay::spectators` and `ts::overlay::custom` each add a
+  switch of their own.
+
+Settings > Overlays only appears while at least one overlay exists, so an app with
+`opt.watermark = false`, no binds and no overlays of its own doesn't show it at all.
+
 ## 4. Build your menu
 
 Menus are built from tabs, optional subtabs, and groups (the cards). Each setting returns a

@@ -337,6 +337,8 @@ struct Context {
 
     std::vector<ToastItem> toasts;
     std::vector<std::unique_ptr<Overlay>> overlays;
+    int overlays_sub_at = -1;               // where Settings > Overlays goes once an overlay exists
+    bool keybinds_registered = false;       // the built-in keybind list (registered once the app has binds)
     Overlay* dragging = nullptr;
     float grid_t = 0.f;
     ImVec2 snap_guides = ImVec2(-1, -1);   // x / y of a centre guide being snapped to
@@ -577,6 +579,8 @@ void history_frame();
 void build_settings_tab();
 void config_frame();
 void config_first_frame();
+// settings registered after the first frame (lazy overlays): apply their saved values
+void config_load_late(const std::vector<Setting*>& fresh);
 std::string slugify(std::string_view s);
 using SettingFilter = std::function<bool(Setting&)>;
 // with_defaults: also write settings at their default, so the result lists exactly which settings it
@@ -601,6 +605,8 @@ bool parse_language_json(std::string_view text, std::unordered_map<std::string, 
 
 // overlay.cpp
 void overlays_init();
+// registers the keybind list once the app has binds; late = after saved values were applied
+void overlays_poll(bool late);
 void overlays_frame();
 void toasts_frame();
 
