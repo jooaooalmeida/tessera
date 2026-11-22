@@ -16,12 +16,13 @@ bool bindable(Item& it) {
     switch (it.type) {
     case IT_Toggle: case IT_Checkbox: case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Combo: case IT_Multi:
     case IT_Select: case IT_Segmented: case IT_Color: return true;
+    case IT_Control: return it.s && (it.s->kind == Kind::Bool || it.s->kind == Kind::Int || it.s->kind == Kind::Float);
     default: return false;
     }
 }
 
 static bool has_options(Item& it) { return it.type == IT_Combo || it.type == IT_Select || it.type == IT_Segmented; }
-static bool is_bool(Item& it) { return it.type == IT_Toggle || it.type == IT_Checkbox; }
+static bool is_bool(Item& it) { return it.type == IT_Toggle || it.type == IT_Checkbox || (it.type == IT_Control && it.s && it.s->kind == Kind::Bool); }
 
 std::string vb_serialize(const std::vector<ValueBind>& binds) {
     std::string r;

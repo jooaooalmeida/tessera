@@ -737,6 +737,7 @@ float item_height(Item& it, float width) {
     case IT_Curve: return 20_dp + 6_dp + 132_dp;
     case IT_List: return list_height(it);
     case IT_Preview: return dp(it.height);
+    case IT_Control: return std::round(dp(it.control_opts.height > 0.f ? it.control_opts.height : 32.f));
     }
     return K_ROW;
 }
@@ -1244,6 +1245,52 @@ void sanitize(Setting* s) {
 // ---------------------------------------------------------------------------------------------
 // Right-click menu (reset / copy / paste / key binds) and the "changed" marker
 // ---------------------------------------------------------------------------------------------
+// IT_Control: the control column's width
+static float control_width(Item& it, float w) {
+    if (it.control_opts.full_width || it.label.empty()) return w;
+    if (it.control_opts.control_width > 0.f) return std::min(w, std::round(dp(it.control_opts.control_width)));
+    return std::min(std::max(w * 0.52f, 120_dp), 220_dp);
+}
+
+// A host-drawn control: Tessera carves the row and draws the label, the host draws the control.
+static void draw_control(Item& it, float w) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float h = item_height(it, w);
+    float cw = control_width(it, w);
+    bool labelled = !it.label.empty() && !it.control_opts.full_width;
+    Box row = Box::at(p, ImVec2(w, h));
+    Box control(ImVec2(p.x + w - cw, p.y), row.max);
+    Box label = labelled ? Box(p, ImVec2(std::max(p.x, control.min.x - 8_dp), p.y + h)) : Box(p, ImVec2(p.x, p.y + h));
+    bool disabled = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+    bool row_hov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(row.min, row.max);
+    if (labelled) {
+        ImGui::SetCursorScreenPos(p);
+        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, label.w()), h));
+        tooltip_for(it, ImGui::IsItemHovered());
+    } else tooltip_for(it, row_hov);   // the control's own tooltips (drawn after) win
+    float hv = anim(ImGui::GetID("h"), row_hov ? 1.f : 0.f, 18.f);
+    float en = anim(ImGui::GetID("en"), disabled ? 0.f : 1.f, 16.f);
+    if (labelled) label_text(dl, it, p, h, hv, label.w());
+    ControlCtx cx;
+    cx.row = row;
+    cx.label = label;
+    cx.control = control;
+    cx.hover = hv;
+    cx.enabled = en;
+    cx.disabled = disabled;
+    cx.dl = dl;
+    ImGui::SetCursorScreenPos(control.min);
+    ImGui::PushID("##control");
+    ImGui::BeginGroup();
+    bool changed = it.control_fn && it.control_fn(cx, it.s ? it.s->ptr() : nullptr);
+    ImGui::EndGroup();
+    ImGui::PopID();
+    if (changed && it.s) fire_changed(it.s);
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, h));
+}
+
 bool item_modified(Item& it) {
     auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
     return mod(it.s) || mod(it.color) || mod(it.bind);
@@ -1255,6 +1302,7 @@ static float label_center_y(Item& it, float w) {
     case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Select: case IT_Curve: case IT_List: return 10_dp;
     case IT_Combo: case IT_Multi: case IT_Color: case IT_Key: case IT_Input: case IT_ComboText: return K_FIELD * 0.5f;
     case IT_Segmented: return segmented_height(it, w) > K_FIELD + 1.f ? 10_dp : K_FIELD * 0.5f;
+    case IT_Control: return it.control_opts.full_width ? -1.f : item_height(it, w) * 0.5f;
     default: return -1.f;
     }
 }
@@ -1274,7 +1322,9 @@ static void item_context(Item& it, ImVec2 p, float w, float h) {
     bool on_color = it.ctx_color && it.color;
     Setting* target = on_color ? it.color : it.s;
     bool can_bind = !on_color && bindable(it) && it.s->vb;
-    if (!begin_popup_anim("##ctx", menu_pos + ImVec2(2_dp, 2_dp), 212_dp, 6_dp, (can_bind ? 4 : 3) * 32_dp - 2_dp)) {
+    int extra = on_color ? 0 : (int)it.menu.size();
+    float est = (can_bind ? 4 : 3) * 32_dp - 2_dp + (extra ? 9_dp + extra * 32_dp : 0.f);
+    if (!begin_popup_anim("##ctx", menu_pos + ImVec2(2_dp, 2_dp), 212_dp, 6_dp, est)) {
         value_binds_popup(it);
         return;
     }
@@ -1313,7 +1363,20 @@ static void item_context(Item& it, ImVec2 p, float w, float h) {
             open_binds = true;
         }
     }
+    int run = -1;
+    if (extra) {
+        ImVec2 sp = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(rw, 7_dp));
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(sp.x + 6_dp, std::floor(sp.y + 3_dp) + 0.5f), ImVec2(sp.x + rw - 6_dp, std::floor(sp.y + 3_dp) + 0.5f), col(T().border));
+        for (int i = 0; i < extra; i++) {
+            ImGui::PushID(i);
+            const Item::MenuEntry& m = it.menu[(size_t)i];
+            if (menu_row("##host", m.icon.empty() ? TS_ICON_CHEVRON_RIGHT : m.icon.c_str(), m.label.c_str(), nullptr, true, rw)) { run = i; popup_close_current(); }
+            ImGui::PopID();
+        }
+    }
     end_popup_anim();
+    if (run >= 0 && it.menu[(size_t)run].fn) it.menu[(size_t)run].fn();   // outside the menu, so it may open popups of its own
     if (open_binds) open_value_binds(menu_pos);   // outside the menu window, so the id is the item's
     value_binds_popup(it);
 }
@@ -1340,6 +1403,7 @@ void draw_item(Item& it, float w) {
     case IT_Curve: draw_curve(it, w); break;
     case IT_List: draw_list(it, w); break;
     case IT_Preview: draw_preview(it, w); break;
+    case IT_Control: draw_control(it, w); break;
     case IT_Button: {
         if (small_button("##b", it.icon.c_str(), it.label.c_str(), ImVec2(w, 34_dp), it.primary) && it.action) it.action();
         tooltip_for(it, ImGui::IsItemHovered());
@@ -1379,7 +1443,7 @@ void draw_item(Item& it, float w) {
         if (m > 0.01f) {
             float lx = (it.type == IT_Checkbox ? 28_dp : 0.f) + text_w(c.body, c.fs, it.label.c_str()) + label_tail(it);
             // stays clear of the control on the right (checkboxes have none, toggles a switch and swatch)
-            float cap = it.type == IT_Checkbox ? w - 10_dp : it.type == IT_Toggle ? w - 56_dp - (it.color ? 30_dp : 0.f) : w * 0.5f;
+            float cap = it.type == IT_Checkbox ? w - 10_dp : it.type == IT_Toggle ? w - 56_dp - (it.color ? 30_dp : 0.f) : it.type == IT_Control ? w - control_width(it, w) - 8_dp : w * 0.5f;
             if (lx + 9_dp <= cap)   // when the label is clipped there's no free spot for it
                 ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + lx + 9_dp, p.y + ly), 2.5_dp * ease_out(m), col(T().accent, m * (disabled || group_off ? 0.4f : 0.9f)));
         }

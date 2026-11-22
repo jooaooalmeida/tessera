@@ -278,7 +278,7 @@ struct ControlOpts {
     bool full_width = false;        // no label column: the control spans the row
 };
 
-template <class T>
+template <class T>   // the function parameter is std::type_identity_t<ControlFn<T>>, so T comes from def and lambdas convert
 Ref<T> Group::control(std::string_view id, std::string_view label, T def, ControlFn<T> draw, ControlOpts o = {});
 Group& Group::custom_row(std::function<void(ControlCtx&)> fn, ControlOpts o = {});   // display-only, same row box
 ```
@@ -297,8 +297,11 @@ need not be the only thing a setting has (colours and keys attach to toggles). `
 keeps its meaning (raw ImGui) and `custom_row` is its row-shaped sibling, named apart so lambdas
 taking `float` and `ControlCtx&` never make an ambiguous overload.
 
-Also on every `Ref`: `.menu_item(label, icon, fn)` adds a row to that setting's right-click menu
-("Pick file...", "Detect automatically").
+Also on every `Ref`: `.menu_item(label, icon, fn)` (or `.menu_item(label, fn)`) adds a row to that
+setting's right-click menu, after a separator below Reset / Copy / Paste ("Pick file...", "Detect
+automatically"). It works on built-in items too. The function runs after the menu closes, so it may
+open popovers of its own. Custom controls show up in search results by label; `custom_row`s, like
+`Group::custom`, don't.
 
 ### 7. Host integration
 

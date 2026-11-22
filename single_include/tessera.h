@@ -2516,6 +2516,8 @@ template <> struct kind_of<Curve>       { static constexpr Kind value = Kind::Cu
 struct Setting;
 struct Item;
 class Group;
+struct ControlCtx;
+struct ControlOpts;
 
 namespace detail {
 void* value(Setting* s);
@@ -2537,6 +2539,9 @@ bool active(Setting* s);
 bool key_active(Setting* s);
 bool key_pressed(Setting* s);
 ImVec4 live_color(Setting* s, float along);
+Item* item_control(Group* g, std::string_view id, std::string_view label, Kind kind, const void* def, std::function<bool(ControlCtx&, void*)> fn, const ControlOpts& o);
+Setting* item_setting(Item* it);
+void item_menu(Item* it, std::string_view label, const char* icon, std::function<void()> fn);
 } // namespace detail
 
 // A stable handle to a value owned by Tessera (or bound to one of yours). Cheap to copy;
@@ -2598,6 +2603,10 @@ public:
     Ref& hotkey(ImGuiKeyChord key, const T& value, BindMode mode = BindMode::Hold) {
         detail::item_hotkey(item_, Keybind(key, mode), &value); return *this;
     }
+    // A row of your own in this setting's right-click menu, after Reset / Copy / Paste
+    // ("Pick file...", "Detect automatically"). icon: TS_ICON_*.
+    Ref& menu_item(std::string_view label, const char* icon, std::function<void()> fn) { detail::item_menu(item_, label, icon, std::move(fn)); return *this; }
+    Ref& menu_item(std::string_view label, std::function<void()> fn) { return menu_item(label, nullptr, std::move(fn)); }
 
     // --- toggles / checkboxes only ---
     // Attach a colour swatch to the row (stored as "<path>.color").
@@ -2839,6 +2848,26 @@ bool menu_item(const char* label, const MenuItemOpts& o = {});   // true when cl
 void menu_separator();
 } // namespace ui
 
+// A custom control in a group (Group::control): Tessera carves the row, draws the label with its
+// decorations and handles tooltip, right-click menu, undo, configs and greying; you draw the control.
+struct ControlCtx {
+    Box row;                    // the whole row
+    Box label;                  // the label column (empty with full_width or no label)
+    Box control;                // where your control goes: the right part of the row
+    float hover = 0.f;          // animated 0..1: the row is under the mouse
+    float enabled = 1.f;        // animated 0..1: 0 while greyed out
+    bool disabled = false;      // greyed out by enabled_if() or the group's header switch (ImGui items are disabled too)
+    ImDrawList* dl = nullptr;   // the card's draw list
+};
+// Draw the control into ctx.control (the cursor starts at its top-left) and return true when you
+// changed the value.
+template <class T> using ControlFn = std::function<bool(ControlCtx&, T& value)>;
+struct ControlOpts {
+    float height = 32.f;        // design px: the row's height (a field row; switches are 30, sliders 44)
+    float control_width = 0.f;  // design px; 0: the width the built-in combos and inputs use
+    bool full_width = false;    // no label column: the control spans the row
+};
+
 // ---------------------------------------------------------------------------------------------
 // Layout tree: Tab > Subtab > Group > items. Objects live as long as the Tessera context, so
 // references you keep stay valid.
@@ -2878,6 +2907,20 @@ public:
     Group& text(std::string_view text);                 // muted paragraph
     Group& separator();
     Group& custom(std::function<void(float width)> fn);  // raw ImGui inside the card
+    // A row whose control you draw with the UI toolkit, and that otherwise behaves like a built-in
+    // item: label (search highlight, modified dot, badge), tooltip, right-click reset / copy / paste
+    // (and value binds for bool, int and float), enabled_if greying, undo, configs. T is any value
+    // type Tessera stores (bool, int, float, ImVec4, ImVec2, Keybind, uint64_t, std::string,
+    // std::vector<std::string>, Curve); write control<std::string> for text.
+    //   g.control<int>("crf", "Quality", 23, [](ts::ControlCtx& c, int& v) { ... return changed; });
+    template <class T>
+    Ref<T> control(std::string_view id, std::string_view label, T def, std::type_identity_t<ControlFn<T>> draw, ControlOpts o = {}) {
+        auto fn = [draw = std::move(draw)](ControlCtx& c, void* v) { return draw(c, *static_cast<T*>(v)); };
+        Item* it = detail::item_control(this, id, label, kind_of<T>::value, &def, std::move(fn), o);
+        return Ref<T>(it, detail::item_setting(it));
+    }
+    // The same row box and colours for display-only content (no value).
+    Group& custom_row(std::function<void(ControlCtx&)> fn, ControlOpts o = {});
     // An inset canvas you draw into, e.g. a live preview of the settings around it.
     Group& preview(float height, std::function<void(ImDrawList*, ImVec2 min, ImVec2 max)> draw);
 
@@ -3270,7 +3313,7 @@ ImVec4 fx_second_color(Setting* s);   // second stop of a pulse / gradient (deri
 enum ItemType {
     IT_Toggle, IT_Checkbox, IT_SliderF, IT_SliderI, IT_Range, IT_Combo, IT_Multi, IT_Select,
     IT_Color, IT_Key, IT_Input, IT_Button, IT_Text, IT_Separator, IT_Custom,
-    IT_Segmented, IT_Curve, IT_List, IT_Preview, IT_ComboText
+    IT_Segmented, IT_Curve, IT_List, IT_Preview, IT_ComboText, IT_Control
 };
 
 // A cached folder listing. Rescanned when it comes back into view, when the app regains focus, or
@@ -3324,6 +3367,12 @@ struct Item {
 
     // runtime
     ControlState cs;            // slider editor, colour picker
+    // IT_Control: the host draws the control (value: the setting's value, or nullptr for custom_row)
+    std::function<bool(ControlCtx&, void*)> control_fn;
+    ControlOpts control_opts;
+    // rows of the host's own in the right-click menu (Ref::menu_item)
+    struct MenuEntry { std::string label, icon; std::function<void()> fn; };
+    std::vector<MenuEntry> menu;
     int handle = 0;             // curve: which point is dragged
     float last_h = 24.f;        // custom items: measured height
     // list editor (runtime): rows animate in, out and between places by entry
@@ -15277,18 +15326,62 @@ Item* Group::add(int type, std::string_view id, std::string_view label) {
     return it;
 }
 
+static void add_value_binds(Item* it) {
+    if (!bindable(*it)) return;   // value binds ("hold Alt: FOV = 10") live in a companion
+    it->s->vb = make_setting(it->s->path + ".vb", Kind::Text);
+    it->s->vb->owner = it;
+    it->s->vb->role = "key binds";
+}
+
 template <class T> static Ref<T> make_ref(Group* g, int type, std::string_view id, std::string_view label, const T& def) {
     Item* it = g->add(type, id, label);
     it->s = make_setting(g->path(id), kind_of<T>::value);
     *(T*)it->s->ptr() = def;
     it->s->def = it->s->cur;
     it->s->owner = it;
-    if (bindable(*it)) {   // value binds ("hold Alt: FOV = 10") live in a companion
-        it->s->vb = make_setting(it->s->path + ".vb", Kind::Text);
-        it->s->vb->owner = it;
-        it->s->vb->role = "key binds";
-    }
+    add_value_binds(it);
     return Ref<T>(it, it->s);
+}
+
+// a typed value, copied in by kind (Group::control's default)
+static void assign_value(Kind kind, void* dst, const void* src) {
+    switch (kind) {
+    case Kind::Bool: *(bool*)dst = *(const bool*)src; break;
+    case Kind::Int: *(int*)dst = *(const int*)src; break;
+    case Kind::Float: *(float*)dst = *(const float*)src; break;
+    case Kind::Color: *(ImVec4*)dst = *(const ImVec4*)src; break;
+    case Kind::Key: *(Keybind*)dst = *(const Keybind*)src; break;
+    case Kind::Mask: *(uint64_t*)dst = *(const uint64_t*)src; break;
+    case Kind::Text: *(std::string*)dst = *(const std::string*)src; break;
+    case Kind::Vec2: *(ImVec2*)dst = *(const ImVec2*)src; break;
+    case Kind::List: *(std::vector<std::string>*)dst = *(const std::vector<std::string>*)src; break;
+    case Kind::Curve: *(Curve*)dst = *(const Curve*)src; normalize_curve(*(Curve*)dst); break;
+    }
+}
+
+namespace detail {
+Item* item_control(Group* g, std::string_view id, std::string_view label, Kind kind, const void* def, std::function<bool(ControlCtx&, void*)> fn, const ControlOpts& o) {
+    Item* it = g->add(IT_Control, id, label);
+    it->control_fn = std::move(fn);
+    it->control_opts = o;
+    if (def) {
+        it->s = make_setting(g->path(id), kind);
+        assign_value(kind, it->s->ptr(), def);
+        it->s->def = it->s->cur;
+        it->s->owner = it;
+        add_value_binds(it);
+    }
+    return it;
+}
+Setting* item_setting(Item* it) { return it->s; }
+void item_menu(Item* it, std::string_view label, const char* icon, std::function<void()> fn) {
+    it->menu.push_back({std::string(label), icon ? std::string(icon) : std::string(), std::move(fn)});
+}
+} // namespace detail
+
+Group& Group::custom_row(std::function<void(ControlCtx&)> fn, ControlOpts o) {
+    detail::item_control(this, {}, {}, Kind::Bool, nullptr, [fn = std::move(fn)](ControlCtx& c, void*) { if (fn) fn(c); return false; }, o);
+    return *this;
 }
 
 Ref<bool> Group::toggle(std::string_view id, std::string_view label, bool def) { return make_ref<bool>(this, IT_Toggle, id, label, def); }
@@ -16195,7 +16288,7 @@ static void draw_content(float w) {
                 card.icon = tab->icon_.c_str();
                 for (auto& g : sub.groups_)
                     for (auto& it : g->items_) {
-                        if (it->type == IT_Text || it->type == IT_Separator || it->type == IT_Custom || it->type == IT_Preview) continue;
+                        if (it->type == IT_Text || it->type == IT_Separator || it->type == IT_Custom || it->type == IT_Preview || (it->type == IT_Control && !it->s)) continue;
                         if (!item_visible(*it)) continue;
                         if (item_matches(*it, *g, sub, *tab, words)) card.items.push_back(it.get());
                     }
@@ -18058,6 +18151,7 @@ float item_height(Item& it, float width) {
     case IT_Curve: return 20_dp + 6_dp + 132_dp;
     case IT_List: return list_height(it);
     case IT_Preview: return dp(it.height);
+    case IT_Control: return std::round(dp(it.control_opts.height > 0.f ? it.control_opts.height : 32.f));
     }
     return K_ROW;
 }
@@ -18565,6 +18659,52 @@ void sanitize(Setting* s) {
 // ---------------------------------------------------------------------------------------------
 // Right-click menu (reset / copy / paste / key binds) and the "changed" marker
 // ---------------------------------------------------------------------------------------------
+// IT_Control: the control column's width
+static float control_width(Item& it, float w) {
+    if (it.control_opts.full_width || it.label.empty()) return w;
+    if (it.control_opts.control_width > 0.f) return std::min(w, std::round(dp(it.control_opts.control_width)));
+    return std::min(std::max(w * 0.52f, 120_dp), 220_dp);
+}
+
+// A host-drawn control: Tessera carves the row and draws the label, the host draws the control.
+static void draw_control(Item& it, float w) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float h = item_height(it, w);
+    float cw = control_width(it, w);
+    bool labelled = !it.label.empty() && !it.control_opts.full_width;
+    Box row = Box::at(p, ImVec2(w, h));
+    Box control(ImVec2(p.x + w - cw, p.y), row.max);
+    Box label = labelled ? Box(p, ImVec2(std::max(p.x, control.min.x - 8_dp), p.y + h)) : Box(p, ImVec2(p.x, p.y + h));
+    bool disabled = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+    bool row_hov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(row.min, row.max);
+    if (labelled) {
+        ImGui::SetCursorScreenPos(p);
+        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, label.w()), h));
+        tooltip_for(it, ImGui::IsItemHovered());
+    } else tooltip_for(it, row_hov);   // the control's own tooltips (drawn after) win
+    float hv = anim(ImGui::GetID("h"), row_hov ? 1.f : 0.f, 18.f);
+    float en = anim(ImGui::GetID("en"), disabled ? 0.f : 1.f, 16.f);
+    if (labelled) label_text(dl, it, p, h, hv, label.w());
+    ControlCtx cx;
+    cx.row = row;
+    cx.label = label;
+    cx.control = control;
+    cx.hover = hv;
+    cx.enabled = en;
+    cx.disabled = disabled;
+    cx.dl = dl;
+    ImGui::SetCursorScreenPos(control.min);
+    ImGui::PushID("##control");
+    ImGui::BeginGroup();
+    bool changed = it.control_fn && it.control_fn(cx, it.s ? it.s->ptr() : nullptr);
+    ImGui::EndGroup();
+    ImGui::PopID();
+    if (changed && it.s) fire_changed(it.s);
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, h));
+}
+
 bool item_modified(Item& it) {
     auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
     return mod(it.s) || mod(it.color) || mod(it.bind);
@@ -18576,6 +18716,7 @@ static float label_center_y(Item& it, float w) {
     case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Select: case IT_Curve: case IT_List: return 10_dp;
     case IT_Combo: case IT_Multi: case IT_Color: case IT_Key: case IT_Input: case IT_ComboText: return K_FIELD * 0.5f;
     case IT_Segmented: return segmented_height(it, w) > K_FIELD + 1.f ? 10_dp : K_FIELD * 0.5f;
+    case IT_Control: return it.control_opts.full_width ? -1.f : item_height(it, w) * 0.5f;
     default: return -1.f;
     }
 }
@@ -18595,7 +18736,9 @@ static void item_context(Item& it, ImVec2 p, float w, float h) {
     bool on_color = it.ctx_color && it.color;
     Setting* target = on_color ? it.color : it.s;
     bool can_bind = !on_color && bindable(it) && it.s->vb;
-    if (!begin_popup_anim("##ctx", menu_pos + ImVec2(2_dp, 2_dp), 212_dp, 6_dp, (can_bind ? 4 : 3) * 32_dp - 2_dp)) {
+    int extra = on_color ? 0 : (int)it.menu.size();
+    float est = (can_bind ? 4 : 3) * 32_dp - 2_dp + (extra ? 9_dp + extra * 32_dp : 0.f);
+    if (!begin_popup_anim("##ctx", menu_pos + ImVec2(2_dp, 2_dp), 212_dp, 6_dp, est)) {
         value_binds_popup(it);
         return;
     }
@@ -18634,7 +18777,20 @@ static void item_context(Item& it, ImVec2 p, float w, float h) {
             open_binds = true;
         }
     }
+    int run = -1;
+    if (extra) {
+        ImVec2 sp = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(rw, 7_dp));
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(sp.x + 6_dp, std::floor(sp.y + 3_dp) + 0.5f), ImVec2(sp.x + rw - 6_dp, std::floor(sp.y + 3_dp) + 0.5f), col(T().border));
+        for (int i = 0; i < extra; i++) {
+            ImGui::PushID(i);
+            const Item::MenuEntry& m = it.menu[(size_t)i];
+            if (menu_row("##host", m.icon.empty() ? TS_ICON_CHEVRON_RIGHT : m.icon.c_str(), m.label.c_str(), nullptr, true, rw)) { run = i; popup_close_current(); }
+            ImGui::PopID();
+        }
+    }
     end_popup_anim();
+    if (run >= 0 && it.menu[(size_t)run].fn) it.menu[(size_t)run].fn();   // outside the menu, so it may open popups of its own
     if (open_binds) open_value_binds(menu_pos);   // outside the menu window, so the id is the item's
     value_binds_popup(it);
 }
@@ -18661,6 +18817,7 @@ void draw_item(Item& it, float w) {
     case IT_Curve: draw_curve(it, w); break;
     case IT_List: draw_list(it, w); break;
     case IT_Preview: draw_preview(it, w); break;
+    case IT_Control: draw_control(it, w); break;
     case IT_Button: {
         if (small_button("##b", it.icon.c_str(), it.label.c_str(), ImVec2(w, 34_dp), it.primary) && it.action) it.action();
         tooltip_for(it, ImGui::IsItemHovered());
@@ -18700,7 +18857,7 @@ void draw_item(Item& it, float w) {
         if (m > 0.01f) {
             float lx = (it.type == IT_Checkbox ? 28_dp : 0.f) + text_w(c.body, c.fs, it.label.c_str()) + label_tail(it);
             // stays clear of the control on the right (checkboxes have none, toggles a switch and swatch)
-            float cap = it.type == IT_Checkbox ? w - 10_dp : it.type == IT_Toggle ? w - 56_dp - (it.color ? 30_dp : 0.f) : w * 0.5f;
+            float cap = it.type == IT_Checkbox ? w - 10_dp : it.type == IT_Toggle ? w - 56_dp - (it.color ? 30_dp : 0.f) : it.type == IT_Control ? w - control_width(it, w) - 8_dp : w * 0.5f;
             if (lx + 9_dp <= cap)   // when the label is clipped there's no free spot for it
                 ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + lx + 9_dp, p.y + ly), 2.5_dp * ease_out(m), col(T().accent, m * (disabled || group_off ? 0.4f : 0.9f)));
         }
@@ -19210,12 +19367,13 @@ bool bindable(Item& it) {
     switch (it.type) {
     case IT_Toggle: case IT_Checkbox: case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Combo: case IT_Multi:
     case IT_Select: case IT_Segmented: case IT_Color: return true;
+    case IT_Control: return it.s && (it.s->kind == Kind::Bool || it.s->kind == Kind::Int || it.s->kind == Kind::Float);
     default: return false;
     }
 }
 
 static bool has_options(Item& it) { return it.type == IT_Combo || it.type == IT_Select || it.type == IT_Segmented; }
-static bool is_bool(Item& it) { return it.type == IT_Toggle || it.type == IT_Checkbox; }
+static bool is_bool(Item& it) { return it.type == IT_Toggle || it.type == IT_Checkbox || (it.type == IT_Control && it.s && it.s->kind == Kind::Bool); }
 
 std::string vb_serialize(const std::vector<ValueBind>& binds) {
     std::string r;

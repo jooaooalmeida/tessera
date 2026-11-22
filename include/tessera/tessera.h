@@ -82,6 +82,8 @@ template <> struct kind_of<Curve>       { static constexpr Kind value = Kind::Cu
 struct Setting;
 struct Item;
 class Group;
+struct ControlCtx;
+struct ControlOpts;
 
 namespace detail {
 void* value(Setting* s);
@@ -103,6 +105,9 @@ bool active(Setting* s);
 bool key_active(Setting* s);
 bool key_pressed(Setting* s);
 ImVec4 live_color(Setting* s, float along);
+Item* item_control(Group* g, std::string_view id, std::string_view label, Kind kind, const void* def, std::function<bool(ControlCtx&, void*)> fn, const ControlOpts& o);
+Setting* item_setting(Item* it);
+void item_menu(Item* it, std::string_view label, const char* icon, std::function<void()> fn);
 } // namespace detail
 
 // A stable handle to a value owned by Tessera (or bound to one of yours). Cheap to copy;
@@ -164,6 +169,10 @@ public:
     Ref& hotkey(ImGuiKeyChord key, const T& value, BindMode mode = BindMode::Hold) {
         detail::item_hotkey(item_, Keybind(key, mode), &value); return *this;
     }
+    // A row of your own in this setting's right-click menu, after Reset / Copy / Paste
+    // ("Pick file...", "Detect automatically"). icon: TS_ICON_*.
+    Ref& menu_item(std::string_view label, const char* icon, std::function<void()> fn) { detail::item_menu(item_, label, icon, std::move(fn)); return *this; }
+    Ref& menu_item(std::string_view label, std::function<void()> fn) { return menu_item(label, nullptr, std::move(fn)); }
 
     // --- toggles / checkboxes only ---
     // Attach a colour swatch to the row (stored as "<path>.color").
@@ -405,6 +414,26 @@ bool menu_item(const char* label, const MenuItemOpts& o = {});   // true when cl
 void menu_separator();
 } // namespace ui
 
+// A custom control in a group (Group::control): Tessera carves the row, draws the label with its
+// decorations and handles tooltip, right-click menu, undo, configs and greying; you draw the control.
+struct ControlCtx {
+    Box row;                    // the whole row
+    Box label;                  // the label column (empty with full_width or no label)
+    Box control;                // where your control goes: the right part of the row
+    float hover = 0.f;          // animated 0..1: the row is under the mouse
+    float enabled = 1.f;        // animated 0..1: 0 while greyed out
+    bool disabled = false;      // greyed out by enabled_if() or the group's header switch (ImGui items are disabled too)
+    ImDrawList* dl = nullptr;   // the card's draw list
+};
+// Draw the control into ctx.control (the cursor starts at its top-left) and return true when you
+// changed the value.
+template <class T> using ControlFn = std::function<bool(ControlCtx&, T& value)>;
+struct ControlOpts {
+    float height = 32.f;        // design px: the row's height (a field row; switches are 30, sliders 44)
+    float control_width = 0.f;  // design px; 0: the width the built-in combos and inputs use
+    bool full_width = false;    // no label column: the control spans the row
+};
+
 // ---------------------------------------------------------------------------------------------
 // Layout tree: Tab > Subtab > Group > items. Objects live as long as the Tessera context, so
 // references you keep stay valid.
@@ -444,6 +473,20 @@ public:
     Group& text(std::string_view text);                 // muted paragraph
     Group& separator();
     Group& custom(std::function<void(float width)> fn);  // raw ImGui inside the card
+    // A row whose control you draw with the UI toolkit, and that otherwise behaves like a built-in
+    // item: label (search highlight, modified dot, badge), tooltip, right-click reset / copy / paste
+    // (and value binds for bool, int and float), enabled_if greying, undo, configs. T is any value
+    // type Tessera stores (bool, int, float, ImVec4, ImVec2, Keybind, uint64_t, std::string,
+    // std::vector<std::string>, Curve); write control<std::string> for text.
+    //   g.control<int>("crf", "Quality", 23, [](ts::ControlCtx& c, int& v) { ... return changed; });
+    template <class T>
+    Ref<T> control(std::string_view id, std::string_view label, T def, std::type_identity_t<ControlFn<T>> draw, ControlOpts o = {}) {
+        auto fn = [draw = std::move(draw)](ControlCtx& c, void* v) { return draw(c, *static_cast<T*>(v)); };
+        Item* it = detail::item_control(this, id, label, kind_of<T>::value, &def, std::move(fn), o);
+        return Ref<T>(it, detail::item_setting(it));
+    }
+    // The same row box and colours for display-only content (no value).
+    Group& custom_row(std::function<void(ControlCtx&)> fn, ControlOpts o = {});
     // An inset canvas you draw into, e.g. a live preview of the settings around it.
     Group& preview(float height, std::function<void(ImDrawList*, ImVec2 min, ImVec2 max)> draw);
 

@@ -115,7 +115,7 @@ ImVec4 fx_second_color(Setting* s);   // second stop of a pulse / gradient (deri
 enum ItemType {
     IT_Toggle, IT_Checkbox, IT_SliderF, IT_SliderI, IT_Range, IT_Combo, IT_Multi, IT_Select,
     IT_Color, IT_Key, IT_Input, IT_Button, IT_Text, IT_Separator, IT_Custom,
-    IT_Segmented, IT_Curve, IT_List, IT_Preview, IT_ComboText
+    IT_Segmented, IT_Curve, IT_List, IT_Preview, IT_ComboText, IT_Control
 };
 
 // A cached folder listing. Rescanned when it comes back into view, when the app regains focus, or
@@ -169,6 +169,12 @@ struct Item {
 
     // runtime
     ControlState cs;            // slider editor, colour picker
+    // IT_Control: the host draws the control (value: the setting's value, or nullptr for custom_row)
+    std::function<bool(ControlCtx&, void*)> control_fn;
+    ControlOpts control_opts;
+    // rows of the host's own in the right-click menu (Ref::menu_item)
+    struct MenuEntry { std::string label, icon; std::function<void()> fn; };
+    std::vector<MenuEntry> menu;
     int handle = 0;             // curve: which point is dragged
     float last_h = 24.f;        // custom items: measured height
     // list editor (runtime): rows animate in, out and between places by entry

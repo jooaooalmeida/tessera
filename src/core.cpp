@@ -774,18 +774,62 @@ Item* Group::add(int type, std::string_view id, std::string_view label) {
     return it;
 }
 
+static void add_value_binds(Item* it) {
+    if (!bindable(*it)) return;   // value binds ("hold Alt: FOV = 10") live in a companion
+    it->s->vb = make_setting(it->s->path + ".vb", Kind::Text);
+    it->s->vb->owner = it;
+    it->s->vb->role = "key binds";
+}
+
 template <class T> static Ref<T> make_ref(Group* g, int type, std::string_view id, std::string_view label, const T& def) {
     Item* it = g->add(type, id, label);
     it->s = make_setting(g->path(id), kind_of<T>::value);
     *(T*)it->s->ptr() = def;
     it->s->def = it->s->cur;
     it->s->owner = it;
-    if (bindable(*it)) {   // value binds ("hold Alt: FOV = 10") live in a companion
-        it->s->vb = make_setting(it->s->path + ".vb", Kind::Text);
-        it->s->vb->owner = it;
-        it->s->vb->role = "key binds";
-    }
+    add_value_binds(it);
     return Ref<T>(it, it->s);
+}
+
+// a typed value, copied in by kind (Group::control's default)
+static void assign_value(Kind kind, void* dst, const void* src) {
+    switch (kind) {
+    case Kind::Bool: *(bool*)dst = *(const bool*)src; break;
+    case Kind::Int: *(int*)dst = *(const int*)src; break;
+    case Kind::Float: *(float*)dst = *(const float*)src; break;
+    case Kind::Color: *(ImVec4*)dst = *(const ImVec4*)src; break;
+    case Kind::Key: *(Keybind*)dst = *(const Keybind*)src; break;
+    case Kind::Mask: *(uint64_t*)dst = *(const uint64_t*)src; break;
+    case Kind::Text: *(std::string*)dst = *(const std::string*)src; break;
+    case Kind::Vec2: *(ImVec2*)dst = *(const ImVec2*)src; break;
+    case Kind::List: *(std::vector<std::string>*)dst = *(const std::vector<std::string>*)src; break;
+    case Kind::Curve: *(Curve*)dst = *(const Curve*)src; normalize_curve(*(Curve*)dst); break;
+    }
+}
+
+namespace detail {
+Item* item_control(Group* g, std::string_view id, std::string_view label, Kind kind, const void* def, std::function<bool(ControlCtx&, void*)> fn, const ControlOpts& o) {
+    Item* it = g->add(IT_Control, id, label);
+    it->control_fn = std::move(fn);
+    it->control_opts = o;
+    if (def) {
+        it->s = make_setting(g->path(id), kind);
+        assign_value(kind, it->s->ptr(), def);
+        it->s->def = it->s->cur;
+        it->s->owner = it;
+        add_value_binds(it);
+    }
+    return it;
+}
+Setting* item_setting(Item* it) { return it->s; }
+void item_menu(Item* it, std::string_view label, const char* icon, std::function<void()> fn) {
+    it->menu.push_back({std::string(label), icon ? std::string(icon) : std::string(), std::move(fn)});
+}
+} // namespace detail
+
+Group& Group::custom_row(std::function<void(ControlCtx&)> fn, ControlOpts o) {
+    detail::item_control(this, {}, {}, Kind::Bool, nullptr, [fn = std::move(fn)](ControlCtx& c, void*) { if (fn) fn(c); return false; }, o);
+    return *this;
 }
 
 Ref<bool> Group::toggle(std::string_view id, std::string_view label, bool def) { return make_ref<bool>(this, IT_Toggle, id, label, def); }
@@ -1692,7 +1736,7 @@ static void draw_content(float w) {
                 card.icon = tab->icon_.c_str();
                 for (auto& g : sub.groups_)
                     for (auto& it : g->items_) {
-                        if (it->type == IT_Text || it->type == IT_Separator || it->type == IT_Custom || it->type == IT_Preview) continue;
+                        if (it->type == IT_Text || it->type == IT_Separator || it->type == IT_Custom || it->type == IT_Preview || (it->type == IT_Control && !it->s)) continue;
                         if (!item_visible(*it)) continue;
                         if (item_matches(*it, *g, sub, *tab, words)) card.items.push_back(it.get());
                     }

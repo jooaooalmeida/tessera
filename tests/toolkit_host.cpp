@@ -387,6 +387,104 @@ void toolkit_host(const ts::Options& base) {
         frame(30);
     }
 
+    // --- custom controls in a group: Group::control<T>, custom_row, Ref::menu_item ------------
+    {
+        ts::Box ctl, label, row;
+        bool disabled = false, dir_enabled = true;
+        int draws = 0, detected = 0, rows_drawn = 0;
+        auto& g = ts::tab("Host", TS_ICON_PLAY).group("Player");
+        auto dir = g.control<std::string>("video_dir", "Video folder", "", [&](ts::ControlCtx& c, std::string& v) {
+            ctl = c.control; label = c.label; row = c.row; disabled = c.disabled; draws++;
+            ts::Box b = c.control;
+            ImGui::SetCursorScreenPos(b.take_right(ts::style::dp(84), ts::style::dp(6)).min);
+            bool changed = false;
+            if (ts::ui::button("Browse", {.icon = TS_ICON_FOLDER_OPEN, .size = {84, 32}})) { v = "/videos/new"; changed = true; }
+            ts::draw::text_in(b, v.empty() ? "Not set" : v.c_str(), {.color = ts::style::colors().muted});
+            return changed;
+        })
+            .tooltip("Where the player looks for the next episode")
+            .enabled_if([&] { return dir_enabled; }, "Turn on the library first")
+            .menu_item("Detect automatically", TS_ICON_WAND_SPARKLES, [&] { detected++; });
+        int crf_seen = -1;
+        auto crf = g.control<int>("crf", "Quality", 23, [&](ts::ControlCtx& c, int& v) {
+            crf_seen = v;
+            ImGui::SetNextItemWidth(c.control.w());
+            return ts::ui::slider("##crf", &v, 0, 51);
+        }, {.height = 30});
+        g.custom_row([&](ts::ControlCtx& c) { rows_drawn++; ts::draw::text_in(c.row, "Encoder: x264", {.color = ts::style::colors().faint}); }, {.height = 20, .full_width = true});
+        ts::set_open(true);
+        CHECK(ts::select("Host"));
+        frame(90);
+        CHECK(draws > 0 && rows_drawn > 0 && crf_seen == 23);
+        // the row is carved: label on the left, the control on the right
+        CHECK(!ctl.empty() && near(ctl.max.x, row.max.x) && label.max.x < ctl.min.x && near(row.h(), ts::style::dp(32)));
+        CHECK(dir.value().empty() && !ts::config::dirty());
+
+        // clicking the host's button changes the value: an undo step, and the config is dirty
+        ImVec2 browse(ctl.max.x - ts::style::dp(42), ctl.center().y);
+        click(browse);
+        frame(30);
+        CHECK(dir.value() == "/videos/new");
+        CHECK(ts::config::dirty() && ts::can_undo());
+        CHECK(ts::undo() && dir.value().empty());
+        CHECK(ts::redo() && dir.value() == "/videos/new");
+        // saved with the config, like any setting
+        CHECK(ts::config::save("host"));
+        frame(30);
+        CHECK(!ts::config::dirty());
+        dir.set("/elsewhere");
+        frame(30);
+        CHECK(ts::config::dirty());
+        CHECK(ts::config::load("host") && dir.value() == "/videos/new");
+        frame(30);
+
+        // enabled_if greys it out: the control knows, and its ImGui items are disabled
+        dir_enabled = false;
+        frame(30);
+        CHECK(disabled);
+        dir.set("");
+        frame(5);
+        click(browse);
+        frame(5);
+        CHECK(dir.value().empty());   // the button did nothing
+        dir_enabled = true;
+        frame(30);
+        CHECK(!disabled);
+
+        // the right-click menu: Reset / Copy / Paste, then the host's own rows
+        dir.set("/videos/new");
+        frame(30);
+        ImVec2 at(label.min.x + 10.f, row.center().y);
+        click(at, 1);
+        frame(30);
+        float top = at.y + ts::style::dp(2) + ts::style::dp(6);
+        click(ImVec2(at.x + 60.f, top + 3 * ts::style::dp(32) + ts::style::dp(9) + ts::style::dp(15)));   // past the separator
+        CHECK(detected == 1);
+        frame(30);
+        click(at, 1);
+        frame(30);
+        click(ImVec2(at.x + 60.f, top + ts::style::dp(15)));   // Reset to default
+        CHECK(dir.value().empty());
+        frame(30);
+
+        // search finds custom controls by label (and draws them in the results)
+        ts::set_search("video folder");
+        int before = draws;
+        frame(30);
+        CHECK(draws > before);
+        ts::set_search("");
+        frame(30);
+
+        // a custom int control's own slider edits the setting
+        CHECK(crf.value() == 23);
+        crf.set(30);
+        frame(5);
+        CHECK(crf_seen == 30);
+        CHECK(ts::undo() && crf.value() == 23);
+        ts::set_open(false);
+        frame(60);
+    }
+
     ts::shutdown();
     std::filesystem::remove_all(o.config_dir, ec);
     ts::init(base);
