@@ -269,7 +269,23 @@ public:
 };
 
 // Animated popups (widgets.cpp): plain windows with their own open state.
-struct PopupState { bool open = false; float t = 0.f; int opened_frame = -1; ImVec2 opener_min, opener_max; float h = 0.f; float scale = 0.f; };
+struct PopupState {
+    bool open = false;
+    float t = 0.f;
+    int opened_frame = -1;
+    ImVec2 opener_min, opener_max;   // a press here doesn't close it (the opener toggles it itself)
+    float h = 0.f;                   // content height measured last frame
+    float scale = 0.f;
+    Box anchor;                      // captured when it opened: the opener's rect, or the mouse (context menus)
+    ImGuiID parent = 0;              // the popup it was opened from: both stay open
+    Box rect;                        // where it was drawn last frame
+    float fit_w = 0.f;               // measured width, for popovers that fit their content
+    float report_w = 0.f;            // widest menu row this frame (rows span the popover, so they report instead)
+    bool measured = false;           // drawn once: h and fit_w are real
+    bool style_pushed = false;       // a popover outside ts::render() pushed Tessera's style and font
+    bool checks = false, checks_next = false;   // a menu row was checked (last frame / this frame)
+    ImGuiID prev_current = 0;        // the popup being drawn when this one began (nesting)
+};
 // cap-height metrics cache (core.cpp)
 struct CapMetrics { ImFont* f; float size, top, bottom; };
 
@@ -318,7 +334,10 @@ struct Context {
     int tip_frame = -1;
     std::string tip_text;
     bool tip_keep = false;          // this frame's tooltip stays up while a button is held
+    bool tip_late = false;          // set after this frame's tips_frame(): shown next frame
+    int tips_done_frame = -1;
     int right_consumed_frame = -1;   // a widget used this frame's right click (keybind mode menu)
+    bool in_render = false;          // inside ts::render() (Tessera's style and font are pushed)
     // profile
     std::string user_name, user_status;
     Text user_status_text;          // when set (key non-empty), shown instead of user_status
@@ -518,6 +537,13 @@ bool key_pressed_kb(const Keybind& k);
 int poll_capture(Keybind& kb, const void* id);
 void begin_capture(const void* id);
 bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad = 6.f, float est_h = 0.f);
+// Tessera's ImGui style (colours, rounding, spacing), pushed by ts::render() and by popovers drawn outside it
+void push_style();
+void pop_style();
+// the window every popup draws in (see begin_popup_anim / ts::ui::begin_popover)
+bool popup_window(ImGuiID gid, PopupState& st, ImVec2 pos, ImVec2 size, float pad, ImVec2 slide, bool measuring);
+// menu row core shared by menu_row() and ts::ui::menu_item(); natural width is reported to the popup
+bool menu_item_ex(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float width, bool checked, bool danger, bool reserve_check);
 void popup_open(const char* id, bool from_item);
 void popup_toggle(const char* id);
 bool popup_is_open(const char* id);

@@ -101,15 +101,43 @@ static void swatch(ImDrawList* dl, ImVec2 a, ImVec2 b, Setting* s, float roundin
 // Height comes from the previous frame's measured content, so the window never needs ImGui's
 // hidden first auto-fit frame (which made opening feel a frame late).
 
+// Popups opened from inside another popup (a combo in a popover) keep their parents open: this
+// walks the chain from the popup being drawn.
+static bool in_current_chain(ImGuiID gid) {
+    Context& c = ctx();
+    ImGuiID at = c.current_popup;
+    for (int depth = 0; at && depth < 16; depth++) {
+        if (at == gid) return true;
+        auto it = c.popups.find(at);
+        at = it == c.popups.end() ? 0 : it->second.parent;
+    }
+    return false;
+}
+
+static bool is_descendant(ImGuiID child, ImGuiID ancestor) {
+    Context& c = ctx();
+    for (int depth = 0; child && depth < 16; depth++) {
+        auto it = c.popups.find(child);
+        if (it == c.popups.end()) return false;
+        child = it->second.parent;
+        if (child == ancestor) return true;
+    }
+    return false;
+}
+
 void popup_open(const char* id, bool from_item) {
-    auto& g_popups = ctx().popups;
+    Context& c = ctx();
+    auto& g_popups = c.popups;
     ImGuiID gid = ImGui::GetID(id);
-    for (auto& kv : g_popups) if (kv.first != gid) kv.second.open = false;   // one at a time
+    for (auto& kv : g_popups) if (kv.first != gid && !in_current_chain(kv.first)) kv.second.open = false;   // one at a time
     PopupState& st = g_popups[gid];
     st.open = true;
     st.opened_frame = ImGui::GetFrameCount();
     st.opener_min = from_item ? ImGui::GetItemRectMin() : ImVec2(0, 0);
     st.opener_max = from_item ? ImGui::GetItemRectMax() : ImVec2(0, 0);
+    ImVec2 m = ImGui::GetIO().MousePos;
+    st.anchor = from_item ? Box(st.opener_min, st.opener_max) : Box(m, m);
+    st.parent = c.current_popup;
 }
 bool popup_is_open(const char* id) { auto& g_popups = ctx().popups; auto it = g_popups.find(ImGui::GetID(id)); return it != g_popups.end() && it->second.open; }
 void popup_toggle(const char* id) {
@@ -120,39 +148,40 @@ void popup_close_current() { Context& c = ctx(); if (c.current_popup) c.popups[c
 void popups_close_all() { for (auto& kv : ctx().popups) kv.second.open = false; }
 bool popups_visible() { for (auto& kv : ctx().popups) if (kv.second.open || kv.second.t > 0.f) return true; return false; }
 
-bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float est_h) {
+// The window shared by every popup: fades and slides in from `slide` (an offset, eased away),
+// stays on top, and closes on a press outside it (and outside its opener and the popups opened
+// from it) or Esc. measuring: drawn invisibly, without input, to measure its content once.
+bool popup_window(ImGuiID gid, PopupState& st, ImVec2 pos, ImVec2 size, float pad, ImVec2 slide, bool measuring) {
     Context& c = ctx();
-    ImGuiID gid = ImGui::GetID(id);
-    auto found = c.popups.find(gid);
-    if (found == c.popups.end()) return false;
-    PopupState& st = found->second;
-    st.t += ((st.open ? 1.f : 0.f) - st.t) * anim_k(22.f);
-    if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
-    if (st.h <= 0.f || st.scale != c.scale) { st.h = est_h > 0.f ? est_h + pad * 2.f : 120_dp; st.scale = c.scale; }
-    float e = ease_out(st.t);
+    float e = measuring ? 0.f : ease_out(st.t);
     char name[32];
     snprintf(name, sizeof name, "##tspop%08X", gid);
-    ImVec2 disp = ImGui::GetIO().DisplaySize;
-    pos.x = clampf(pos.x, 4_dp, std::max(4_dp, disp.x - width - 4_dp));
-    ImGui::SetNextWindowPos(ImVec2(std::round(pos.x), std::round(pos.y - motion_px((1.f - e) * 8_dp))));
-    ImGui::SetNextWindowSize(ImVec2(width, st.h));
-    push_panel_fade(e);
+    float travel = motion_px(1.f - e);
+    ImGui::SetNextWindowPos(ImVec2(std::round(pos.x + slide.x * travel), std::round(pos.y + slide.y * travel)));
+    ImGui::SetNextWindowSize(size);
+    push_panel_fade(measuring ? 0.0004f : e);   // a hair above 0: ImGui skips windows at alpha 0
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2_dp));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                              ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoScrollWithMouse;
-    if (!st.open) flags |= ImGuiWindowFlags_NoInputs;
+    if (!st.open || measuring) flags |= ImGuiWindowFlags_NoInputs;
     ImGui::Begin(name, nullptr, flags);
     ImGui::PopStyleColor();
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    st.prev_current = c.current_popup;
     c.current_popup = gid;
     ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    st.rect = Box(wp, wp + ws);
 
     // close on a press outside the popup (and outside its opener, which toggles it itself), or Esc
-    if (st.open && ImGui::GetFrameCount() != st.opened_frame) {
+    if (st.open && !measuring && ImGui::GetFrameCount() != st.opened_frame) {
+        ImVec2 m = ImGui::GetIO().MousePos;
         bool pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right);
         bool inside = ImGui::IsMouseHoveringRect(wp, wp + ws, false);
+        for (auto& kv : c.popups)   // a popup opened from this one counts as inside
+            if (!inside && kv.first != gid && (kv.second.open || kv.second.t > 0.f) && kv.second.rect.contains(m) && is_descendant(kv.first, gid)) inside = true;
         bool on_opener = st.opener_max.x > st.opener_min.x && ImGui::IsMouseHoveringRect(st.opener_min, st.opener_max, false);
         bool capturing = c.capture_id != nullptr;
         if ((pressed && !inside && !on_opener && !capturing) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !capturing)) st.open = false;
@@ -167,18 +196,46 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     return true;
 }
 
-void end_popup_anim() {
-    // measure content for next frame's height
+bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float est_h) {
     Context& c = ctx();
+    ImGuiID gid = ImGui::GetID(id);
+    auto found = c.popups.find(gid);
+    if (found == c.popups.end()) return false;
+    PopupState& st = found->second;
+    st.t += ((st.open ? 1.f : 0.f) - st.t) * anim_k(22.f);
+    if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
+    if (st.h <= 0.f || st.scale != c.scale) { st.h = est_h > 0.f ? est_h + pad * 2.f : 120_dp; st.scale = c.scale; }
+    ImVec2 disp = ImGui::GetIO().DisplaySize;
+    pos.x = clampf(pos.x, 4_dp, std::max(4_dp, disp.x - width - 4_dp));
+    return popup_window(gid, st, pos, ImVec2(width, st.h), pad, ImVec2(0.f, -8_dp), false);
+}
+
+void end_popup_anim() {
+    // measure content for next frame's height (and width, for popovers that fit their content)
+    Context& c = ctx();
+    bool restyle = false;
     if (c.current_popup) {
         PopupState& st = c.popups[c.current_popup];
         float h = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y;
         st.h = std::round(h);
+        ImGuiWindow* w = ImGui::GetCurrentWindow();
+        float pad = ImGui::GetStyle().WindowPadding.x;
+        st.fit_w = std::round(std::max(st.report_w + pad * 2.f, w->DC.CursorMaxPos.x - w->Pos.x + pad));
+        st.report_w = 0.f;
+        st.checks = st.checks_next;
+        st.checks_next = false;
+        st.measured = true;
+        restyle = st.style_pushed;
+        st.style_pushed = false;
+        c.current_popup = st.prev_current;
     }
     ImGui::End();
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(3);
     pop_fade();
-    c.current_popup = 0;
+    if (restyle) {   // a popover drawn outside ts::render() pushed Tessera's style and font
+        pop_style();
+        if (c.body) ImGui::PopFont();
+    }
 }
 
 bool small_button(const char* id, const char* icon, const char* label, ImVec2 size, bool primary, bool danger) {
@@ -215,24 +272,43 @@ bool small_button(const char* id, const char* icon, const char* label, ImVec2 si
     return clicked;
 }
 
-bool menu_row(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float rw) {
+// A menu row: optional icon, label, a hint on the right and an optional check mark. Rows span the
+// popup, so they keep out of its content measurement and report their natural width instead.
+bool menu_item_ex(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float rw, bool checked, bool danger, bool reserve_check) {
     Context& c = ctx();
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 ra = ImGui::GetCursorScreenPos();
     const float rh = 30_dp;
+    bool has_icon = icon && *icon, has_hint = hint && *hint;
+    float lead = has_icon ? 32_dp : 12_dp, tail = reserve_check ? 30_dp : 10_dp;
+    float hint_w = has_hint ? text_w(c.body, c.fs - 2_dp, hint) + 8_dp : 0.f;
+    float natural = std::ceil(lead + text_w(c.body, c.fs - 0.5_dp, label) + 16_dp + hint_w + tail);
+    if (c.current_popup) { PopupState& st = c.popups[c.current_popup]; st.report_w = std::max(st.report_w, natural); }
+    float max_x = win->DC.CursorMaxPos.x;
     if (!enabled) ImGui::BeginDisabled();
     bool clicked = ImGui::InvisibleButton(id, ImVec2(rw, rh));
     // keyed by this row's button: the rows of one popup share an ID scope, so GetID("h") gave
     // them all one animation and hovering any row lit up every row
     float hv = anim(ImHashStr("h", 0, ImGui::GetItemID()), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
     if (!enabled) ImGui::EndDisabled();
-    if (hv > 0.f) dl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().hover, hv * 0.7f), 6_dp);
-    ImVec4 fg = enabled ? mix(mix(T().muted, T().text, 0.7f), T().text, hv) : T().faint;
-    icon_centered(dl, ra + ImVec2(16_dp, rh * 0.5f), 14_dp, col(fg), icon);
-    Box rb(ra + ImVec2(32_dp, 0.f), ra + ImVec2(rw - 10_dp, rh));
-    if (hint && *hint) text_in(dl, c.body, c.fs - 2_dp, rb.take_right(text_w(c.body, c.fs - 2_dp, hint), 8_dp), col(T().faint), hint, AlignRight);
+    win->DC.CursorMaxPos.x = max_x;
+    if (hv > 0.f) dl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(danger ? with_alpha(T().danger, 0.12f) : T().hover, danger ? hv : hv * 0.7f), 6_dp);
+    ImVec4 fg = !enabled ? T().faint : danger ? T().danger : mix(mix(T().muted, T().text, 0.7f), T().text, hv);
+    if (checked && !danger && enabled) fg = T().accent_text;
+    if (has_icon) icon_centered(dl, ra + ImVec2(16_dp, rh * 0.5f), 14_dp, col(fg), icon);
+    Box rb(ra + ImVec2(lead, 0.f), ra + ImVec2(rw - 10_dp, rh));
+    if (reserve_check) {
+        Box ck = rb.take_right(20_dp, 6_dp);
+        if (checked) draw_check(dl, ImVec2(ck.min.x + 2_dp, ra.y + 7_dp), 16_dp, 1.f, col(T().accent_text), 1.75f);
+    }
+    if (has_hint) text_in(dl, c.body, c.fs - 2_dp, rb.take_right(hint_w - 8_dp, 8_dp), col(T().faint), hint, AlignRight);
     text_in(dl, c.body, c.fs - 0.5_dp, rb, col(fg), label);
     return clicked && enabled;
+}
+
+bool menu_row(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float rw) {
+    return menu_item_ex(id, icon, label, hint, enabled, rw, false, false, false);
 }
 
 // ---------------------------------------------------------------------------------------------

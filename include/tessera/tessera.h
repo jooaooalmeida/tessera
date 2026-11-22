@@ -323,6 +323,53 @@ void check_mark(ImVec2 top_left, float size, float t, ImVec4 color, float thickn
 void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl = nullptr);
 } // namespace draw
 
+// Immediate-mode controls, tooltips, popovers and menus: the built-in ones, usable on plain values
+// in any ImGui window (or overlay, or Group::control). Calls work inside and outside ts::render().
+namespace ui {
+// Tessera's tooltip (short delay, fade, wraps) for the last item, like ImGui::SetItemTooltip.
+void tooltip(const char* text);
+// The same for any target: call every frame while it's hovered. key identifies the target.
+void tooltip(bool hovered, const void* key, const char* text);
+
+// Popovers: animated panels anchored to the control that opened them. They fade and slide in and
+// out, close on a press outside or Esc, and only one is open at a time (except popovers opened from
+// inside another, which stay open together). Ids use the current ImGui id stack: open and begin a
+// popover in the same window.
+enum class Side { Below, Above, Right, Left };
+struct PopoverOpts {
+    float width = 0.f;          // design px; 0: fit the content
+    Side side = Side::Below;    // flips to the opposite side when there's no room on this one
+    float align = 0.f;          // along the anchor: 0 start (left / top edges line up), 0.5 centre, 1 end
+    float gap = 6.f;            // design px between the anchor and the popover
+    float padding = 6.f;        // design px inside
+    Box anchor = {};            // screen rect to attach to; all zero: the rect captured by open_popover
+};
+void open_popover(const char* id);       // anchored to the last item (call right after the button)
+void toggle_popover(const char* id);     // open, or close if open: the opener's click toggles
+void close_popover(const char* id = nullptr);   // nullptr: the popover being drawn
+bool popover_open(const char* id);
+// True while the popover is visible (also while it fades out): draw its content, then end_popover().
+bool begin_popover(const char* id, const PopoverOpts& o = {});
+void end_popover();
+// Right-click menus: a popover anchored at the mouse, flipping left / up near the screen edges.
+void open_context_menu(const char* id);
+bool begin_context_menu(const char* id, float width = 0.f);
+void end_context_menu();
+
+// Menu content (inside a popover or context menu).
+void menu_header(const char* title, const char* hint = nullptr);
+struct MenuItemOpts {
+    const char* icon = nullptr;     // TS_ICON_*
+    const char* hint = nullptr;     // right-aligned, e.g. a shortcut or a language code
+    bool checked = false;           // a check mark on the right
+    bool enabled = true;
+    bool danger = false;            // destructive action: red
+    bool keep_open = false;         // false: a click closes the popover
+};
+bool menu_item(const char* label, const MenuItemOpts& o = {});   // true when clicked
+void menu_separator();
+} // namespace ui
+
 // ---------------------------------------------------------------------------------------------
 // Layout tree: Tab > Subtab > Group > items. Objects live as long as the Tessera context, so
 // references you keep stay valid.

@@ -8,6 +8,36 @@
 #include <filesystem>
 #include <fstream>
 
+#ifdef _WIN32   // a crash prints a stack trace instead of exiting silently
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <dbghelp.h>
+#pragma comment(lib, "dbghelp.lib")
+static LONG WINAPI crash_trace(EXCEPTION_POINTERS* e) {
+    HANDLE proc = GetCurrentProcess();
+    SymInitialize(proc, nullptr, TRUE);
+    void* frames[48];
+    USHORT n = CaptureStackBackTrace(0, 48, frames, nullptr);
+    printf("CRASH 0x%08lX at %p\n", e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress);
+    alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256];
+    SYMBOL_INFO* sym = (SYMBOL_INFO*)buf;
+    sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+    sym->MaxNameLen = 255;
+    for (USHORT i = 0; i < n; i++) {
+        IMAGEHLP_LINE64 line = {sizeof(line)};
+        DWORD disp = 0;
+        DWORD64 d64 = 0;
+        bool have_sym = SymFromAddr(proc, (DWORD64)frames[i], &d64, sym);
+        bool have_line = SymGetLineFromAddr64(proc, (DWORD64)frames[i], &disp, &line);
+        printf("  %s  %s:%lu\n", have_sym ? sym->Name : "?", have_line ? line.FileName : "", have_line ? line.LineNumber : 0ul);
+    }
+    fflush(stdout);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+static const bool g_crash_trace = (SetUnhandledExceptionFilter(crash_trace), true);
+#endif
+
 int g_fail = 0;
 ImVec2 g_display(1280, 800);
 

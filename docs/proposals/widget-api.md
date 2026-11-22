@@ -219,7 +219,8 @@ struct PopoverOpts {
     Side side = Side::Below;      // flips to the opposite side when it would leave the screen
     float align = 0.f;            // along the anchor: 0 start, 0.5 centre, 1 end
     float gap = 6.f;              // design px between anchor and popover
-    Box anchor = {};              // empty: the rect captured by open_popover (the last item)
+    float padding = 6.f;          // design px inside
+    Box anchor = {};              // all zero: the rect captured by open_popover (the last item)
 };
 void open_popover(const char* id);      // anchors to the last item
 void toggle_popover(const char* id);    // the opener closes it again
@@ -244,7 +245,10 @@ This is the existing popup machinery (fade and slide both ways, outside-click an
 at a time, no hidden first frame) plus anchoring: `side`, `align` and screen-edge flipping. The
 anchor rect is stored when the popover opens, so it stays attached to its button even if the cursor
 moves; the popover slides in from its anchor's side. Ids use the current ImGui id stack, so open and
-begin the popover in the same window.
+begin the popover in the same window and id scope (and call `popover_open` during a frame). The
+first time a popover opens, one invisible frame measures its content, so it never appears at a
+guessed size or on the wrong side; later opens reuse the measurement. A popover opened from inside
+another (a combo in a popover) keeps its parent open, and clicks in it don't close the parent.
 
 Right-click menus are the same thing with the anchor at the mouse; they flip left and up near the
 screen edges.

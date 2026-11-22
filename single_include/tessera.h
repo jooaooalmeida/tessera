@@ -2757,6 +2757,53 @@ void check_mark(ImVec2 top_left, float size, float t, ImVec4 color, float thickn
 void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl = nullptr);
 } // namespace draw
 
+// Immediate-mode controls, tooltips, popovers and menus: the built-in ones, usable on plain values
+// in any ImGui window (or overlay, or Group::control). Calls work inside and outside ts::render().
+namespace ui {
+// Tessera's tooltip (short delay, fade, wraps) for the last item, like ImGui::SetItemTooltip.
+void tooltip(const char* text);
+// The same for any target: call every frame while it's hovered. key identifies the target.
+void tooltip(bool hovered, const void* key, const char* text);
+
+// Popovers: animated panels anchored to the control that opened them. They fade and slide in and
+// out, close on a press outside or Esc, and only one is open at a time (except popovers opened from
+// inside another, which stay open together). Ids use the current ImGui id stack: open and begin a
+// popover in the same window.
+enum class Side { Below, Above, Right, Left };
+struct PopoverOpts {
+    float width = 0.f;          // design px; 0: fit the content
+    Side side = Side::Below;    // flips to the opposite side when there's no room on this one
+    float align = 0.f;          // along the anchor: 0 start (left / top edges line up), 0.5 centre, 1 end
+    float gap = 6.f;            // design px between the anchor and the popover
+    float padding = 6.f;        // design px inside
+    Box anchor = {};            // screen rect to attach to; all zero: the rect captured by open_popover
+};
+void open_popover(const char* id);       // anchored to the last item (call right after the button)
+void toggle_popover(const char* id);     // open, or close if open: the opener's click toggles
+void close_popover(const char* id = nullptr);   // nullptr: the popover being drawn
+bool popover_open(const char* id);
+// True while the popover is visible (also while it fades out): draw its content, then end_popover().
+bool begin_popover(const char* id, const PopoverOpts& o = {});
+void end_popover();
+// Right-click menus: a popover anchored at the mouse, flipping left / up near the screen edges.
+void open_context_menu(const char* id);
+bool begin_context_menu(const char* id, float width = 0.f);
+void end_context_menu();
+
+// Menu content (inside a popover or context menu).
+void menu_header(const char* title, const char* hint = nullptr);
+struct MenuItemOpts {
+    const char* icon = nullptr;     // TS_ICON_*
+    const char* hint = nullptr;     // right-aligned, e.g. a shortcut or a language code
+    bool checked = false;           // a check mark on the right
+    bool enabled = true;
+    bool danger = false;            // destructive action: red
+    bool keep_open = false;         // false: a click closes the popover
+};
+bool menu_item(const char* label, const MenuItemOpts& o = {});   // true when clicked
+void menu_separator();
+} // namespace ui
+
 // ---------------------------------------------------------------------------------------------
 // Layout tree: Tab > Subtab > Group > items. Objects live as long as the Tessera context, so
 // references you keep stay valid.
@@ -3329,7 +3376,23 @@ public:
 };
 
 // Animated popups (widgets.cpp): plain windows with their own open state.
-struct PopupState { bool open = false; float t = 0.f; int opened_frame = -1; ImVec2 opener_min, opener_max; float h = 0.f; float scale = 0.f; };
+struct PopupState {
+    bool open = false;
+    float t = 0.f;
+    int opened_frame = -1;
+    ImVec2 opener_min, opener_max;   // a press here doesn't close it (the opener toggles it itself)
+    float h = 0.f;                   // content height measured last frame
+    float scale = 0.f;
+    Box anchor;                      // captured when it opened: the opener's rect, or the mouse (context menus)
+    ImGuiID parent = 0;              // the popup it was opened from: both stay open
+    Box rect;                        // where it was drawn last frame
+    float fit_w = 0.f;               // measured width, for popovers that fit their content
+    float report_w = 0.f;            // widest menu row this frame (rows span the popover, so they report instead)
+    bool measured = false;           // drawn once: h and fit_w are real
+    bool style_pushed = false;       // a popover outside ts::render() pushed Tessera's style and font
+    bool checks = false, checks_next = false;   // a menu row was checked (last frame / this frame)
+    ImGuiID prev_current = 0;        // the popup being drawn when this one began (nesting)
+};
 // cap-height metrics cache (core.cpp)
 struct CapMetrics { ImFont* f; float size, top, bottom; };
 
@@ -3378,7 +3441,10 @@ struct Context {
     int tip_frame = -1;
     std::string tip_text;
     bool tip_keep = false;          // this frame's tooltip stays up while a button is held
+    bool tip_late = false;          // set after this frame's tips_frame(): shown next frame
+    int tips_done_frame = -1;
     int right_consumed_frame = -1;   // a widget used this frame's right click (keybind mode menu)
+    bool in_render = false;          // inside ts::render() (Tessera's style and font are pushed)
     // profile
     std::string user_name, user_status;
     Text user_status_text;          // when set (key non-empty), shown instead of user_status
@@ -3578,6 +3644,13 @@ bool key_pressed_kb(const Keybind& k);
 int poll_capture(Keybind& kb, const void* id);
 void begin_capture(const void* id);
 bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad = 6.f, float est_h = 0.f);
+// Tessera's ImGui style (colours, rounding, spacing), pushed by ts::render() and by popovers drawn outside it
+void push_style();
+void pop_style();
+// the window every popup draws in (see begin_popup_anim / ts::ui::begin_popover)
+bool popup_window(ImGuiID gid, PopupState& st, ImVec2 pos, ImVec2 size, float pad, ImVec2 slide, bool measuring);
+// menu row core shared by menu_row() and ts::ui::menu_item(); natural width is reported to the popup
+bool menu_item_ex(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float width, bool checked, bool danger, bool reserve_check);
 void popup_open(const char* id, bool from_item);
 void popup_toggle(const char* id);
 bool popup_is_open(const char* id);
@@ -14923,7 +14996,7 @@ Theme lerp(const Theme& a, const Theme& b, float t) {
     return r;
 }
 
-static void push_style() {
+void push_style() {
     Context& c = ctx();
     const Theme& t = c.theme;
     ImGui::PushStyleColor(ImGuiCol_Text, t.text);
@@ -14953,7 +15026,7 @@ static void push_style() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.f);
 }
-static void pop_style() { ImGui::PopStyleVar(10); ImGui::PopStyleColor(16); }
+void pop_style() { ImGui::PopStyleVar(10); ImGui::PopStyleColor(16); }
 
 // ---------------------------------------------------------------------------------------------
 // Fades
@@ -15681,12 +15754,16 @@ void tip(bool hovered, const void* key, const char* text, bool keep_on_click) {
     c.tip_text = text;
     c.tip_frame = ImGui::GetFrameCount();
     c.tip_keep = keep_on_click;
+    c.tip_late = c.tips_done_frame == c.tip_frame;   // a host window drawn after ts::render(): shown next frame
 }
 
 void tips_frame() {
     Context& c = ctx();
+    int now = ImGui::GetFrameCount();
+    c.tips_done_frame = now;
+    bool live = c.tip_frame == now || (c.tip_late && c.tip_frame == now - 1);
     bool pressed = ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right);
-    if (c.tip_frame != ImGui::GetFrameCount() || (pressed && !c.tip_keep)) {
+    if (!live || (pressed && !c.tip_keep)) {
         c.tip_t = 0.f;
         c.tip_key = nullptr;
         return;
@@ -16669,12 +16746,14 @@ void render() {
     // without being pushed, so give it the body's density (2x on Retina), or it renders blurry.
     if (c.bold && c.body) c.bold->CurrentRasterizerDensity = c.body->CurrentRasterizerDensity;
     push_style();
+    c.in_render = true;
     overlays_frame();
     draw_menu();
     toasts_frame();
     tips_frame();
     config_frame();
     history_frame();
+    c.in_render = false;
     pop_style();
     if (c.body) ImGui::PopFont();
 }
@@ -16792,6 +16871,165 @@ void check_mark(ImVec2 a, float size, float t, ImVec4 color, float thickness, Im
 void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl) { ts::arc(dl_or(dl), center, r, a0, a1, col(color), thickness); }
 } // namespace draw
 
+// ---------------------------------------------------------------------------------------------
+// ui: tooltips, popovers, menus
+// ---------------------------------------------------------------------------------------------
+namespace ui {
+static const Theme& T() { return ts::ctx().theme; }   // (not the shared spelling: the amalgamator dedupes that one at namespace scope)
+
+// "Label##id": the part shown
+static std::string shown_label(const char* label) {
+    const char* end = strstr(label, "##");
+    return end ? std::string(label, end) : std::string(label);
+}
+
+void tooltip(const char* text) {
+    if (!ImGui::IsItemHovered()) return;
+    ImGuiID id = ImGui::GetItemID();
+    if (!id) id = ImHashData(&GImGui->LastItemData.Rect, sizeof(ImRect), 0x7177u);   // text and other id-less items
+    tip(true, (const void*)(uintptr_t)id, text);
+}
+void tooltip(bool hovered, const void* key, const char* text) { tip(hovered, key, text); }
+
+static bool unset(const Box& b) { return b.min.x == 0.f && b.min.y == 0.f && b.max.x == 0.f && b.max.y == 0.f; }
+
+void open_popover(const char* id) { popup_open(id, true); }
+void toggle_popover(const char* id) { popup_toggle(id); }
+void close_popover(const char* id) {
+    if (!id) { popup_close_current(); return; }
+    auto& p = ctx().popups;
+    auto it = p.find(ImGui::GetID(id));
+    if (it != p.end()) it->second.open = false;
+}
+bool popover_open(const char* id) { return popup_is_open(id); }
+
+bool begin_popover(const char* id, const PopoverOpts& o) {
+    Context& c = ctx();
+    ImGuiID gid = ImGui::GetID(id);
+    auto found = c.popups.find(gid);
+    if (found == c.popups.end()) return false;
+    PopupState& st = found->second;
+    if (st.scale != c.scale) { st.measured = false; st.scale = c.scale; }
+    // the first time it opens its size is unknown: one invisible frame measures the content, so
+    // it never shows at a guessed size or on the wrong side
+    bool measuring = st.open && !st.measured;
+    if (!measuring) {
+        st.t += ((st.open ? 1.f : 0.f) - st.t) * anim_k(22.f);
+        if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
+    }
+    const float pad = dp(o.padding), gap = dp(o.gap), margin = 4_dp, slide = 8_dp;
+    float w = std::round(o.width > 0.f ? dp(o.width) : (measuring ? 480_dp : std::max(st.fit_w, 1.f)));
+    float h = measuring ? 120_dp : std::max(st.h, 1.f);
+    Box a = unset(o.anchor) ? st.anchor : o.anchor;
+    ImVec2 disp = ImGui::GetIO().DisplaySize;
+
+    // the side: the one asked for, or the opposite one when it has no room there and more room
+    auto room = [&](Side s) {
+        switch (s) {
+        case Side::Below: return disp.y - margin - (a.max.y + gap);
+        case Side::Above: return a.min.y - gap - margin;
+        case Side::Right: return disp.x - margin - (a.max.x + gap);
+        case Side::Left: return a.min.x - gap - margin;
+        }
+        return 0.f;
+    };
+    auto opposite = [](Side s) { return s == Side::Below ? Side::Above : s == Side::Above ? Side::Below : s == Side::Right ? Side::Left : Side::Right; };
+    Side side = o.side;
+    bool vertical = side == Side::Below || side == Side::Above;
+    if (room(side) < (vertical ? h : w) && room(opposite(side)) > room(side)) side = opposite(side);
+
+    ImVec2 pos, from;
+    switch (side) {
+    case Side::Below: pos.y = a.max.y + gap; from = ImVec2(0.f, -slide); break;
+    case Side::Above: pos.y = a.min.y - gap - h; from = ImVec2(0.f, slide); break;
+    case Side::Right: pos.x = a.max.x + gap; from = ImVec2(-slide, 0.f); break;
+    case Side::Left: pos.x = a.min.x - gap - w; from = ImVec2(slide, 0.f); break;
+    }
+    // along the anchor: aligned as asked, mirrored when that leaves the screen, then kept on it
+    auto cross = [&](float lo, float len, float size, float limit) {
+        float v = lo + (len - size) * o.align;
+        if (v < margin || v + size > limit - margin) {
+            float m = lo + (len - size) * (1.f - o.align);
+            if (m >= margin && m + size <= limit - margin) v = m;
+        }
+        return clampf(v, margin, std::max(margin, limit - margin - size));
+    };
+    if (vertical) {
+        pos.x = cross(a.min.x, a.w(), w, disp.x);
+        pos.y = clampf(pos.y, margin, std::max(margin, disp.y - margin - h));
+    } else {
+        pos.y = cross(a.min.y, a.h(), h, disp.y);
+        pos.x = clampf(pos.x, margin, std::max(margin, disp.x - margin - w));
+    }
+    if (!c.in_render && !st.style_pushed) {   // in a host window: Tessera's font and style for the content
+        if (c.body) ImGui::PushFont(c.body, c.fs);
+        push_style();
+        st.style_pushed = true;
+    }
+    return popup_window(gid, st, pos, ImVec2(w, h), pad, from, measuring);
+}
+void end_popover() { end_popup_anim(); }
+
+void open_context_menu(const char* id) { popup_open(id, false); }
+bool begin_context_menu(const char* id, float width) {
+    PopoverOpts o;
+    o.width = width;
+    o.gap = 2.f;
+    return begin_popover(id, o);
+}
+void end_context_menu() { end_popup_anim(); }
+
+// menu rows span the popover: they keep out of its width measurement and report what they need
+static void report_width(float natural) {
+    Context& c = ctx();
+    if (c.current_popup) { PopupState& st = c.popups[c.current_popup]; st.report_w = std::max(st.report_w, natural); }
+}
+
+void menu_header(const char* title, const char* hint) {
+    Context& c = ctx();
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x;
+    const float h = 30_dp;
+    bool has_hint = hint && *hint;
+    float hint_w = has_hint ? text_w(c.body, c.fs - 2_dp, hint) : 0.f;
+    report_width(std::ceil(12_dp + text_w(c.bold, c.fs - 0.5_dp, title) + (has_hint ? 16_dp + hint_w : 0.f) + 12_dp));
+    float max_x = win->DC.CursorMaxPos.x;
+    ImGui::Dummy(ImVec2(w, h));
+    win->DC.CursorMaxPos.x = max_x;
+    Box r(ImVec2(p.x + 12_dp, p.y), ImVec2(p.x + w - 12_dp, p.y + h));
+    if (has_hint) text_in(dl, c.body, c.fs - 2_dp, r.take_right(hint_w, 8_dp), col(T().faint), hint, AlignRight);
+    text_in(dl, c.bold, c.fs - 0.5_dp, r, col(T().text), title);
+    menu_separator();
+}
+
+bool menu_item(const char* label, const MenuItemOpts& o) {
+    Context& c = ctx();
+    bool reserve = o.checked;
+    if (c.current_popup) {   // one row checked: every row keeps room for the mark, so hints line up
+        PopupState& st = c.popups[c.current_popup];
+        if (o.checked) st.checks_next = true;
+        reserve = reserve || st.checks;
+    }
+    std::string shown = shown_label(label);
+    bool clicked = menu_item_ex(label, o.icon, shown.c_str(), o.hint, o.enabled, ImGui::GetContentRegionAvail().x, o.checked, o.danger, reserve);
+    if (clicked && !o.keep_open) popup_close_current();
+    return clicked;
+}
+
+void menu_separator() {
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x;
+    float max_x = win->DC.CursorMaxPos.x;
+    ImGui::Dummy(ImVec2(w, 7_dp));
+    win->DC.CursorMaxPos.x = max_x;
+    float y = std::floor(p.y + 3_dp) + 0.5f;
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + 6_dp, y), ImVec2(p.x + w - 6_dp, y), col(T().border));
+}
+} // namespace ui
+
 } // namespace ts
 // ---- widgets.cpp -------------------------------------------------------------------------------
 // Tessera widgets. Each item reserves exactly item_height() and draws itself with ImDrawList.
@@ -16896,15 +17134,43 @@ static void swatch(ImDrawList* dl, ImVec2 a, ImVec2 b, Setting* s, float roundin
 // Height comes from the previous frame's measured content, so the window never needs ImGui's
 // hidden first auto-fit frame (which made opening feel a frame late).
 
+// Popups opened from inside another popup (a combo in a popover) keep their parents open: this
+// walks the chain from the popup being drawn.
+static bool in_current_chain(ImGuiID gid) {
+    Context& c = ctx();
+    ImGuiID at = c.current_popup;
+    for (int depth = 0; at && depth < 16; depth++) {
+        if (at == gid) return true;
+        auto it = c.popups.find(at);
+        at = it == c.popups.end() ? 0 : it->second.parent;
+    }
+    return false;
+}
+
+static bool is_descendant(ImGuiID child, ImGuiID ancestor) {
+    Context& c = ctx();
+    for (int depth = 0; child && depth < 16; depth++) {
+        auto it = c.popups.find(child);
+        if (it == c.popups.end()) return false;
+        child = it->second.parent;
+        if (child == ancestor) return true;
+    }
+    return false;
+}
+
 void popup_open(const char* id, bool from_item) {
-    auto& g_popups = ctx().popups;
+    Context& c = ctx();
+    auto& g_popups = c.popups;
     ImGuiID gid = ImGui::GetID(id);
-    for (auto& kv : g_popups) if (kv.first != gid) kv.second.open = false;   // one at a time
+    for (auto& kv : g_popups) if (kv.first != gid && !in_current_chain(kv.first)) kv.second.open = false;   // one at a time
     PopupState& st = g_popups[gid];
     st.open = true;
     st.opened_frame = ImGui::GetFrameCount();
     st.opener_min = from_item ? ImGui::GetItemRectMin() : ImVec2(0, 0);
     st.opener_max = from_item ? ImGui::GetItemRectMax() : ImVec2(0, 0);
+    ImVec2 m = ImGui::GetIO().MousePos;
+    st.anchor = from_item ? Box(st.opener_min, st.opener_max) : Box(m, m);
+    st.parent = c.current_popup;
 }
 bool popup_is_open(const char* id) { auto& g_popups = ctx().popups; auto it = g_popups.find(ImGui::GetID(id)); return it != g_popups.end() && it->second.open; }
 void popup_toggle(const char* id) {
@@ -16915,39 +17181,40 @@ void popup_close_current() { Context& c = ctx(); if (c.current_popup) c.popups[c
 void popups_close_all() { for (auto& kv : ctx().popups) kv.second.open = false; }
 bool popups_visible() { for (auto& kv : ctx().popups) if (kv.second.open || kv.second.t > 0.f) return true; return false; }
 
-bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float est_h) {
+// The window shared by every popup: fades and slides in from `slide` (an offset, eased away),
+// stays on top, and closes on a press outside it (and outside its opener and the popups opened
+// from it) or Esc. measuring: drawn invisibly, without input, to measure its content once.
+bool popup_window(ImGuiID gid, PopupState& st, ImVec2 pos, ImVec2 size, float pad, ImVec2 slide, bool measuring) {
     Context& c = ctx();
-    ImGuiID gid = ImGui::GetID(id);
-    auto found = c.popups.find(gid);
-    if (found == c.popups.end()) return false;
-    PopupState& st = found->second;
-    st.t += ((st.open ? 1.f : 0.f) - st.t) * anim_k(22.f);
-    if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
-    if (st.h <= 0.f || st.scale != c.scale) { st.h = est_h > 0.f ? est_h + pad * 2.f : 120_dp; st.scale = c.scale; }
-    float e = ease_out(st.t);
+    float e = measuring ? 0.f : ease_out(st.t);
     char name[32];
     snprintf(name, sizeof name, "##tspop%08X", gid);
-    ImVec2 disp = ImGui::GetIO().DisplaySize;
-    pos.x = clampf(pos.x, 4_dp, std::max(4_dp, disp.x - width - 4_dp));
-    ImGui::SetNextWindowPos(ImVec2(std::round(pos.x), std::round(pos.y - motion_px((1.f - e) * 8_dp))));
-    ImGui::SetNextWindowSize(ImVec2(width, st.h));
-    push_panel_fade(e);
+    float travel = motion_px(1.f - e);
+    ImGui::SetNextWindowPos(ImVec2(std::round(pos.x + slide.x * travel), std::round(pos.y + slide.y * travel)));
+    ImGui::SetNextWindowSize(size);
+    push_panel_fade(measuring ? 0.0004f : e);   // a hair above 0: ImGui skips windows at alpha 0
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2_dp));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                              ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoScrollWithMouse;
-    if (!st.open) flags |= ImGuiWindowFlags_NoInputs;
+    if (!st.open || measuring) flags |= ImGuiWindowFlags_NoInputs;
     ImGui::Begin(name, nullptr, flags);
     ImGui::PopStyleColor();
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    st.prev_current = c.current_popup;
     c.current_popup = gid;
     ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    st.rect = Box(wp, wp + ws);
 
     // close on a press outside the popup (and outside its opener, which toggles it itself), or Esc
-    if (st.open && ImGui::GetFrameCount() != st.opened_frame) {
+    if (st.open && !measuring && ImGui::GetFrameCount() != st.opened_frame) {
+        ImVec2 m = ImGui::GetIO().MousePos;
         bool pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right);
         bool inside = ImGui::IsMouseHoveringRect(wp, wp + ws, false);
+        for (auto& kv : c.popups)   // a popup opened from this one counts as inside
+            if (!inside && kv.first != gid && (kv.second.open || kv.second.t > 0.f) && kv.second.rect.contains(m) && is_descendant(kv.first, gid)) inside = true;
         bool on_opener = st.opener_max.x > st.opener_min.x && ImGui::IsMouseHoveringRect(st.opener_min, st.opener_max, false);
         bool capturing = c.capture_id != nullptr;
         if ((pressed && !inside && !on_opener && !capturing) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !capturing)) st.open = false;
@@ -16962,18 +17229,46 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     return true;
 }
 
-void end_popup_anim() {
-    // measure content for next frame's height
+bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float est_h) {
     Context& c = ctx();
+    ImGuiID gid = ImGui::GetID(id);
+    auto found = c.popups.find(gid);
+    if (found == c.popups.end()) return false;
+    PopupState& st = found->second;
+    st.t += ((st.open ? 1.f : 0.f) - st.t) * anim_k(22.f);
+    if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
+    if (st.h <= 0.f || st.scale != c.scale) { st.h = est_h > 0.f ? est_h + pad * 2.f : 120_dp; st.scale = c.scale; }
+    ImVec2 disp = ImGui::GetIO().DisplaySize;
+    pos.x = clampf(pos.x, 4_dp, std::max(4_dp, disp.x - width - 4_dp));
+    return popup_window(gid, st, pos, ImVec2(width, st.h), pad, ImVec2(0.f, -8_dp), false);
+}
+
+void end_popup_anim() {
+    // measure content for next frame's height (and width, for popovers that fit their content)
+    Context& c = ctx();
+    bool restyle = false;
     if (c.current_popup) {
         PopupState& st = c.popups[c.current_popup];
         float h = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y;
         st.h = std::round(h);
+        ImGuiWindow* w = ImGui::GetCurrentWindow();
+        float pad = ImGui::GetStyle().WindowPadding.x;
+        st.fit_w = std::round(std::max(st.report_w + pad * 2.f, w->DC.CursorMaxPos.x - w->Pos.x + pad));
+        st.report_w = 0.f;
+        st.checks = st.checks_next;
+        st.checks_next = false;
+        st.measured = true;
+        restyle = st.style_pushed;
+        st.style_pushed = false;
+        c.current_popup = st.prev_current;
     }
     ImGui::End();
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(3);
     pop_fade();
-    c.current_popup = 0;
+    if (restyle) {   // a popover drawn outside ts::render() pushed Tessera's style and font
+        pop_style();
+        if (c.body) ImGui::PopFont();
+    }
 }
 
 bool small_button(const char* id, const char* icon, const char* label, ImVec2 size, bool primary, bool danger) {
@@ -17010,24 +17305,43 @@ bool small_button(const char* id, const char* icon, const char* label, ImVec2 si
     return clicked;
 }
 
-bool menu_row(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float rw) {
+// A menu row: optional icon, label, a hint on the right and an optional check mark. Rows span the
+// popup, so they keep out of its content measurement and report their natural width instead.
+bool menu_item_ex(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float rw, bool checked, bool danger, bool reserve_check) {
     Context& c = ctx();
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 ra = ImGui::GetCursorScreenPos();
     const float rh = 30_dp;
+    bool has_icon = icon && *icon, has_hint = hint && *hint;
+    float lead = has_icon ? 32_dp : 12_dp, tail = reserve_check ? 30_dp : 10_dp;
+    float hint_w = has_hint ? text_w(c.body, c.fs - 2_dp, hint) + 8_dp : 0.f;
+    float natural = std::ceil(lead + text_w(c.body, c.fs - 0.5_dp, label) + 16_dp + hint_w + tail);
+    if (c.current_popup) { PopupState& st = c.popups[c.current_popup]; st.report_w = std::max(st.report_w, natural); }
+    float max_x = win->DC.CursorMaxPos.x;
     if (!enabled) ImGui::BeginDisabled();
     bool clicked = ImGui::InvisibleButton(id, ImVec2(rw, rh));
     // keyed by this row's button: the rows of one popup share an ID scope, so GetID("h") gave
     // them all one animation and hovering any row lit up every row
     float hv = anim(ImHashStr("h", 0, ImGui::GetItemID()), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
     if (!enabled) ImGui::EndDisabled();
-    if (hv > 0.f) dl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().hover, hv * 0.7f), 6_dp);
-    ImVec4 fg = enabled ? mix(mix(T().muted, T().text, 0.7f), T().text, hv) : T().faint;
-    icon_centered(dl, ra + ImVec2(16_dp, rh * 0.5f), 14_dp, col(fg), icon);
-    Box rb(ra + ImVec2(32_dp, 0.f), ra + ImVec2(rw - 10_dp, rh));
-    if (hint && *hint) text_in(dl, c.body, c.fs - 2_dp, rb.take_right(text_w(c.body, c.fs - 2_dp, hint), 8_dp), col(T().faint), hint, AlignRight);
+    win->DC.CursorMaxPos.x = max_x;
+    if (hv > 0.f) dl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(danger ? with_alpha(T().danger, 0.12f) : T().hover, danger ? hv : hv * 0.7f), 6_dp);
+    ImVec4 fg = !enabled ? T().faint : danger ? T().danger : mix(mix(T().muted, T().text, 0.7f), T().text, hv);
+    if (checked && !danger && enabled) fg = T().accent_text;
+    if (has_icon) icon_centered(dl, ra + ImVec2(16_dp, rh * 0.5f), 14_dp, col(fg), icon);
+    Box rb(ra + ImVec2(lead, 0.f), ra + ImVec2(rw - 10_dp, rh));
+    if (reserve_check) {
+        Box ck = rb.take_right(20_dp, 6_dp);
+        if (checked) draw_check(dl, ImVec2(ck.min.x + 2_dp, ra.y + 7_dp), 16_dp, 1.f, col(T().accent_text), 1.75f);
+    }
+    if (has_hint) text_in(dl, c.body, c.fs - 2_dp, rb.take_right(hint_w - 8_dp, 8_dp), col(T().faint), hint, AlignRight);
     text_in(dl, c.body, c.fs - 0.5_dp, rb, col(fg), label);
     return clicked && enabled;
+}
+
+bool menu_row(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float rw) {
+    return menu_item_ex(id, icon, label, hint, enabled, rw, false, false, false);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -76,6 +76,153 @@ void toolkit_host(const ts::Options& base) {
         CHECK(drawn == 3);
     }
 
+    // --- popovers, menus and tooltips in a host window -----------------------------------------
+    {
+        ts::set_open(false);
+        frame(30);
+        struct Pop { const char* id; ImVec2 at; ImVec2 size; ts::ui::PopoverOpts opts; ImVec2 win_pos, win_size; bool drawn; };
+        Pop pops[] = {
+            {"below", ImVec2(200, 150), ImVec2(80, 30), {.width = 200}, {}, {}, false},
+            {"centred", ImVec2(500, 150), ImVec2(80, 30), {.width = 200, .align = 0.5f}, {}, {}, false},
+            {"flip_up", ImVec2(600, 760), ImVec2(80, 30), {.width = 200}, {}, {}, false},
+            {"mirror", ImVec2(1240, 300), ImVec2(30, 30), {.width = 200}, {}, {}, false},
+            {"right", ImVec2(1000, 400), ImVec2(30, 30), {.width = 160, .side = ts::ui::Side::Right, .align = 0.5f}, {}, {}, false},
+            {"fit", ImVec2(200, 400), ImVec2(80, 30), {}, {}, {}, false},
+        };
+        int picked = -1;
+        bool fit_open = false;   // read inside the frame: popover ids live in the window's id stack
+        ImVec2 ctx_pos(-1, -1), ctx_size;
+        bool ctx_request = false;
+        g_host_ui = [&] {
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(g_display);
+            ImGui::Begin("Host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus);
+            for (Pop& p : pops) {
+                ImGui::SetCursorScreenPos(p.at);
+                ImGui::PushID(p.id);
+                bool clicked = ImGui::InvisibleButton("##opener", p.size);
+                ImGui::PopID();
+                if (clicked) ts::ui::toggle_popover(p.id);   // same id scope as begin_popover below
+                p.drawn = false;
+                if (ts::ui::begin_popover(p.id, p.opts)) {
+                    p.drawn = true;
+                    p.win_pos = ImGui::GetWindowPos();
+                    p.win_size = ImGui::GetWindowSize();
+                    ts::ui::menu_header("Subtitles", "3 tracks");
+                    if (ts::ui::menu_item("Off", {.checked = picked == 0})) picked = 0;
+                    if (ts::ui::menu_item("English", {.hint = "en", .checked = picked == 1})) picked = 1;
+                    ts::ui::menu_separator();
+                    ts::ui::menu_item("Keep", {.icon = TS_ICON_PIN, .keep_open = true});
+                    ts::ui::end_popover();
+                }
+            }
+            fit_open = ts::ui::popover_open("fit");
+            if (ctx_request) { ts::ui::open_context_menu("ctx"); ctx_request = false; }
+            if (ts::ui::begin_context_menu("ctx")) {
+                ctx_pos = ImGui::GetWindowPos();
+                ctx_size = ImGui::GetWindowSize();
+                ts::ui::menu_item("Copy", {.icon = TS_ICON_COPY, .hint = "Ctrl+C"});
+                ts::ui::menu_item("Delete", {.icon = TS_ICON_TRASH, .danger = true});
+                ts::ui::end_context_menu();
+            }
+            ImGui::End();
+        };
+        frame(2);
+        auto open_and_settle = [&](Pop& p) {
+            click(ImVec2(p.at.x + p.size.x * 0.5f, p.at.y + p.size.y * 0.5f));
+            frame(40);
+        };
+        ImGuiIO& io = ImGui::GetIO();
+        const float gap = ts::style::dp(6);
+
+        open_and_settle(pops[0]);   // below, start-aligned
+        CHECK(pops[0].drawn && near(pops[0].win_pos.x, 200.f) && near(pops[0].win_pos.y, 180.f + gap) && near(pops[0].win_size.x, 200.f));
+        open_and_settle(pops[1]);   // centred on its opener; opening it closed the first one
+        CHECK(!pops[0].drawn && pops[1].drawn && near(pops[1].win_pos.x, 500.f + (80.f - 200.f) * 0.5f));
+        open_and_settle(pops[2]);   // no room below: flips above
+        CHECK(pops[2].drawn && near(pops[2].win_pos.y + pops[2].win_size.y, 760.f - gap) && pops[2].win_size.y > 60.f);
+        open_and_settle(pops[3]);   // at the right edge: end-aligned instead
+        CHECK(pops[3].drawn && near(pops[3].win_pos.x + 200.f, 1270.f));
+        open_and_settle(pops[4]);   // to the right, centred vertically
+        CHECK(pops[4].drawn && near(pops[4].win_pos.x, 1030.f + gap) && near(pops[4].win_pos.y + pops[4].win_size.y * 0.5f, 415.f, 1.f));
+
+        // fit the content: as wide as the widest row, and it stays that wide
+        open_and_settle(pops[5]);
+        float fit_w = pops[5].win_size.x;
+        CHECK(pops[5].drawn && fit_w > ts::style::dp(120) && fit_w < ts::style::dp(300));
+        frame(10);
+        CHECK(near(pops[5].win_size.x, fit_w));
+        // the anchor was captured at open time: moving the opener doesn't drag the popover along
+        pops[5].at.y += 50.f;
+        frame(5);
+        CHECK(near(pops[5].win_pos.y, 430.f + gap));
+        // a menu item closes the popover; keep_open rows don't
+        float row_y = pops[5].win_pos.y + ts::style::dp(6) + ts::style::dp(30) + ts::style::dp(7) + ts::style::dp(32) + ts::style::dp(15);   // header, separator, "Off", into "English"
+        click(ImVec2(pops[5].win_pos.x + 40.f, row_y));
+        CHECK(picked == 1 && !fit_open);
+        frame(40);
+        CHECK(!pops[5].drawn);   // faded out
+        pops[5].at.y -= 50.f;
+        open_and_settle(pops[5]);
+        float keep_y = pops[5].win_pos.y + pops[5].win_size.y - ts::style::dp(6) - ts::style::dp(15);
+        click(ImVec2(pops[5].win_pos.x + 40.f, keep_y));
+        CHECK(fit_open);
+        // Esc closes it
+        io.AddKeyEvent(ImGuiKey_Escape, true); frame(); io.AddKeyEvent(ImGuiKey_Escape, false); frame();
+        CHECK(!fit_open);
+        frame(40);
+
+        // a context menu opens at the mouse, flipping left near the right edge
+        io.AddMousePosEvent(1270.f, 400.f);
+        frame();
+        ctx_request = true;
+        frame(40);
+        CHECK(ctx_pos.x >= 0.f && near(ctx_pos.x + ctx_size.x, 1270.f) && near(ctx_pos.y, 400.f + ts::style::dp(2)));
+        click(ImVec2(20.f, 20.f));   // a click elsewhere closes it
+        frame(40);
+
+        // tooltips from a host window, before and after ts::render()
+        int fg_vtx = 0;
+        g_host_ui_after = [&] { fg_vtx = ImGui::GetForegroundDrawList()->VtxBuffer.Size; };
+        g_host_ui = [&] {
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 300));
+            ImGui::Begin("Host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
+            ImGui::SetCursorScreenPos(ImVec2(50, 50));
+            ImGui::InvisibleButton("##tip", ImVec2(100, 30));
+            ts::ui::tooltip("Subtitles (S)");
+            ImGui::End();
+        };
+        io.AddMousePosEvent(300.f, 250.f);
+        frame(60);
+        int idle_vtx = fg_vtx;
+        io.AddMousePosEvent(80.f, 60.f);
+        frame(60);
+        CHECK(fg_vtx > idle_vtx);
+        io.AddMousePosEvent(300.f, 250.f);
+        frame(5);
+        CHECK(fg_vtx == idle_vtx);
+        bool hovered_late = false;
+        g_host_ui = nullptr;
+        g_host_ui_after = [&] {   // the host's window drawn after ts::render(): shown from the next frame
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 300));
+            ImGui::Begin("Host late", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
+            ImGui::SetCursorScreenPos(ImVec2(50, 50));
+            ImGui::InvisibleButton("##tip", ImVec2(100, 30));
+            hovered_late = ImGui::IsItemHovered();
+            ts::ui::tooltip("Late");
+            ImGui::End();
+            fg_vtx = ImGui::GetForegroundDrawList()->VtxBuffer.Size;
+        };
+        io.AddMousePosEvent(80.f, 60.f);
+        frame(60);
+        CHECK(hovered_late && fg_vtx > idle_vtx);
+        g_host_ui_after = nullptr;
+        io.AddMousePosEvent(-100.f, -100.f);
+        frame(5);
+    }
+
     ts::shutdown();
     std::filesystem::remove_all(o.config_dir, ec);
     ts::init(base);

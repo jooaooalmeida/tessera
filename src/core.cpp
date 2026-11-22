@@ -593,7 +593,7 @@ Theme lerp(const Theme& a, const Theme& b, float t) {
     return r;
 }
 
-static void push_style() {
+void push_style() {
     Context& c = ctx();
     const Theme& t = c.theme;
     ImGui::PushStyleColor(ImGuiCol_Text, t.text);
@@ -623,7 +623,7 @@ static void push_style() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.f);
 }
-static void pop_style() { ImGui::PopStyleVar(10); ImGui::PopStyleColor(16); }
+void pop_style() { ImGui::PopStyleVar(10); ImGui::PopStyleColor(16); }
 
 // ---------------------------------------------------------------------------------------------
 // Fades
@@ -1351,12 +1351,16 @@ void tip(bool hovered, const void* key, const char* text, bool keep_on_click) {
     c.tip_text = text;
     c.tip_frame = ImGui::GetFrameCount();
     c.tip_keep = keep_on_click;
+    c.tip_late = c.tips_done_frame == c.tip_frame;   // a host window drawn after ts::render(): shown next frame
 }
 
 void tips_frame() {
     Context& c = ctx();
+    int now = ImGui::GetFrameCount();
+    c.tips_done_frame = now;
+    bool live = c.tip_frame == now || (c.tip_late && c.tip_frame == now - 1);
     bool pressed = ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right);
-    if (c.tip_frame != ImGui::GetFrameCount() || (pressed && !c.tip_keep)) {
+    if (!live || (pressed && !c.tip_keep)) {
         c.tip_t = 0.f;
         c.tip_key = nullptr;
         return;
@@ -2339,12 +2343,14 @@ void render() {
     // without being pushed, so give it the body's density (2x on Retina), or it renders blurry.
     if (c.bold && c.body) c.bold->CurrentRasterizerDensity = c.body->CurrentRasterizerDensity;
     push_style();
+    c.in_render = true;
     overlays_frame();
     draw_menu();
     toasts_frame();
     tips_frame();
     config_frame();
     history_frame();
+    c.in_render = false;
     pop_style();
     if (c.body) ImGui::PopFont();
 }
