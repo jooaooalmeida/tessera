@@ -35,10 +35,14 @@ int main() {
     GLFWwindow* window = glfwCreateWindow(1280, 800, "Tessera - GLFW + OpenGL 3", nullptr, nullptr);
     if (!window) return 1;
     glfwMakeContextCurrent(window);
+    // vsync: frames lock to the refresh rate of the monitor the window is on (so 144 fps on a 144 Hz
+    // screen even if another one runs at 240). Occasional missed frames come from the driver and
+    // compositor; use the D3D11 host for the lowest latency on Windows.
     glfwSwapInterval(1);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr;            // no imgui.ini: Tessera keeps its settings in configs/
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl);
 

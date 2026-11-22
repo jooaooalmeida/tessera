@@ -163,12 +163,24 @@ if (!io.WantCaptureKeyboard) handle_game_keys();
 | what | where | when |
 |---|---|---|
 | configs users save | `configs/*.tcfg` | Settings > Configs |
-| per-machine settings: theme, scale, menu key, positions | `configs/.interface` | automatically, shortly after a change |
+| per-machine settings: theme, scale, menu key, positions, the last config | `configs/.interface` | automatically, shortly after a change |
 | saved themes | `configs/themes/*.ttheme` | Settings > Theme |
 
 Paths are relative to the working directory. Set `opt.config_dir` to put them elsewhere, for
 example in the user's app-data folder. Translations are read from `opt.language_dir` (`lang/` by
 default); see the README's Translations section.
+
+On start, Tessera loads the config used last time, so users pick up where they left off. That
+replaces any values your code set before the first frame. Set `opt.load_last_config = false` to
+start from the defaults instead; users can also turn it off in Settings > Configs.
+
+Tessera doesn't use ImGui's `imgui.ini`: its windows aren't saved there, and the menu's size and
+position live in `configs/.interface`. ImGui still writes the file by default. Unless your own
+ImGui windows need it, turn it off after creating the context:
+
+```cpp
+ImGui::GetIO().IniFilename = nullptr;
+```
 
 ## 8. Compile
 
@@ -238,6 +250,63 @@ These are off by default in the single header. Put
 ```
 
 The `key = text` translation format always works without it.
+
+### Building into a single file
+
+Some projects need to ship as a single file, for example a DLL loaded into another process
+or a portable EXE. Tessera adds no DLLs of its own: the single header compiles into your
+module, and ImGui, the JSON support and the fonts end up inside it too. Two things can still
+pull in DLLs on Windows:
+
+| dependency | to keep it inside your file |
+|---|---|
+| FreeType (optional) | leave it out (ImGui's built-in rasteriser is used), or link it statically |
+| Visual C++ runtime (`vcruntime140.dll`, `msvcp140.dll`, the UCRT) | build with the static runtime, `/MT` |
+
+The runtime DLLs are installed on most machines, so static FreeType alone (vcpkg's
+`x64-windows-static-md` triplet, see the README) is often enough. For a file that depends only
+on Windows itself, build everything with `/MT` and FreeType from the `x64-windows-static`
+triplet:
+
+```powershell
+vcpkg install freetype:x64-windows-static
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
+      -DVCPKG_TARGET_TRIPLET=x64-windows-static `
+      "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`$<`$<CONFIG:Debug>:Debug>"
+cmake --build build --config Release
+```
+
+`CMAKE_MSVC_RUNTIME_LIBRARY` applies to every target in the build, including ImGui and GLFW.
+ImGui, Tessera, FreeType and your own code must all use the same runtime, or the link fails
+with `LNK2038: mismatch detected for 'RuntimeLibrary'`.
+
+Without CMake, compile every file with `/MT` (in Visual Studio: *C/C++ > Code Generation >
+Runtime Library > Multi-threaded*). To use FreeType, also link the libraries in
+`%VCPKG_ROOT%\installed\x64-windows-static\lib`: `freetype.lib` and the libraries it depends on,
+`libpng16.lib`, `libzs.lib`, `bz2.lib`, `brotlidec.lib` and `brotlicommon.lib`.
+
+To check the result, list what it imports from a Developer PowerShell:
+
+```powershell
+dumpbin /dependents build\Release\tessera_demo_dx11.exe
+```
+
+Only system DLLs such as `KERNEL32.dll`, `USER32.dll` and `d3d11.dll` should be listed.
+
+**Inside a DLL, set the file paths.** Tessera's files (section 7) and ImGui's `imgui.ini` go to
+the working directory, which in a DLL is the host program's folder. Turn off `imgui.ini` and
+point Tessera somewhere of your own before `ts::init()`:
+
+```cpp
+ImGui::GetIO().IniFilename = nullptr;
+
+ts::Options opt;
+opt.config_dir   = base + "\\configs";
+opt.language_dir = base + "\\lang";
+ts::init(opt);
+```
+
+Here `base` is a folder you choose, for example under `%APPDATA%`.
 
 ### Your own fonts
 

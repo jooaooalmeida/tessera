@@ -851,10 +851,7 @@ static void draw_combo(Item& it, float w) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool multi = it.type == IT_Multi;
     bool text = it.type == IT_ComboText;
-    if (text && it.refresh) {
-        it.refresh_age += c.dt;
-        if (it.refresh_age > 2.f) { it.refresh(it.options, it.values); it.refresh_age = 0.f; }
-    }
+    if (text && it.refresh && it.rescan.due(c.files_epoch)) it.refresh(it.options, it.values);
     float fw = std::min(std::max(w * 0.52f, 120_dp), 220_dp);
     ImVec2 fa(p.x + w - fw, p.y), fb(p.x + w, p.y + K_FIELD);
 
@@ -863,7 +860,7 @@ static void draw_combo(Item& it, float w) {
     bool lhov = ImGui::IsItemHovered();
     tooltip_for(it, lhov);
     ImGui::SetCursorScreenPos(fa);
-    if (ImGui::InvisibleButton("##field", ImVec2(fw, K_FIELD))) { popup_toggle("##list"); it.refresh_age = 1e9f; }
+    if (ImGui::InvisibleButton("##field", ImVec2(fw, K_FIELD))) { popup_toggle("##list"); it.rescan.epoch = -1; }
     bool hov = ImGui::IsItemHovered();
     bool open = popup_is_open("##list");
     float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);

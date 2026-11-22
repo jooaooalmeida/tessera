@@ -247,6 +247,8 @@
   "settings.configs.library.title": "Bibliothek",
   "settings.configs.library.double_click_a_config_to_load_it_files_a": "Doppelklick lädt eine Konfiguration. Die Dateien liegen im Ordner configs.",
   "settings.configs.actions.title": "Aktionen",
+  "settings.configs.load_last": "Letzte Konfiguration beim Start laden",
+  "settings.configs.load_last.tooltip": "Öffnet mit der zuletzt verwendeten Konfiguration statt mit den Standardwerten.",
   "settings.theme": "Design",
   "settings.theme.presets.title": "Vorlagen",
   "settings.theme.accent.title": "Akzent",

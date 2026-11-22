@@ -2715,6 +2715,7 @@ struct Options {
     bool dark = true;
     ImVec4 accent = ImVec4(0.063f, 0.725f, 0.506f, 1.f);   // #10B981 emerald
     std::string config_dir = "configs";
+    bool load_last_config = true;      // load the config used last time on start (users can turn it off in Settings)
     std::string language_dir = "lang"; // *.lang / *.json translation files listed in Settings
     std::string user_name = "Guest";
     std::string user_status = "Free plan";
@@ -3018,6 +3019,20 @@ enum ItemType {
     IT_Segmented, IT_Curve, IT_List, IT_Preview, IT_ComboText
 };
 
+// A cached folder listing. Rescanned when it comes back into view, when the app regains focus, or
+// after Tessera changes the folder itself (files_epoch), never on a timer: scanning a folder on the
+// UI thread can stall on slow or network drives and under antivirus scans.
+struct Rescan {
+    int epoch = -1, frame = -2;
+    bool due(int files_epoch) {
+        int f = ImGui::GetFrameCount();
+        bool d = epoch != files_epoch || frame < f - 1;
+        epoch = files_epoch;
+        frame = f;
+        return d;
+    }
+};
+
 struct Item {
     ItemType type;
     std::string id, label, tooltip, fmt, hint, badge, reason;
@@ -3057,7 +3072,7 @@ struct Item {
     float list_rows_shown = 1.f; // rows the box is tall enough for (eased)
     int drag_row = -1;          // entry being dragged
     float drag_grab = 0.f;      // where in the row it was grabbed
-    float refresh_age = 1e9f;
+    Rescan rescan;              // IT_ComboText: when to call refresh
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -3248,12 +3263,14 @@ struct Context {
     bool config_dirty = false;
     std::vector<config::Info> config_list;
     int config_selected = -1;
-    float config_list_age = 1e9f;
+    Rescan config_rescan;
     std::string new_config_name;
     float delete_armed = 0.f;
     std::vector<config::Info> theme_list;
     int theme_selected = -1;
-    float theme_list_age = 1e9f;
+    Rescan theme_rescan;
+    int files_epoch = 0;                    // bumped when the config / theme / language folders may have changed
+    bool app_focused = true;
     std::string new_theme_name;
     float theme_delete_armed = 0.f;
 
@@ -3292,6 +3309,9 @@ struct Context {
     Var<bool> reduced_motion;
     Var<bool> high_contrast;
     Var<std::string> language;
+    Var<std::string> last_config;           // name of the config loaded or saved last (per machine)
+    Var<bool> load_last;                    // load it on start
+    std::string config_name_seen;           // config_name as last copied into last_config
     Setting* pal[2][PAL_Count] = {};        // [light, dark] palettes
     float sidebar_t = 0.f;
 };
@@ -17278,10 +17298,7 @@ static void draw_combo(Item& it, float w) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool multi = it.type == IT_Multi;
     bool text = it.type == IT_ComboText;
-    if (text && it.refresh) {
-        it.refresh_age += c.dt;
-        if (it.refresh_age > 2.f) { it.refresh(it.options, it.values); it.refresh_age = 0.f; }
-    }
+    if (text && it.refresh && it.rescan.due(c.files_epoch)) it.refresh(it.options, it.values);
     float fw = std::min(std::max(w * 0.52f, 120_dp), 220_dp);
     ImVec2 fa(p.x + w - fw, p.y), fb(p.x + w, p.y + K_FIELD);
 
@@ -17290,7 +17307,7 @@ static void draw_combo(Item& it, float w) {
     bool lhov = ImGui::IsItemHovered();
     tooltip_for(it, lhov);
     ImGui::SetCursorScreenPos(fa);
-    if (ImGui::InvisibleButton("##field", ImVec2(fw, K_FIELD))) { popup_toggle("##list"); it.refresh_age = 1e9f; }
+    if (ImGui::InvisibleButton("##field", ImVec2(fw, K_FIELD))) { popup_toggle("##list"); it.rescan.epoch = -1; }
     bool hov = ImGui::IsItemHovered();
     bool open = popup_is_open("##list");
     float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
@@ -18938,7 +18955,7 @@ static void snapshot() {
     Context& c = ctx();
     c.config_snapshot = config::encode(false);
     c.config_dirty = false;
-    c.config_list_age = 1e9f;
+    c.files_epoch++;
 }
 
 std::string config::export_text() { return to_text(encode(false)); }
@@ -18979,24 +18996,26 @@ bool config::save(std::string_view name) {
     return true;
 }
 
-bool config::load(std::string_view name) {
+static bool load_config(std::string_view name, bool quiet) {
     std::string n = clean_name(name);
     std::vector<uint8_t> b;
     std::string err;
     if (!read_file(dir() / (n + kExt), b)) { notify(ui("ui.load_failed"), n, Toast::Error); return false; }
-    if (!decode(b.data(), b.size(), &err, false)) { notify(ui("ui.load_failed"), err, Toast::Error); return false; }
+    if (!config::decode(b.data(), b.size(), &err, false)) { notify(ui("ui.load_failed"), err.empty() ? n : err, Toast::Error); return false; }
     ctx().config_name = n;
     snapshot();
-    notify(ui("ui.config_loaded"), n, Toast::Success, 2.5f);
+    if (!quiet) notify(ui("ui.config_loaded"), n, Toast::Success, 2.5f);
     return true;
 }
+
+bool config::load(std::string_view name) { return load_config(name, false); }
 
 bool config::remove(std::string_view name) {
     std::error_code ec;
     std::string n = clean_name(name);
     bool ok = fs::remove(dir() / (n + kExt), ec);
     if (ok && ctx().config_name == n) ctx().config_name.clear();
-    ctx().config_list_age = 1e9f;
+    ctx().files_epoch++;
     if (ok) notify(ui("ui.config_deleted"), n, Toast::Info, 2.5f);
     return ok;
 }
@@ -19010,7 +19029,7 @@ bool config::rename(std::string_view from, std::string_view to) {
     if (fs::exists(dst, ec) && !fs::equivalent(src, dst, ec)) return false;
     fs::rename(src, dst, ec);
     if (!ec && ctx().config_name == a) ctx().config_name = b;
-    ctx().config_list_age = 1e9f;
+    ctx().files_epoch++;
     return !ec;
 }
 
@@ -19043,7 +19062,7 @@ bool theme::save(std::string_view name) {
     std::string n = clean_name(name);
     if (n.empty()) { notify(ui("ui.cant_save"), ui("ui.cant_save_body"), Toast::Warning); return false; }
     if (!write_file(theme_dir() / (n + kThemeExt), encode_filtered(is_theme))) { notify(ui("ui.save_failed"), theme_dir().string(), Toast::Error); return false; }
-    ctx().theme_list_age = 1e9f;
+    ctx().files_epoch++;
     notify(ui("ui.theme_saved"), n, Toast::Success, 2.5f);
     return true;
 }
@@ -19064,7 +19083,7 @@ bool theme::remove(std::string_view name) {
     std::error_code ec;
     std::string n = clean_name(name);
     bool ok = fs::remove(theme_dir() / (n + kThemeExt), ec);
-    ctx().theme_list_age = 1e9f;
+    ctx().files_epoch++;
     if (ok) notify(ui("ui.theme_deleted"), n, Toast::Info, 2.5f);
     return ok;
 }
@@ -19089,8 +19108,13 @@ static fs::path local_path() { return dir() / ".interface"; }
 void config_frame() {
     Context& c = ctx();
     c.dirty_timer += c.dt;
-    c.config_list_age += c.dt;
-    c.theme_list_age += c.dt;
+    // files may have been added or edited outside the app: rescan the lists when it comes back
+    bool focused = !ImGui::GetIO().AppFocusLost;
+    if (focused && !c.app_focused) c.files_epoch++;
+    c.app_focused = focused;
+    // remember the config as it changes (load, save, rename, delete), so it is kept while the
+    // option is off and nothing has been loaded yet
+    if (c.config_name != c.config_name_seen) { *c.last_config = c.config_name; c.config_name_seen = c.config_name; }
     if (c.dirty_timer < 0.25f) return;
     c.dirty_timer = 0.f;
     c.config_dirty = config::encode(false) != c.config_snapshot;
@@ -19168,7 +19192,7 @@ static int file_list(const char* id, std::vector<config::Info>& list, int& selec
 
 static void config_list_ui(float w) {
     Context& c = ctx();
-    if (c.config_list_age > 1.5f) { c.config_list = config::list(); c.config_list_age = 0.f; }
+    if (c.config_rescan.due(c.files_epoch)) c.config_list = config::list();
     int dbl = file_list("##cfgs", c.config_list, c.config_selected, c.config_name, c.config_dirty, w, 6, ui("ui.no_configs"), TS_ICON_FILE);
     if (dbl >= 0) config::load(c.config_list[dbl].name);
 }
@@ -19371,7 +19395,7 @@ static void accent_presets_ui(float w) {
 
 static void theme_files_ui(float w) {
     Context& c = ctx();
-    if (c.theme_list_age > 1.5f) { c.theme_list = theme::list(); c.theme_list_age = 0.f; }
+    if (c.theme_rescan.due(c.files_epoch)) c.theme_list = theme::list();
     int dbl = file_list("##themes", c.theme_list, c.theme_selected, std::string(), false, w, 4, ui("ui.no_themes"), TS_ICON_PALETTE);
     if (dbl >= 0) theme::load(c.theme_list[dbl].name);
     ImGui::Dummy(ImVec2(1, 2_dp));
@@ -19472,6 +19496,8 @@ void build_settings_tab() {
     lib.text("Double-click a config to load it. Files are stored in the configs folder.");
     Group& act = cfg.group("Actions", 1);
     act.custom(actions_ui);
+    c.load_last = act.toggle("load_last", "Load last config on start", c.opt.load_last_config).local().tooltip("Opens with the config you used last time instead of the defaults.");
+    c.load_last.setting()->history = false;
 
     // --- Theme ---
     Subtab& th = t.subtab("Theme");
@@ -19536,6 +19562,10 @@ void build_settings_tab() {
     mp->local = true;
     mp->history = false;
     c.menu_pos = Var<ImVec2>(mp);
+    Setting* lc = make_setting("configs.last", Kind::Text);
+    lc->local = true;
+    lc->history = false;
+    c.last_config = Var<std::string>(lc);
 
     // load per-machine values now so the theme is right on the very first frame
     if (read_file(local_path(), c.local_blob)) config::decode(c.local_blob.data(), c.local_blob.size(), nullptr, true);
@@ -19549,6 +19579,9 @@ void config_first_frame() {
     if (!c.local_blob.empty()) config::decode(c.local_blob.data(), c.local_blob.size(), nullptr, true);
     g_only_new = false;
     if (!c.language->empty()) apply_language_setting();   // the app's own tabs exist now
+    // the config used last time, now that the app's own settings exist. A missing or damaged file
+    // shows the usual warning and is forgotten, so it isn't tried again on every start
+    if (*c.load_last && !c.last_config->empty() && !load_config(*c.last_config, true)) c.last_config->clear();
     c.local_snapshot = config::encode(true);
     c.config_snapshot = config::encode(false);
 }

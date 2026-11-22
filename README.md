@@ -45,8 +45,8 @@ To add Tessera to an existing ImGui project by dropping in one file, with no bui
 - **Overlays** drawn even when the menu is closed: watermark (user, fps, ping, clock), live graph,
   keybind list, spectator list, or your own. Drag them while the menu is open; hold Shift to snap.
 - **Configs** (always present): save / load / delete / rename files, copy and paste as text,
-  reset, unsaved-changes indicator. Theme, accent, scale, menu key and overlay positions are
-  per-machine and save themselves.
+  reset, unsaved-changes indicator. The last config loads again on start. Theme, accent, scale,
+  menu key and overlay positions are per-machine and save themselves.
 - **Themes:** six presets (Graphite, Midnight, Carbon, Paper, Sand, Mist), an editor for every
   neutral of both the dark and the light palette, a runtime accent (which can also be animated),
   and theme files you can save, load and share as text.
@@ -101,9 +101,14 @@ use it, install it with [vcpkg](https://vcpkg.io) and point CMake at vcpkg's too
 (start from a fresh `build` folder):
 
 ```powershell
-vcpkg install freetype:x64-windows
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake"
+vcpkg install freetype:x64-windows-static-md
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
+      -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
 ```
+
+The `static-md` triplet links FreeType into each binary, so no DLLs are copied next to them.
+To drop the Visual C++ runtime DLLs too, for example for a single-file DLL, see
+[Building into a single file](docs/getting-started.md#building-into-a-single-file).
 
 Python 3 is optional too. With it, the build regenerates `single_include/tessera.h` from
 `src/`. Without it, the committed copy is used.

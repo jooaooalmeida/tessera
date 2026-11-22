@@ -114,6 +114,20 @@ enum ItemType {
     IT_Segmented, IT_Curve, IT_List, IT_Preview, IT_ComboText
 };
 
+// A cached folder listing. Rescanned when it comes back into view, when the app regains focus, or
+// after Tessera changes the folder itself (files_epoch), never on a timer: scanning a folder on the
+// UI thread can stall on slow or network drives and under antivirus scans.
+struct Rescan {
+    int epoch = -1, frame = -2;
+    bool due(int files_epoch) {
+        int f = ImGui::GetFrameCount();
+        bool d = epoch != files_epoch || frame < f - 1;
+        epoch = files_epoch;
+        frame = f;
+        return d;
+    }
+};
+
 struct Item {
     ItemType type;
     std::string id, label, tooltip, fmt, hint, badge, reason;
@@ -153,7 +167,7 @@ struct Item {
     float list_rows_shown = 1.f; // rows the box is tall enough for (eased)
     int drag_row = -1;          // entry being dragged
     float drag_grab = 0.f;      // where in the row it was grabbed
-    float refresh_age = 1e9f;
+    Rescan rescan;              // IT_ComboText: when to call refresh
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -344,12 +358,14 @@ struct Context {
     bool config_dirty = false;
     std::vector<config::Info> config_list;
     int config_selected = -1;
-    float config_list_age = 1e9f;
+    Rescan config_rescan;
     std::string new_config_name;
     float delete_armed = 0.f;
     std::vector<config::Info> theme_list;
     int theme_selected = -1;
-    float theme_list_age = 1e9f;
+    Rescan theme_rescan;
+    int files_epoch = 0;                    // bumped when the config / theme / language folders may have changed
+    bool app_focused = true;
     std::string new_theme_name;
     float theme_delete_armed = 0.f;
 
@@ -388,6 +404,9 @@ struct Context {
     Var<bool> reduced_motion;
     Var<bool> high_contrast;
     Var<std::string> language;
+    Var<std::string> last_config;           // name of the config loaded or saved last (per machine)
+    Var<bool> load_last;                    // load it on start
+    std::string config_name_seen;           // config_name as last copied into last_config
     Setting* pal[2][PAL_Count] = {};        // [light, dark] palettes
     float sidebar_t = 0.f;
 };

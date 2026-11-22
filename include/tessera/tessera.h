@@ -281,6 +281,7 @@ struct Options {
     bool dark = true;
     ImVec4 accent = ImVec4(0.063f, 0.725f, 0.506f, 1.f);   // #10B981 emerald
     std::string config_dir = "configs";
+    bool load_last_config = true;      // load the config used last time on start (users can turn it off in Settings)
     std::string language_dir = "lang"; // *.lang / *.json translation files listed in Settings
     std::string user_name = "Guest";
     std::string user_status = "Free plan";
