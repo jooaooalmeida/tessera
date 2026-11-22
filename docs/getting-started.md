@@ -282,6 +282,13 @@ if (!io.WantCaptureKeyboard) handle_game_keys();
 
 `ts::is_open()` tells you whether the menu is showing, for example to free the cursor in a game.
 
+`ts::wants_mouse()` and `ts::wants_keyboard()` are the Tessera-aware versions of those flags:
+they also count toasts, open popovers, overlay drags, interactive overlays and key capture.
+Apps that render only when something changes (tools, players, editors) can ask
+`ts::needs_frame()` after `ts::render()`: it stays true while an animation, toast, tooltip delay or
+popover fade is running. Tessera clamps its own animation step to 1/30 s, so the first frame after
+an idle stretch still animates instead of jumping to the end.
+
 ## 7. Files it writes
 
 | what | where | when |
@@ -350,6 +357,126 @@ cl /std:c++20 /O2 /EHsc /utf-8 /I single_include /I %I% /I %I%\backends /I glfw\
 
 In **Visual Studio**, add `tessera.h` and `tessera.cpp` to the project and set
 *C/C++ > Language > C++ Language Standard* to C++20.
+
+## 9. Custom controls and overlays
+
+The built-in items cover most settings. When you need your own control, or Tessera-looking UI
+outside the menu (your app's windows, a HUD, a player's control bar), use the **UI toolkit**: the
+same helpers the menu draws with, documented as stable API. Lengths are design pixels at 100%
+scale, colours come from the theme and animations follow the user's *Animation speed* and
+*Reduce motion*, so your controls follow every setting the menu does. The demo's **Toolkit** tab
+is built only from these calls.
+
+### The pieces
+
+| Namespace | What it gives you |
+|---|---|
+| `ts::style` | `colors()` (the live theme: `surface`, `raised`, `text`, `muted`, `accent`, `on_accent`, `danger`...), `accent(t)` (animated accents), `col(c)` (an `ImU32` with fades applied), `dp(px)`, `text_size()`, `font()`, `rounding()`, `metrics()` |
+| `ts::motion` | `anim(key, target, speed)` (eased values), `ease_out`, `distance(px)` (0 with Reduce motion), `reduced()`, `dt()` |
+| `ts::Box` | a rectangle you carve: `take_left/right/top/bottom(size, gap)`, `inset`, `left/right(w, h)` (vertically centred) |
+| `ts::draw` | `text_in(box, text, {...})` (centred on the cap height), `icon_in`, `card`, `shadow`, `field`, `badge`, `gradient_rect`, `checker`, `check_mark`, `arc` |
+| `ts::ui` | controls on plain values (`toggle`, `checkbox`, `slider`, `range`, `segmented`, `combo`, `multi`, `input`, `color`, `keybind`, `button`, `icon_button`, `badge`), `tooltip`, popovers, context menus and menu rows |
+
+Options are structs with designated initialisers (C++20): `ts::ui::button("Save", {.icon = TS_ICON_SAVE, .primary = true})`.
+List the fields you set in the order the header declares them.
+
+### Controls in your own windows
+
+`ts::ui` controls work in any ImGui window, before or after `ts::render()`. Labels follow ImGui's
+convention: `"Loop##loop"` shows "Loop"; a label draws a full menu row (label on the left, control
+on the right, as wide as the window), `"##loop"` draws just the control:
+
+```cpp
+ImGui::Begin("Player");
+ts::ui::toggle("Loop", &loop);
+ts::ui::slider("Volume", &volume, 0.f, 100.f, "%.0f%%");
+ts::ui::combo("Quality", &quality, {"Auto", "1080p", "720p"});
+ts::ui::tooltip("Picks the stream for your connection");   // applies to the whole row above
+if (ts::ui::button("Apply", {.primary = true})) apply();
+ImGui::End();
+```
+
+### Popovers and menus
+
+Popovers are the menu's own animated popups, anchored to the control that opened them. They pick
+the side you ask for, flip when there is no room, align along the anchor and remember the anchor
+from the moment they opened. Open and draw a popover in the same window:
+
+```cpp
+if (ts::ui::icon_button("##subs", TS_ICON_CAPTIONS, {.lit = ts::ui::popover_open("subs")}))
+    ts::ui::toggle_popover("subs");
+if (ts::ui::begin_popover("subs", {.width = 260, .side = ts::ui::Side::Above, .align = 0.5f})) {
+    ts::ui::menu_header("Subtitles", "3 tracks");
+    if (ts::ui::menu_item("Off", {.checked = track == 0})) track = 0;   // a click closes the popover
+    if (ts::ui::menu_item("English", {.hint = "en", .checked = track == 1})) track = 1;
+    ts::ui::end_popover();
+}
+
+// right-click menus open at the mouse
+if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ts::ui::open_context_menu("file");
+if (ts::ui::begin_context_menu("file")) {
+    ts::ui::menu_item("Delete", {.icon = TS_ICON_TRASH, .danger = true});
+    ts::ui::end_context_menu();
+}
+```
+
+### Custom controls in a group
+
+`Group::control<T>` adds a row whose control you draw. Tessera carves the row, draws the label
+(search highlight, modified dot, tooltip icon, badge), shows the tooltip, greys the row for
+`enabled_if` or the header switch, and gives it the right-click menu (reset, copy, paste, and
+value binds for `bool`, `int` and `float`). Return `true` when you changed the value: the change
+goes into undo, `on_change` and the config, like any built-in item.
+
+```cpp
+auto folder = g.control<std::string>("video_dir", "Video folder", "", [](ts::ControlCtx& c, std::string& v) {
+    ts::Box b = c.control;                                    // the control column; c.row, c.label too
+    ImGui::SetCursorScreenPos(b.take_right(ts::style::dp(84), ts::style::dp(8)).min);
+    bool changed = false;
+    if (ts::ui::button("Browse", {.icon = TS_ICON_FOLDER_OPEN, .size = {84, 32}})) changed = pick_folder(v);
+    ts::draw::text_in(b, v.empty() ? "Not set" : v.c_str(), {.color = ts::style::colors().muted});
+    return changed;
+})
+    .tooltip("Where the player looks for the next episode")
+    .menu_item("Detect automatically", TS_ICON_WAND_SPARKLES, [] { detect_folder(); });
+```
+
+`T` is any type Tessera stores (`bool`, `int`, `float`, `ImVec4`, `ImVec2`, `ts::Keybind`,
+`uint64_t`, `std::string`, `std::vector<std::string>`, `ts::Curve`); write `control<std::string>`
+for text. `ts::ControlOpts` sets the row height (design px, 32 by default), the control column's
+width, or `full_width` for no label column. `Group::custom_row(fn, opts)` gives display-only
+content the same row box. `.menu_item(label, icon, fn)` works on every setting, built-in or not.
+
+### Overlays as host UI
+
+Overlays are draggable by default and listed in Settings > Overlays. For your app's own on-screen
+UI, `ts::OverlayOpts` changes that:
+
+```cpp
+auto& bar = ts::overlay::custom("player_bar", "Player bar", [](ImDrawList* dl, ImVec2 pos, float) {
+    ts::Box box = ts::Box::at(pos, ImVec2(ts::style::dp(300), ts::style::dp(48)));
+    ts::draw::card(box, 1.f, -1.f, dl);
+    ImGui::SetCursorScreenPos(box.inset(ts::style::dp(8), ts::style::dp(8)).min);
+    if (ts::ui::icon_button("##play", playing ? TS_ICON_PAUSE : TS_ICON_PLAY, {.flat = true})) playing = !playing;
+    // ... a seek slider, a subtitles popover ...
+    return box.size();
+}, {.draggable = false, .listed = false, .interactive = true, .anchor = ts::Anchor::Bottom, .offset = {0, 28}});
+bar.set_visible(controls_shown);   // the app decides
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `draggable` | `true` | the user moves it while the menu is open (saved per machine). `false`: it stays at its anchor |
+| `listed` | `true` | a toggle in Settings > Overlays, saved in configs. `false`: the app shows and hides it with `set_visible()`; nothing is saved or undoable |
+| `interactive` | `false` | drawn in its own borderless window, so `ts::ui` controls, popovers and ImGui widgets work in it and it takes the clicks over it. `false`: click-through |
+| `anchor`, `offset` | `None`, `{16, 16}` | a screen edge, corner or the centre, and the distance in from it (design px); resolution-independent |
+| `visible` | `true` | shown at start (for listed overlays, the default of their toggle) |
+
+Overlays made with options fade through the style alpha: draw with `ts::draw` or `ts::style::col`
+and your drawing fades with the overlay (the function gets `alpha = 1`). While the menu is open, a
+draggable interactive overlay is a drag target and its controls rest; a fixed one stays usable.
+`draggable`, `interactive`, `anchor` and `offset` can change at any time through `overlay.opts`,
+also on the built-in overlays (`ts::overlay::graph(...).opts.anchor = ts::Anchor::Bottom`).
 
 ## Optional extras
 

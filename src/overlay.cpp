@@ -333,11 +333,12 @@ static Subtab& overlays_subtab() {
 
 static Group* overlays_group() { return &overlays_subtab().group("Widgets", 0); }
 
-static void register_overlay(Overlay* o, std::string_view id, std::string_view name, bool enabled) {
+static void register_overlay(Overlay* o, std::string_view id, std::string_view name, bool enabled, bool listed = true) {
     o->id = std::string(id);
     o->name = std::string(name);
     Setting* en = make_setting("overlays." + o->id + ".enabled", Kind::Bool);
     en->cur.b = en->def.b = enabled;
+    if (!listed) { en->transient = true; en->history = false; }   // the host's to show and hide
     // where it sits, as a fraction of the free space (x10000), so a resolution change keeps it in
     // the same place relative to the screen: right-edge widgets stay on the right edge, centred stay centred
     Setting* pos = make_setting("overlays." + o->id + ".anchor", Kind::Vec2);
@@ -346,6 +347,8 @@ static void register_overlay(Overlay* o, std::string_view id, std::string_view n
     o->enabled = Var<bool>(en);
     o->pos = Var<ImVec2>(pos);
     o->alpha_ = enabled ? 1.f : 0.f;
+    o->opts.listed = listed;
+    if (!listed) return;
     // a toggle for it in Settings > Overlays
     Item* it = overlays_group()->add(IT_Toggle, id, name);
     it->s = en;
@@ -449,6 +452,31 @@ Overlay& overlay::custom(std::string_view id, std::string_view name, std::functi
     return *o;
 }
 
+Overlay& overlay::custom(std::string_view id, std::string_view name, std::function<ImVec2(ImDrawList*, ImVec2, float)> fn, const OverlayOpts& opts) {
+    Context& c = ctx();
+    std::string reg_id(id);
+    for (auto& e : c.overlays) {
+        if (e->id != reg_id) continue;
+        if (auto* co = dynamic_cast<CustomOverlay*>(e.get())) {   // same id: replace its drawing and options
+            co->fn = std::move(fn);
+            co->style_fade = true;
+            bool listed = co->opts.listed;
+            co->opts = opts;
+            co->opts.listed = listed;   // fixed at registration
+            return *co;
+        }
+        IM_ASSERT(false && "overlay id already used by another kind of overlay");
+        reg_id += ".custom";
+    }
+    auto* o = new CustomOverlay();
+    o->fn = std::move(fn);
+    o->style_fade = true;
+    o->opts = opts;
+    register_overlay(o, reg_id, name, opts.visible, opts.listed);
+    c.overlays.emplace_back(o);
+    return *o;
+}
+
 Overlay& overlay::spectators(std::function<std::vector<Spectator>()> fn, bool enabled) {
     Context& c = ctx();
     for (auto& o : c.overlays)
@@ -464,6 +492,27 @@ Overlay& overlay::spectators(std::function<std::vector<Spectator>()> fn, bool en
 
 void overlay::watermark_segments(std::function<std::vector<std::string>()> fn) { ctx().watermark_fn = std::move(fn); }
 void overlay::watermark_ping(std::function<float()> fn) { ctx().ping_fn = std::move(fn); }
+
+// An anchored position: left / centre / right and top / middle / bottom of the display, the offset
+// (design px) in from the anchored edges, so it lands in the same place at any resolution.
+static ImVec2 anchored_pos(const OverlayOpts& o, ImVec2 disp, ImVec2 sz) {
+    int col_ = 0, row_ = 0;
+    switch (o.anchor) {
+    case Anchor::None: case Anchor::TopLeft: break;
+    case Anchor::Top: col_ = 1; break;
+    case Anchor::TopRight: col_ = 2; break;
+    case Anchor::Left: row_ = 1; break;
+    case Anchor::Center: col_ = 1; row_ = 1; break;
+    case Anchor::Right: col_ = 2; row_ = 1; break;
+    case Anchor::BottomLeft: row_ = 2; break;
+    case Anchor::Bottom: col_ = 1; row_ = 2; break;
+    case Anchor::BottomRight: col_ = 2; row_ = 2; break;
+    }
+    ImVec2 off(dp(o.offset.x), dp(o.offset.y));
+    float x = col_ == 0 ? off.x : col_ == 1 ? (disp.x - sz.x) * 0.5f + off.x : disp.x - sz.x - off.x;
+    float y = row_ == 0 ? off.y : row_ == 1 ? (disp.y - sz.y) * 0.5f + off.y : disp.y - sz.y - off.y;
+    return ImVec2(std::round(x), std::round(y));
+}
 
 // While dragging, widgets snap to a grid (either edge of the widget can land on a line) and to
 // the screen's centre lines. The widget eases to its snapped spot.
@@ -530,7 +579,7 @@ void overlays_frame() {
     bool over_window = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) || ImGui::IsAnyItemActive();
 
     if (c.dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { fire_changed(c.dragging->pos.setting()); c.dragging = nullptr; }
-    if (!editing) c.dragging = nullptr;
+    if (!editing || (c.dragging && !c.dragging->opts.draggable)) c.dragging = nullptr;
     ease_toward(c.grid_t, c.dragging ? 1.f : 0.f, anim_k(14.f), 0.001f);   // also drives the menu's fade (draw_menu)
     c.snap_guides = ImVec2(-1, -1);
 
@@ -541,7 +590,8 @@ void overlays_frame() {
         ImVec2 sz = o.size_.x > 0.f ? o.size_ : ImVec2(200_dp, 60_dp);
         ImVec2 room(std::max(0.f, disp.x - sz.x), std::max(0.f, disp.y - sz.y));
         ImVec2 n = raw(o.pos), p;
-        if (n.x < 0.f && n.y < 0.f) p = o.default_pos(disp, sz);
+        if ((n.x < 0.f && n.y < 0.f) || !o.opts.draggable)   // not moved by the user (or can't be): its anchor or default
+            p = o.opts.anchor != Anchor::None ? anchored_pos(o.opts, disp, sz) : o.default_pos(disp, sz);
         else p = ImVec2(n.x / 10000.f * room.x, n.y / 10000.f * room.y);
         if (c.dragging == &o) {
             ImVec2 want = io.MousePos - c.drag_offset;
@@ -573,23 +623,53 @@ void overlays_frame() {
         }
         if (o.alpha_ < 0.01f) { o.shown_ = target[i]; continue; }
         ImVec2 p(std::round(o.shown_.x), std::round(o.shown_.y));
-        // the lifted widget draws above everything, menu included
-        ImDrawList* odl = c.dragging == &o ? ImGui::GetForegroundDrawList() : dl;
         // fade + a slight scale from the centre: the motion keeps card and content reading as one piece
         float e = ease_out(o.alpha_);
-        int vtx0 = odl->VtxBuffer.Size;
         // built-in overlays fade through the style alpha (uniformly, see style_alpha_for); others get it as `alpha`
         bool styled = o.fades_with_style();
-        if (styled) push_panel_fade(e);
-        o.size_ = o.draw(odl, p, styled ? 1.f : e);
-        if (styled) pop_fade();
-        float sc = reduced_motion() ? 1.f : 0.94f + 0.06f * e;
-        if (sc < 0.999f) scale_verts(odl, vtx0, p + o.size_ * 0.5f, sc, false);
-        bool hov = editing && !over_window && ImGui::IsMouseHoveringRect(p, p + o.size_, false);
+        bool drag_target = editing && o.opts.draggable;   // menu open: a draggable overlay is moved, not used
+        ImDrawList* odl;
+        if (o.opts.interactive) {
+            // its own borderless window exactly over it, so ImGui items in it take clicks; kept just
+            // behind the menu. While it's a drag target (or fading out) it ignores input.
+            char name[96];
+            snprintf(name, sizeof name, "##tsov_%s", o.id.c_str());
+            ImGui::SetNextWindowPos(p);
+            ImGui::SetNextWindowSize(ImVec2(std::max(o.size_.x, 1.f), std::max(o.size_.y, 1.f)));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
+            ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse;
+            if (drag_target || !raw(o.enabled)) flags |= ImGuiWindowFlags_NoInputs;
+            ImGui::Begin(name, nullptr, flags);
+            if (ImGuiWindow* menu = ImGui::FindWindowByName("##tessera")) ImGui::BringWindowToDisplayBehind(ImGui::GetCurrentWindow(), menu);
+            odl = ImGui::GetWindowDrawList();
+            odl->PushClipRectFullScreen();   // shadows reach outside the window
+            ImGui::SetCursorScreenPos(p);
+            if (styled) push_panel_fade(e);
+            o.size_ = o.draw(odl, p, styled ? 1.f : e);
+            if (styled) pop_fade();
+            odl->PopClipRect();
+            ImGui::End();
+            ImGui::PopStyleVar(3);
+        } else {
+            // the lifted widget draws above everything, menu included
+            odl = c.dragging == &o ? ImGui::GetForegroundDrawList() : dl;
+            int vtx0 = odl->VtxBuffer.Size;
+            if (styled) push_panel_fade(e);
+            o.size_ = o.draw(odl, p, styled ? 1.f : e);
+            if (styled) pop_fade();
+            float sc = reduced_motion() ? 1.f : 0.94f + 0.06f * e;   // (interactive ones don't scale: their items must stay under the mouse)
+            if (sc < 0.999f) scale_verts(odl, vtx0, p + o.size_ * 0.5f, sc, false);
+        }
+        bool hov = drag_target && !over_window && ImGui::IsMouseHoveringRect(p, p + o.size_, false);
         if (hov) hovered = &o;
-        float hl = anim(ImHashStr(o.id.c_str()), (hov || c.dragging == &o) ? 1.f : 0.f, 16.f);
-        if (hl > 0.01f) stroke_rect(odl, p - ImVec2(3_dp, 3_dp), p + o.size_ + ImVec2(3_dp, 3_dp), col(c.theme.accent, 0.8f * hl), 12_dp, 1.5_dp);
-        tip(hov && !c.dragging, &o, ui_text("ui.drag_to_move"));
+        if (o.opts.draggable) {
+            float hl = anim(ImHashStr(o.id.c_str()), (hov || c.dragging == &o) ? 1.f : 0.f, 16.f);
+            if (hl > 0.01f) stroke_rect(odl, p - ImVec2(3_dp, 3_dp), p + o.size_ + ImVec2(3_dp, 3_dp), col(c.theme.accent, 0.8f * hl), 12_dp, 1.5_dp);
+            tip(hov && !c.dragging, &o, ui_text("ui.drag_to_move"));
+        }
     }
     if (hovered && !c.dragging && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         c.dragging = hovered;

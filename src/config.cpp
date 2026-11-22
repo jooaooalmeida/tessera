@@ -130,7 +130,7 @@ std::vector<uint8_t> encode_filtered(const SettingFilter& f, bool with_defaults)
     o.push_back(0);   // crc placeholder
     size_t crc_at = o.size() - 1;
     for (Setting& s : ctx().settings) {
-        if (!f(s) || (!with_defaults && s.is_default())) continue;
+        if (s.transient || !f(s) || (!with_defaults && s.is_default())) continue;
         put_entry(o, s, s.stored());   // a value bind's temporary value is never saved
     }
     o[crc_at] = crc8(o.data() + crc_at + 1, o.size() - crc_at - 1);
@@ -197,13 +197,13 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
         }
         if (!r.ok) return fail(ui_text("ui.err_damaged"));
         entries++;
-        if (v.s && f(*v.s)) { hits++; vals.push_back(std::move(v)); }
+        if (v.s && !v.s->transient && f(*v.s)) { hits++; vals.push_back(std::move(v)); }
     }
     if (matched) *matched = hits;
     if (dry_entries) { *dry_entries = entries; return true; }
 
     std::vector<Setting*> touched;
-    for (Setting& s : ctx().settings) if (f(s)) { s.reset(); touched.push_back(&s); }
+    for (Setting& s : ctx().settings) if (!s.transient && f(s)) { s.reset(); touched.push_back(&s); }
     // which stored types each kind reads (see the format at the top)
     auto readable = [](Kind k, uint32_t t) {
         switch (k) {
@@ -459,7 +459,7 @@ bool config::rename(std::string_view from, std::string_view to) {
 std::vector<config::Info> config::list() { return list_dir(dir(), kExt); }
 
 void config::reset() {
-    for (Setting& s : ctx().settings) if (!s.local && !s.is_default()) { s.reset(); fire_changed(&s); }
+    for (Setting& s : ctx().settings) if (!s.local && !s.transient && !s.is_default()) { s.reset(); fire_changed(&s); }
 }
 
 const std::string& config::current() { return ctx().config_name; }

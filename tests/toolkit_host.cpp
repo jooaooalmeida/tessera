@@ -485,6 +485,123 @@ void toolkit_host(const ts::Options& base) {
         frame(60);
     }
 
+    // --- overlays as host UI: fixed, anchored, host-controlled, interactive --------------------
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        int skips = 0, picked = -1;
+        ImVec2 at(-1, -1), size(0, 0), tracks_min, tracks_max, pop_pos(-1, -1), pop_size;
+        auto& skip = ts::overlay::custom("skip_intro", "Skip intro", [&](ImDrawList*, ImVec2 pos, float) {
+            at = pos;
+            if (ts::ui::button("Skip intro", {.icon = TS_ICON_SKIP_FORWARD, .primary = true})) skips++;
+            ImVec2 b = ImGui::GetItemRectMax();
+            ImGui::SameLine(0.f, ts::style::dp(6));
+            if (ts::ui::icon_button("##tracks", TS_ICON_CAPTIONS, {.lit = ts::ui::popover_open("tracks"), .tooltip = "Subtitles"}))
+                ts::ui::toggle_popover("tracks");
+            tracks_min = ImGui::GetItemRectMin();
+            tracks_max = ImGui::GetItemRectMax();
+            pop_pos = ImVec2(-1, -1);
+            if (ts::ui::begin_popover("tracks", {.width = 220, .side = ts::ui::Side::Above, .align = 1.f})) {
+                pop_pos = ImGui::GetWindowPos();
+                pop_size = ImGui::GetWindowSize();
+                if (ts::ui::menu_item("Off", {.checked = picked == 0})) picked = 0;
+                if (ts::ui::menu_item("English", {.hint = "en", .checked = picked == 1})) picked = 1;
+                ts::ui::end_popover();
+            }
+            return ImVec2(tracks_max.x - pos.x, std::max(b.y, tracks_max.y) - pos.y);
+        }, {.draggable = false, .listed = false, .interactive = true, .anchor = ts::Anchor::BottomRight, .offset = {24, 96}});
+        int hud_draws = 0;
+        ImVec2 hud_at;
+        ts::overlay::custom("hud", "HUD", [&](ImDrawList* dl, ImVec2 pos, float) {   // click-through
+            hud_draws++;
+            hud_at = pos;
+            ts::draw::card(ts::Box::at(pos, ImVec2(120, 40)), 1.f, -1.f, dl);
+            return ImVec2(120, 40);
+        }, {.draggable = false, .listed = false, .anchor = ts::Anchor::TopLeft, .offset = {20, 20}});
+        ts::set_open(false);
+        frame(60);
+        CHECK(skip.visible() && !skip.opts.draggable && size.x == 0.f);
+        size = ImVec2(tracks_max.x - at.x, tracks_max.y - at.y);
+        // anchored to the bottom-right corner, the offset in from the edges
+        CHECK(near(at.x + size.x, 1280.f - ts::style::dp(24), 1.f) && near(at.y + size.y, 800.f - ts::style::dp(96), 1.f));
+        CHECK(near(hud_at.x, ts::style::dp(20)) && near(hud_at.y, ts::style::dp(20)) && hud_draws > 0);
+        // its button takes the click, and the mouse belongs to the UI over it
+        ImVec2 btn(at.x + 20.f, at.y + 10.f);
+        io.AddMousePosEvent(btn.x, btn.y);
+        frame(2);
+        CHECK(ts::wants_mouse());
+        click(btn);
+        CHECK(skips == 1);
+        // the click-through HUD never takes the mouse
+        io.AddMousePosEvent(hud_at.x + 30.f, hud_at.y + 20.f);
+        frame(2);
+        CHECK(!ts::wants_mouse());
+
+        // a popover opened from the overlay, above its button and end-aligned with it
+        click(ImVec2((tracks_min.x + tracks_max.x) * 0.5f, (tracks_min.y + tracks_max.y) * 0.5f));
+        frame(40);
+        CHECK(pop_pos.x >= 0.f && near(pop_pos.y + pop_size.y, tracks_min.y - ts::style::dp(6)) && near(pop_pos.x + pop_size.x, tracks_max.x));
+        click(ImVec2(pop_pos.x + 40.f, pop_pos.y + ts::style::dp(6) + ts::style::dp(32) + ts::style::dp(15)));
+        CHECK(picked == 1);
+        frame(40);
+        CHECK(pop_pos.x < 0.f);   // closed and faded
+
+        // resolution-independent: still in the corner at another display size
+        g_display = ImVec2(1920, 1080);
+        frame(30);
+        CHECK(near(at.x + size.x, 1920.f - ts::style::dp(24), 1.f) && near(at.y + size.y, 1080.f - ts::style::dp(96), 1.f));
+        g_display = ImVec2(1280, 800);
+        frame(30);
+
+        // with the menu open a fixed overlay doesn't move when dragged, and its controls still work
+        ImVec2 before = at;
+        ts::set_open(true);
+        frame(60);
+        io.AddMousePosEvent(btn.x, btn.y); frame();
+        io.AddMouseButtonEvent(0, true); frame();
+        for (int i = 0; i < 10; i++) { io.AddMousePosEvent(btn.x - 20.f * i, btn.y - 20.f * i); frame(); }
+        io.AddMouseButtonEvent(0, false); frame(30);
+        CHECK(near(at.x, before.x) && near(at.y, before.y));
+        click(btn);
+        CHECK(skips == 2);
+
+        // a draggable interactive overlay is a drag target while the menu is open
+        ImVec2 tools_at(-1, -1);
+        int tool_clicks = 0;
+        ts::overlay::custom("tools", "Tools", [&](ImDrawList*, ImVec2 pos, float) {
+            tools_at = pos;
+            if (ts::ui::icon_button("##pin", TS_ICON_PIN)) tool_clicks++;
+            return ImGui::GetItemRectSize();
+        }, {.listed = false, .interactive = true, .anchor = ts::Anchor::TopRight, .offset = {20, 20}});
+        frame(30);
+        ImVec2 t0 = tools_at, grab(t0.x + 10.f, t0.y + 10.f);
+        io.AddMousePosEvent(grab.x, grab.y); frame();
+        io.AddMouseButtonEvent(0, true); frame();
+        for (int i = 1; i <= 10; i++) { io.AddMousePosEvent(grab.x - 20.f * i, grab.y + 15.f * i); frame(); }
+        io.AddMouseButtonEvent(0, false); frame(40);
+        CHECK(near(tools_at.x, t0.x - 200.f, 2.f) && near(tools_at.y, t0.y + 150.f, 2.f) && tool_clicks == 0);
+        ts::set_open(false);
+        frame(60);
+        click(ImVec2(tools_at.x + 10.f, tools_at.y + 10.f));   // menu closed: it's a button again
+        CHECK(tool_clicks == 1);
+
+        // host-controlled: shown and hidden by the app, never part of a config
+        CHECK(ts::config::save("host"));
+        frame(30);
+        CHECK(!ts::config::dirty());
+        skip.set_visible(false);
+        frame(60);
+        CHECK(!skip.visible() && !ts::config::dirty());
+        at = ImVec2(-1, -1);
+        frame(2);
+        CHECK(at.x < 0.f);   // faded out: not drawn
+        skip.set_visible(true);
+        frame(60);
+        CHECK(at.x >= 0.f);
+        ts::config::reset();   // a config reset doesn't touch it either
+        frame(5);
+        CHECK(skip.visible());
+    }
+
     ts::shutdown();
     std::filesystem::remove_all(o.config_dir, ec);
     ts::init(base);

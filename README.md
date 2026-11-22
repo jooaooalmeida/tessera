@@ -48,7 +48,16 @@ To add Tessera to an existing ImGui project by dropping in one file, with no bui
   your own. Drag them while the menu is open; hold Shift to snap. Hosts choose which built-ins
   they get: `opt.watermark = false` drops the watermark, and the keybind list only appears once
   the app has a key bind (`opt.keybind_list` forces it on or off). Settings > Overlays hides
-  itself while there are no overlays.
+  itself while there are no overlays. With `ts::OverlayOpts` an overlay can also be host UI:
+  fixed in place, anchored to a screen edge or corner, shown and hidden by the app instead of
+  Settings, and interactive (buttons and popovers in a control bar or a "Skip intro" prompt).
+- **UI toolkit** (stable API) for controls of your own that look and behave like Tessera's:
+  theme colours and metrics (`ts::style`), animation that follows the user's motion settings
+  (`ts::motion`), cap-height text, icons, cards and fields (`ts::draw`, `ts::Box`), the built-in
+  controls on plain values in any ImGui window (`ts::ui::toggle`, `slider`, `combo`, `button`...),
+  anchored popovers, menus and tooltips, and `Group::control<T>` for host-drawn rows that save,
+  undo, reset and search like built-in items. `ts::needs_frame()`, `ts::wants_mouse()` and
+  `ts::wants_keyboard()` help apps that render on demand or share input with a viewport.
 - **Configs** (always present): save / load / delete / rename files, copy and paste as text,
   reset, unsaved-changes indicator. The last config loads again on start. Theme, accent, scale,
   menu key and overlay positions are per-machine and save themselves.
@@ -203,6 +212,31 @@ Other calls: `ts::notify(title, body, ts::Toast::Success)`, `ts::select("Aim")`,
 `ts::undo()` / `ts::redo()`, `ts::set_scale(1.25f)`, `ts::set_dark(false)`, `ts::set_accent(color)`,
 `ts::overlay::custom(id, name, draw_fn)`, `ts::config::save/load/export_clipboard/import_clipboard/reset`,
 `ts::theme::save/load/export_text/import_text/reset`, `Tab::badge("BETA")`.
+
+Custom controls and host UI use the toolkit (the demo's Toolkit tab is built only from it; see
+[Custom controls and overlays](docs/getting-started.md#9-custom-controls-and-overlays)):
+
+```cpp
+// a row that saves, undoes and resets like a built-in item, with a control you draw
+g.control<std::string>("video_dir", "Video folder", "", [](ts::ControlCtx& c, std::string& v) {
+    ImGui::SetCursorScreenPos(c.control.min);
+    if (!ts::ui::button("Browse", {.icon = TS_ICON_FOLDER_OPEN})) return false;
+    v = pick_folder();
+    return true;
+}).menu_item("Detect automatically", TS_ICON_WAND_SPARKLES, detect_folder);
+
+// a popover anchored to a button in your own window
+if (ts::ui::icon_button("##subs", TS_ICON_CAPTIONS, {.lit = ts::ui::popover_open("subs")})) ts::ui::toggle_popover("subs");
+if (ts::ui::begin_popover("subs", {.side = ts::ui::Side::Above, .align = 0.5f})) {
+    if (ts::ui::menu_item("English", {.hint = "en", .checked = track == 1})) track = 1;
+    ts::ui::end_popover();
+}
+
+// a fixed, clickable overlay in the bottom-right corner, shown by the app
+auto& skip = ts::overlay::custom("skip", "Skip intro", draw_skip_button,
+    {.draggable = false, .listed = false, .interactive = true, .anchor = ts::Anchor::BottomRight});
+skip.set_visible(in_intro);
+```
 
 ## Translations
 

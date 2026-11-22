@@ -66,6 +66,7 @@ struct Setting {
     bool local = false;        // per-machine (not in shared configs)
     bool theme = false;        // part of a theme file
     bool history = true;       // undoable
+    bool transient = false;    // runtime state only: never saved, loaded or reset by configs (host-controlled overlays)
     int index = 0;             // position in the store (undo shadow)
 
     Value cur, def;
@@ -246,6 +247,8 @@ struct ToastItem {
 class CustomOverlay : public Overlay {
 public:
     std::function<ImVec2(ImDrawList*, ImVec2, float)> fn;
+    bool style_fade = false;   // made with OverlayOpts: fades through the style like the built-in ones
+    bool fades_with_style() const override { return style_fade; }
     ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override { return fn ? fn(dl, p, a) : ImVec2(0, 0); }
 };
 class Watermark : public Overlay {

@@ -417,6 +417,17 @@ int main() {
         ts::tab("App").group("Keys").keybind("panic", "Panic", ImGuiKey_F6);
         frame(3);
         CHECK(!ts::ctx().keybinds_registered && !overlays_sub());
+        // a host-controlled overlay isn't listed: still no subtab, and its visibility is never saved
+        ts::OverlayOpts host_opts;
+        host_opts.listed = false;
+        auto& hosted = ts::overlay::custom("bar", "Bar", [](ImDrawList*, ImVec2, float) { return ImVec2(10, 10); }, host_opts);
+        frame(2);
+        CHECK(!overlays_sub() && hosted.visible());
+        std::vector<uint8_t> shown_blob = ts::config::encode();
+        hosted.set_visible(false);
+        CHECK(ts::config::encode() == shown_blob);                         // not written
+        CHECK(ts::config::decode(shown_blob.data(), shown_blob.size()) && !hosted.visible());   // not reset by a load
+        CHECK(!ts::ctx().by_path["overlays.bar.enabled"]->history);       // not undoable
         ts::overlay::custom("mine", "Mine", [](ImDrawList*, ImVec2, float) { return ImVec2(10, 10); });
         frame(2);
         ts::Subtab* sub = overlays_sub();
