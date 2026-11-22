@@ -133,7 +133,7 @@ CMake options: `TESSERA_BUILD_IMGUI` (use the vendored ImGui, or turn off and pr
 own `imgui` target), `TESSERA_FREETYPE`, `TESSERA_JSON`, `TESSERA_BUILD_EXAMPLES`,
 `TESSERA_EXAMPLE_SDL3`, `TESSERA_BUILD_TESTS`.
 
-Requires C++17 and Dear ImGui 1.92 or newer (master or docking). The vendored copy is the
+Requires C++20 and Dear ImGui 1.92 or newer (master or docking). The vendored copy is the
 tagged 1.93.0 release.
 
 ### Single header

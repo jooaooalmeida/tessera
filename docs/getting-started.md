@@ -8,7 +8,7 @@ GLFW + OpenGL 3 app with a small Tessera menu. Each step below points at the lin
 
 ## What you need
 
-- **C++17**: GCC 9+, Clang 9+, MSVC 2019+, or Xcode 11+.
+- **C++20**: GCC 10+, Clang 12+, MSVC 2019 16.8+ (Visual Studio 2022 or newer recommended), or Xcode 14+.
 - **Dear ImGui 1.92 or newer**, master or docking branch, compiled into your project the usual way
   (`imgui.cpp`, `imgui_draw.cpp`, `imgui_tables.cpp`, `imgui_widgets.cpp` and your backends).
   Tessera uses ImGui's internal header `imgui_internal.h`, which comes with every copy of ImGui.
@@ -315,7 +315,7 @@ example by hand, from the repository root:
 
 ```sh
 I=third_party/imgui
-clang++ -std=c++17 -O2 -DGL_SILENCE_DEPRECATION \
+clang++ -std=c++20 -O2 -DGL_SILENCE_DEPRECATION \
   -I single_include -I $I -I $I/backends -I /opt/homebrew/include \
   examples/minimal/main.cpp examples/minimal/tessera.cpp \
   $I/imgui.cpp $I/imgui_draw.cpp $I/imgui_tables.cpp $I/imgui_widgets.cpp \
@@ -329,7 +329,7 @@ clang++ -std=c++17 -O2 -DGL_SILENCE_DEPRECATION \
 
 ```sh
 I=third_party/imgui
-g++ -std=c++17 -O2 -I single_include -I $I -I $I/backends \
+g++ -std=c++20 -O2 -I single_include -I $I -I $I/backends \
   examples/minimal/main.cpp examples/minimal/tessera.cpp \
   $I/imgui.cpp $I/imgui_draw.cpp $I/imgui_tables.cpp $I/imgui_widgets.cpp \
   $I/backends/imgui_impl_glfw.cpp $I/backends/imgui_impl_opengl3.cpp \
@@ -341,7 +341,7 @@ g++ -std=c++17 -O2 -I single_include -I $I -I $I/backends \
 
 ```bat
 set I=third_party\imgui
-cl /std:c++17 /O2 /EHsc /utf-8 /I single_include /I %I% /I %I%\backends /I glfw\include ^
+cl /std:c++20 /O2 /EHsc /utf-8 /I single_include /I %I% /I %I%\backends /I glfw\include ^
   examples\minimal\main.cpp examples\minimal\tessera.cpp ^
   %I%\imgui.cpp %I%\imgui_draw.cpp %I%\imgui_tables.cpp %I%\imgui_widgets.cpp ^
   %I%\backends\imgui_impl_glfw.cpp %I%\backends\imgui_impl_opengl3.cpp ^
@@ -349,7 +349,7 @@ cl /std:c++17 /O2 /EHsc /utf-8 /I single_include /I %I% /I %I%\backends /I glfw\
 ```
 
 In **Visual Studio**, add `tessera.h` and `tessera.cpp` to the project and set
-*C/C++ > Language > C++ Language Standard* to C++17.
+*C/C++ > Language > C++ Language Standard* to C++20.
 
 ## Optional extras
 
