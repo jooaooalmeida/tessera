@@ -327,6 +327,80 @@ int main() {
         frame(10);
     }
 
+    // built-in overlays are opt-in: no watermark and no binds means no Settings > Overlays
+    {
+        auto overlays_sub = [] {
+            for (auto& s : ts::ctx().settings_tab->subs_) if (s->slug_ == "overlays") return s.get();
+            return (ts::Subtab*)nullptr;
+        };
+        std::error_code ec;
+        std::filesystem::remove_all("/tmp/tessera-smoke-ov", ec);
+        ts::Options q = o;
+        q.config_dir = "/tmp/tessera-smoke-ov";
+        q.watermark = false;
+        ts::shutdown();
+        ts::init(q);
+        auto vol = ts::tab("App").group("Audio").slider("vol", "Volume", 0, 100, 50);
+        frame(3);
+        CHECK(!overlays_sub());
+        CHECK(ts::ctx().overlays.empty());
+        CHECK(!ts::ctx().by_path.count("overlays.watermark.enabled"));
+        ts::overlay::watermark_ping([] { return 30.f; });   // harmless without the watermark
+        ts::overlay::watermark_segments([] { return std::vector<std::string>{"x"}; });
+        frame(2);
+        // a value bind made at run time brings in the keybind list (and the subtab)
+        vol.hotkey(ImGuiKey_F5, 10);
+        vol.setting()->vb->def.s.clear();   // as if the user added it from the right-click menu: saved in configs
+        frame(2);
+        CHECK(overlays_sub() && ts::ctx().keybinds_registered);
+        CHECK(ts::ctx().overlays.size() == 1);
+        ts::get<bool>("overlays.keybinds.enabled").set(true);
+        ts::get<ImVec2>("overlays.keybinds.anchor").set(ImVec2(1234, 5678));
+        CHECK(ts::config::save("ov"));
+        frame(30);   // the per-machine file saves itself
+
+        // next start: the bind only comes with the config, so the list is registered late and
+        // still gets its saved state (config) and position (per-machine)
+        ts::shutdown();
+        ts::init(q);
+        auto vol2 = ts::tab("App").group("Audio").slider("vol", "Volume", 0, 100, 50);
+        (void)vol2;
+        frame(3);
+        CHECK(ts::ctx().keybinds_registered && overlays_sub());
+        CHECK(ts::raw(ts::get<bool>("overlays.keybinds.enabled")) == true);
+        ImVec2 at = ts::raw(ts::get<ImVec2>("overlays.keybinds.anchor"));
+        CHECK(at.x == 1234 && at.y == 5678);
+        frame(3);
+        CHECK(!ts::ctx().config_dirty);
+
+        // forced off: never registered. A custom overlay of the app's own brings the subtab back
+        q.keybind_list = ts::KeybindListMode::Never;
+        ts::shutdown();
+        ts::init(q);
+        ts::tab("App").group("Keys").keybind("panic", "Panic", ImGuiKey_F6);
+        frame(3);
+        CHECK(!ts::ctx().keybinds_registered && !overlays_sub());
+        ts::overlay::custom("mine", "Mine", [](ImDrawList*, ImVec2, float) { return ImVec2(10, 10); });
+        frame(2);
+        ts::Subtab* sub = overlays_sub();
+        CHECK(sub && !sub->groups_.empty() && sub->groups_[0]->items_.size() == 1 && sub->groups_[0]->items_[0]->id == "mine");
+
+        // the default host: watermark first, the keybind list right after it, then the app's own
+        ts::shutdown();
+        ts::init(o);
+        ts::overlay::custom("mine", "Mine", [](ImDrawList*, ImVec2, float) { return ImVec2(10, 10); });
+        ts::tab("App").group("Keys").keybind("panic", "Panic", ImGuiKey_F6);
+        frame(3);
+        sub = overlays_sub();
+        CHECK(sub);
+        if (sub) {
+            auto& items = sub->groups_[0]->items_;
+            CHECK(items.size() == 4 && items[0]->id == "watermark" && items[1]->id == "keybinds" && items[2]->id == "keybinds_all" && items[3]->id == "mine");
+        }
+        CHECK(ts::ctx().overlays.size() == 3 && ts::ctx().overlays[1]->id == "keybinds");
+        std::filesystem::remove_all("/tmp/tessera-smoke-ov", ec);
+    }
+
     ts::shutdown();
     ImGui::DestroyContext();
     printf(g_fail ? "%d FAILED\n" : "smoke: all passed\n", g_fail);

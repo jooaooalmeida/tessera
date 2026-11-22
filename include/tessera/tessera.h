@@ -277,6 +277,13 @@ public:
 // ---------------------------------------------------------------------------------------------
 // Setup and frame
 // ---------------------------------------------------------------------------------------------
+// When the built-in keybind list overlay is offered in Settings > Overlays.
+enum class KeybindListMode {
+    Auto,     // once the app has a bind: a toggle's .keybind(), a Group::keybind() or a value bind / .hotkey()
+    Always,   // from the start, even with nothing bound
+    Never,    // not at all
+};
+
 struct Options {
     std::string title = "Tessera";
     std::string subtitle = TESSERA_VERSION;
@@ -295,6 +302,10 @@ struct Options {
     std::string user_status = "Free plan";
     ImTextureID avatar = ImTextureID_Invalid;   // optional profile picture (your backend's texture)
     bool start_open = true;
+    // Built-in overlays. Settings > Overlays only appears while at least one overlay exists
+    // (these, or your own overlay::graph / custom / spectators).
+    bool watermark = true;             // false: no watermark overlay, no setting, no row in Settings > Overlays
+    KeybindListMode keybind_list = KeybindListMode::Auto;
 };
 
 void init(const Options& options = Options());

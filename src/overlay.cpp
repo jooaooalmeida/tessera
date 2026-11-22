@@ -310,7 +310,28 @@ ImVec2 Graph::draw(ImDrawList* dl, ImVec2 p, float a) {
 // ---------------------------------------------------------------------------------------------
 // Registry, dragging
 // ---------------------------------------------------------------------------------------------
-static Group* overlays_group() { return &ctx().settings_tab->subtab("Overlays").group("Widgets", 0); }
+// Settings > Overlays exists only while there's an overlay to list. It's created with the first
+// one, in the place it had when init() ran (hosts may add their own Settings subtabs afterwards).
+static Subtab& overlays_subtab() {
+    Context& c = ctx();
+    Tab* t = c.settings_tab;
+    std::string slug = slugify("Overlays");
+    for (auto& s : t->subs_) if (s->slug_ == slug) return *s;
+    Subtab* active = t->subs_.empty() ? nullptr : t->subs_[(size_t)std::min(std::max(t->active_, 0), (int)t->subs_.size() - 1)].get();
+    Subtab& sub = t->subtab("Overlays");
+    int at = c.overlays_sub_at;
+    if (at >= 0 && at < (int)t->subs_.size() - 1) std::rotate(t->subs_.begin() + at, t->subs_.end() - 1, t->subs_.end());
+    for (size_t i = 0; i < t->subs_.size(); i++) if (t->subs_[i].get() == active) t->active_ = (int)i;   // keep the open subtab open
+    sub.group("Widgets", 0);
+    Group& g = sub.group("Layout", 1);
+    g.text("Open the menu and drag any widget to move it. Hold Shift while dragging to snap it to the grid.");
+    g.button("Reset positions", [] {
+        for (auto& o : ctx().overlays) o->pos.set(ImVec2(-1, -1));
+    }, TS_ICON_ROTATE_CCW);
+    return sub;
+}
+
+static Group* overlays_group() { return &overlays_subtab().group("Widgets", 0); }
 
 static void register_overlay(Overlay* o, std::string_view id, std::string_view name, bool enabled) {
     o->id = std::string(id);
@@ -331,28 +352,65 @@ static void register_overlay(Overlay* o, std::string_view id, std::string_view n
     en->owner = it;
     pos->owner = it;
     pos->role = "position";
+    if (!ctx().first_frame) apply_language();   // registered after the language was applied
+}
+
+// The keybind list sits right after the watermark (in the overlay order and in Settings), however
+// late it's registered, so it looks the same as when it was always there.
+static void register_keybind_list(bool late) {
+    Context& c = ctx();
+    if (c.keybinds_registered) return;
+    c.keybinds_registered = true;
+    size_t first_setting = c.settings.size();
+    Group* g = overlays_group();
+    size_t first_item = g->items_.size();
+    auto* kb = new KeybindList();
+    register_overlay(kb, "keybinds", "Keybind list", false);
+    Var<bool> kb_on = kb->enabled;
+    kb->show_all = g->toggle("keybinds_all", "Show inactive binds", false).local()
+        .tooltip("List every bound key, not just the ones in effect. Handy while you learn your binds.")
+        .visible_if([kb_on] { return raw(kb_on); });
+    size_t at = 0;
+    for (size_t i = 0; i < c.overlays.size(); i++) if (c.overlays[i]->id == "watermark") at = i + 1;
+    c.overlays.emplace(c.overlays.begin() + (std::ptrdiff_t)at, kb);
+    size_t item_at = 0;
+    for (size_t i = 0; i < first_item; i++) if (g->items_[i]->id == "watermark") item_at = i + 1;
+    std::rotate(g->items_.begin() + (std::ptrdiff_t)item_at, g->items_.begin() + (std::ptrdiff_t)first_item, g->items_.end());
+    if (late) {
+        std::vector<Setting*> fresh;
+        for (size_t i = first_setting; i < c.settings.size(); i++) fresh.push_back(&c.settings[i]);
+        config_load_late(fresh);
+    }
+    if (!c.first_frame) apply_language();
+}
+
+// Anything for the keybind list to show: a key slot on a toggle, a keybind row (other than the
+// menu key) or a value bind.
+static bool app_has_binds() {
+    Context& c = ctx();
+    Setting* menu = c.menu_key.setting();
+    for (Setting& s : c.settings) {
+        if (s.kind == Kind::Key && &s != menu) return true;
+        if (s.vb && !((std::string*)s.vb->ptr())->empty()) return true;
+    }
+    return false;
 }
 
 void overlays_init() {
     Context& c = ctx();
-    Subtab& sub = c.settings_tab->subtab("Overlays");
-    sub.group("Widgets", 0);
-    Group& g = sub.group("Layout", 1);
-    g.text("Open the menu and drag any widget to move it. Hold Shift while dragging to snap it to the grid.");
-    g.button("Reset positions", [] {
-        for (auto& o : ctx().overlays) o->pos.set(ImVec2(-1, -1));
-    }, TS_ICON_ROTATE_CCW);
+    c.overlays_sub_at = (int)c.settings_tab->subs_.size();
+    if (c.opt.watermark) {
+        auto* wm = new Watermark();
+        register_overlay(wm, "watermark", "Watermark", true);
+        c.overlays.emplace_back(wm);
+    }
+    if (c.opt.keybind_list == KeybindListMode::Always) register_keybind_list(false);
+}
 
-    auto* wm = new Watermark();
-    register_overlay(wm, "watermark", "Watermark", true);
-    c.overlays.emplace_back(wm);
-    auto* kb = new KeybindList();
-    register_overlay(kb, "keybinds", "Keybind list", false);
-    Var<bool> kb_on = kb->enabled;
-    kb->show_all = overlays_group()->toggle("keybinds_all", "Show inactive binds", false).local()
-        .tooltip("List every bound key, not just the ones in effect. Handy while you learn your binds.")
-        .visible_if([kb_on] { return raw(kb_on); });
-    c.overlays.emplace_back(kb);
+void overlays_poll(bool late) {
+    Context& c = ctx();
+    if (c.keybinds_registered || c.opt.keybind_list != KeybindListMode::Auto) return;
+    if (app_has_binds()) register_keybind_list(late);
 }
 
 Graph& overlay::graph(std::string_view id, std::string_view title, std::string_view unit, float mn, float mx, int n) {

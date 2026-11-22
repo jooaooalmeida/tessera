@@ -2287,7 +2287,15 @@ void render() {
     }
     g_dp = c.scale;
     c.fs = std::round(c.opt.font_size * c.scale * 2.f) * 0.5f;
-    if (c.first_frame) { c.first_frame = false; config_first_frame(); history_init(); }
+    if (c.first_frame) {
+        c.first_frame = false;
+        overlays_poll(false);   // binds declared in code: registered before saved values load
+        config_first_frame();
+        overlays_poll(true);    // binds that came with the config
+        history_init();
+    } else {
+        overlays_poll(true);
+    }
     if (!c.active_tab) c.active_tab = c.settings_tab;
     if (c.flash_t > 0.f) c.flash_t = std::max(0.f, c.flash_t - c.dt);
 
