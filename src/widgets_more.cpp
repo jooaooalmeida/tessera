@@ -160,7 +160,7 @@ void draw_curve(Item& it, float w) {
         changed = true;
     }
     if (changed) fire_changed(it.s);
-    tip(hov && !act, &it, it.tooltip.empty() ? ui("ui.curve_hint") : it.tooltip.c_str());
+    tip(hov && !act, &it, it.tooltip.empty() ? ui_text("ui.curve_hint") : it.tooltip.c_str());
     if (hov || act) ImGui::SetMouseCursor(near >= 0 || it.handle >= 0 ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
 
     // label row: the point under the cursor (or being dragged) reads out its position
@@ -306,7 +306,7 @@ void draw_list(Item& it, float w) {
     dl->AddRectFilled(la, lb, col(T().raised), 8_dp);
     dl->AddRect(la, lb, col(T().border), 8_dp);
     float empty = anim(ImGui::GetID("empty"), v.empty() ? 1.f : 0.f, 18.f);
-    if (empty > 0.01f) text_in(dl, c.body, c.fs - 1_dp, Box(la, ImVec2(lb.x, la.y + rstep + 6_dp)), col(T().faint, empty), ui("ui.list_empty"), AlignCenter);
+    if (empty > 0.01f) text_in(dl, c.body, c.fs - 1_dp, Box(la, ImVec2(lb.x, la.y + rstep + 6_dp)), col(T().faint, empty), ui_text("ui.list_empty"), AlignCenter);
 
     // targets: each row's slot, in row units, below the rows (growing or shrinking) before it
     float acc = 0.f;
@@ -422,12 +422,12 @@ void draw_list(Item& it, float w) {
     ImGui::SetCursorScreenPos(ImVec2(fa.x + 1_dp, text_top_for(c.body, c.fs, fa.y + fh * 0.5f) - 7_dp));
     ImGui::SetNextItemWidth(fw - 2_dp);
     push_text_colors(T().text, T().faint);
-    bool enter = ImGui::InputTextWithHint("##add", it.hint.empty() ? ui("ui.list_add_hint") : it.hint.c_str(), (char*)it.add_buf.c_str(), it.add_buf.capacity() + 1,
+    bool enter = ImGui::InputTextWithHint("##add", it.hint.empty() ? ui_text("ui.list_add_hint") : it.hint.c_str(), (char*)it.add_buf.c_str(), it.add_buf.capacity() + 1,
                                           ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_EnterReturnsTrue, add_cb, &it.add_buf);
     ImGui::PopStyleColor(2);
     ImGui::SetCursorScreenPos(ImVec2(fa.x + fw + 6_dp, fa.y));
     bool add = small_button("##addb", TS_ICON_PLUS, nullptr, ImVec2(bw, fh), true);
-    tip(ImGui::IsItemHovered(), &it.add_buf, ui("ui.list_add"));
+    tip(ImGui::IsItemHovered(), &it.add_buf, ui_text("ui.list_add"));
     if ((add || enter) && !it.add_buf.empty()) {
         std::string s = it.add_buf.c_str();
         if (std::find(v.begin(), v.end(), s) == v.end()) { v.push_back(s); changed = true; }

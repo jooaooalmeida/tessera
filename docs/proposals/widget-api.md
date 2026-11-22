@@ -140,7 +140,7 @@ Exactly the helpers the built-in controls use, so a host's hover fade matches a 
 ### 3. Drawing and layout: `ts::draw`, `ts::Box`
 
 `Box` moved to the public header unchanged (`at`, `w/h/size/center`, `inset`, `take_left/right/top`,
-`left/right`). The drawing helpers became `ts::draw`, each drawing into the current window's draw
+`left/right`), plus `take_bottom`, `empty` and `contains`. The drawing helpers became `ts::draw`, each drawing into the current window's draw
 list unless one is passed:
 
 ```cpp
@@ -149,14 +149,14 @@ enum class Align { Left, Center, Right };
 struct TextOpts {
     ImVec4 color = {0, 0, 0, -1};   // alpha < 0: the theme's text colour
     float alpha = 1.f;
-    TextSize size = TextSize::Body;
+    style::TextSize size = style::TextSize::Body;
     float px = 0.f;                 // explicit size in pixels (overrides size)
-    Weight weight = Weight::Regular;
+    style::Weight weight = style::Weight::Regular;
     Align align = Align::Left;
     ImDrawList* dl = nullptr;
 };
 void   text_in(const Box& b, const char* s, const TextOpts& o = {});   // cap-height centred, clipped if too long
-void   text(ImVec2 top_left, const char* s, const TextOpts& o = {}, float wrap = 0.f);
+void   text(ImVec2 p, const char* s, const TextOpts& o = {}, float wrap = 0.f);   // top-left at p (align: p is the left edge, centre or right edge)
 ImVec2 text_size(const char* s, const TextOpts& o = {}, float wrap = 0.f);
 struct IconOpts { ImVec4 color = {0, 0, 0, -1}; float alpha = 1.f; float px = 0.f; ImDrawList* dl = nullptr; };
 void   icon_in(const Box& b, const char* icon, const IconOpts& o = {});   // centred on its ink
@@ -167,9 +167,9 @@ void   field(const Box& b, float hover, float active, float rounding = -1.f, ImD
 float  badge(ImVec2 left_center, const char* text, float alpha = 1.f, ImDrawList* dl = nullptr);
 void   gradient_rect(const Box& b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1, ImDrawList* dl = nullptr);
 void   checker(const Box& b, float rounding, float cell = 5.f, ImDrawList* dl = nullptr);
-void   check_mark(ImVec2 top_left, float size, float t, ImU32 color, float thickness = 2.f, ImDrawList* dl = nullptr);
-void   arc(ImVec2 center, float r, float a0, float a1, ImU32 color, float thickness, ImDrawList* dl = nullptr);
-float  cap_height(TextSize s = TextSize::Body, Weight w = Weight::Regular);
+void   check_mark(ImVec2 top_left, float size, float t, ImVec4 color, float thickness = 2.f, ImDrawList* dl = nullptr);
+void   arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl = nullptr);
+float  cap_height(style::TextSize s = style::TextSize::Body, style::Weight w = style::Weight::Regular);
 }
 ```
 

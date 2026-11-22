@@ -62,16 +62,16 @@ static std::string describe(Setting* s, const Value& v) {
     case Kind::Curve: r = std::to_string(v.cv.points.size()) + " pts"; break;
     case Kind::List:
         for (size_t i = 0; i < v.l.size(); i++) r += (i ? ", " : "") + v.l[i];
-        if (v.l.empty()) r = ui("ui.none");
+        if (v.l.empty()) r = ui_text("ui.none");
         break;
     case Kind::Text:
         if (s->role && !strcmp(s->role, "animation")) {   // colour animation: its mode
             static const char* modes[] = {"ui.fx_static", "ui.fx_rainbow", "ui.fx_pulse", "ui.fx_gradient"};
             int m = v.s.empty() ? 0 : std::min(std::max(atoi(v.s.c_str()), 0), 3);
-            r = ui(modes[m]);
+            r = ui_text(modes[m]);
         } else if (s->role && !strcmp(s->role, "key binds")) {   // value binds: how many
             r = v.s.empty() ? "0" : std::to_string(1 + std::count(v.s.begin(), v.s.end(), ';'));
-        } else r = v.s.empty() ? ui("ui.none") : v.s;
+        } else r = v.s.empty() ? ui_text("ui.none") : v.s;
         break;
     default: r = value_to_text(v); break;
     }
@@ -96,7 +96,7 @@ static void announce(const char* verb, const HistoryEntry& e, bool backwards) {
         const Value& from = backwards ? ch.after : ch.before;
         const Value& to = backwards ? ch.before : ch.after;
         body = setting_label(s) + ": " + describe(s, from) + "  \xE2\x86\x92  " + describe(s, to);
-    } else { char b[48]; snprintf(b, sizeof b, ui("ui.n_settings"), (int)e.changes.size()); body = b; }
+    } else { char b[48]; snprintf(b, sizeof b, ui_text("ui.n_settings"), (int)e.changes.size()); body = b; }
     notify(verb, body, Toast::Info, 1.6f);
 }
 
@@ -109,7 +109,7 @@ static bool step(std::vector<HistoryEntry>& from, std::vector<HistoryEntry>& to,
     from.pop_back();
     if (backwards) for (auto it = e.changes.rbegin(); it != e.changes.rend(); ++it) { apply(c.settings[it->index], it->before); c.shadow[it->index] = it->before; }
     else for (auto& ch : e.changes) { apply(c.settings[ch.index], ch.after); c.shadow[ch.index] = ch.after; }
-    announce(backwards ? ui("ui.undone") : ui("ui.redone"), e, backwards);
+    announce(backwards ? ui_text("ui.undone") : ui_text("ui.redone"), e, backwards);
     e.time = -1.0;   // never merge into a step that came back from the other stack
     to.push_back(std::move(e));
     return true;

@@ -1,0 +1,113 @@
+// Tessera's public UI toolkit: ts::style, ts::motion, ts::draw (and, further down, ts::ui).
+// These are the helpers the menu itself draws with; the private names in internal.h and the public
+// ones here share one implementation.
+#include "internal.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <cstdio>
+
+namespace ts {
+
+static ImDrawList* dl_or(ImDrawList* dl) { return dl ? dl : ImGui::GetWindowDrawList(); }
+
+// ---------------------------------------------------------------------------------------------
+// style
+// ---------------------------------------------------------------------------------------------
+namespace style {
+const Colors& colors() { return ctx().theme; }
+ImVec4 accent(float along) { return detail::live_color(ctx().accent.setting(), along); }
+bool dark() { return raw(ctx().dark); }
+ImU32 col(const ImVec4& c, float alpha) { return ts::col(c, alpha); }
+ImU32 panel_col(const ImVec4& c, float alpha) { return ts::panel_col(c, alpha); }
+void push_fade(float f) { ts::push_fade(f); }
+void push_panel_fade(float f) { ts::push_panel_fade(f); }
+void pop_fade() { ts::pop_fade(); }
+
+float dp(float v) { return ts::dp(v); }
+float text_size(TextSize s) {
+    float fs = ctx().fs;
+    switch (s) {
+    case TextSize::Body: return fs;
+    case TextSize::Control: return fs - 0.5_dp;
+    case TextSize::Small: return fs - 1_dp;
+    case TextSize::Hint: return fs - 2_dp;
+    case TextSize::Tiny: return fs - 2.5_dp;
+    case TextSize::Title: return fs + 2_dp;
+    }
+    return fs;
+}
+ImFont* font(Weight w) { return w == Weight::Bold ? ctx().bold : ctx().body; }
+float rounding(Shape s) {
+    switch (s) {
+    case Shape::Small: return 6_dp;
+    case Shape::Control: return 8_dp;
+    case Shape::Card: return 10_dp;
+    case Shape::Window: return 12_dp;
+    }
+    return 8_dp;
+}
+Metrics metrics() { return Metrics{30_dp, 32_dp, 44_dp, 34_dp, 6_dp, 14_dp}; }
+} // namespace style
+
+// ---------------------------------------------------------------------------------------------
+// motion
+// ---------------------------------------------------------------------------------------------
+namespace motion {
+float anim(ImGuiID id, float target, float speed) { return ts::anim(id, target, speed); }
+float anim(const void* key, float target, float speed) { return ts::anim(ImHashData(&key, sizeof key, 0x70A4u), target, speed); }
+float anim(const char* str_id, float target, float speed) { return ts::anim(str_id, target, speed); }
+float factor(float speed) { return anim_k(speed); }
+float ease_out(float t) { return ts::ease_out(t); }
+float distance(float px) { return motion_px(px); }
+bool reduced() { return reduced_motion(); }
+float dt() { return ctx().dt; }
+double time() { return ctx().time; }
+} // namespace motion
+
+// ---------------------------------------------------------------------------------------------
+// draw
+// ---------------------------------------------------------------------------------------------
+namespace draw {
+static ImVec4 text_color(const ImVec4& c) { return c.w < 0.f ? ctx().theme.text : c; }
+static ImFont* text_font(const TextOpts& o) { return style::font(o.weight); }
+static float text_px(const TextOpts& o) { return o.px > 0.f ? o.px : style::text_size(o.size); }
+
+void text_in(const Box& b, const char* s, const TextOpts& o) {
+    ts::text_in(dl_or(o.dl), text_font(o), text_px(o), b, col(text_color(o.color), o.alpha), s, (ts::Align)o.align);
+}
+void text(ImVec2 p, const char* s, const TextOpts& o, float wrap) {
+    ImFont* f = text_font(o);
+    float px = text_px(o);
+    if (o.align != Align::Left && wrap <= 0.f) {   // aligned about p.x: left edge, centre or right edge
+        float w = text_w(f, px, s);
+        p.x -= o.align == Align::Center ? w * 0.5f : w;
+    }
+    add_text(dl_or(o.dl), f, px, p, col(text_color(o.color), o.alpha), s, nullptr, wrap);
+}
+ImVec2 text_size(const char* s, const TextOpts& o, float wrap) {
+    return text_font(o)->CalcTextSizeA(text_px(o), FLT_MAX, wrap, s);
+}
+float cap_height(style::TextSize s, style::Weight w) { return ts::cap_height(style::font(w), style::text_size(s)); }
+
+void icon_at(ImVec2 center, const char* icon, const IconOpts& o) {
+    icon_centered(dl_or(o.dl), center, o.px > 0.f ? o.px : ctx().fs, col(text_color(o.color), o.alpha), icon);
+}
+void icon_in(const Box& b, const char* icon, const IconOpts& o) { icon_at(b.center(), icon, o); }
+
+void card(const Box& b, float alpha, float rounding, ImDrawList* dl) { draw_card(dl_or(dl), b.min, b.max, alpha, rounding < 0.f ? 10_dp : rounding); }
+void shadow(const Box& b, float rounding, float alpha, float spread, ImDrawList* dl) { draw_shadow(dl_or(dl), b.min, b.max, rounding, alpha, spread); }
+void field(const Box& b, float hover, float active, float rounding, ImDrawList* dl) { field_frame(dl_or(dl), b.min, b.max, hover, active, rounding); }
+float badge(ImVec2 lc, const char* text, float alpha, ImDrawList* dl) { return draw_badge(dl_or(dl), lc, text, alpha); }
+void gradient_rect(const Box& b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1, ImDrawList* dl) {
+    // the corner colours fade like col() would fade them
+    c0.w *= style_alpha_for(c0);
+    c1.w *= style_alpha_for(c1);
+    ts::gradient_rect(dl_or(dl), b.min, b.max, rounding, p0, p1, c0, c1);
+}
+void checker(const Box& b, float rounding, float cell, ImDrawList* dl) { ts::checker(dl_or(dl), b.min, b.max, rounding, cell); }
+void check_mark(ImVec2 a, float size, float t, ImVec4 color, float thickness, ImDrawList* dl) { draw_check(dl_or(dl), a, size, t, col(color), thickness); }
+void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl) { ts::arc(dl_or(dl), center, r, a0, a1, col(color), thickness); }
+} // namespace draw
+
+} // namespace ts

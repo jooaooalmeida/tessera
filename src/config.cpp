@@ -166,11 +166,11 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
     auto fail = [&](const char* m) { if (error) *error = m; return false; };
     Reader r{data, data + size};
     uint64_t version = r.varint();
-    if (!r.ok || size < 2) return fail(ui("ui.err_not_config"));
-    if (version > kFormatVersion) return fail(ui("ui.err_newer"));
-    if (version < 1) return fail(ui("ui.err_not_config"));
+    if (!r.ok || size < 2) return fail(ui_text("ui.err_not_config"));
+    if (version > kFormatVersion) return fail(ui_text("ui.err_newer"));
+    if (version < 1) return fail(ui_text("ui.err_not_config"));
     uint8_t crc = r.u8();
-    if (crc8(r.p, (size_t)(r.e - r.p)) != crc) return fail(ui("ui.err_damaged"));
+    if (crc8(r.p, (size_t)(r.e - r.p)) != crc) return fail(ui_text("ui.err_damaged"));
 
     // parse fully before touching any value, so a bad config never half-applies
     struct Val { Setting* s; uint32_t type; double num = 0; uint64_t raw = 0; uint32_t u = 0; uint64_t key = 0; float f = 0; ImVec2 v; std::string t; };
@@ -195,7 +195,7 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
             break;
         }
         }
-        if (!r.ok) return fail(ui("ui.err_damaged"));
+        if (!r.ok) return fail(ui_text("ui.err_damaged"));
         entries++;
         if (v.s && f(*v.s)) { hits++; vals.push_back(std::move(v)); }
     }
@@ -385,7 +385,7 @@ std::string config::export_text() { return to_text(encode(false)); }
 
 bool config::import_text(std::string_view text, std::string* error) {
     std::vector<uint8_t> b;
-    if (!from_text(text, b)) { if (error) *error = ui("ui.clipboard_no_config"); return false; }
+    if (!from_text(text, b)) { if (error) *error = ui_text("ui.clipboard_no_config"); return false; }
     return decode(b.data(), b.size(), error, false);
 }
 
@@ -393,29 +393,29 @@ void config::export_clipboard() {
     std::string t = export_text();
     ImGui::SetClipboardText(t.c_str());
     char body[96];
-    snprintf(body, sizeof body, ui("ui.config_copied_body"), t.size());
-    notify(ui("ui.config_copied"), body, Toast::Success);
+    snprintf(body, sizeof body, ui_text("ui.config_copied_body"), t.size());
+    notify(ui_text("ui.config_copied"), body, Toast::Success);
 }
 
 bool config::import_clipboard() {
     const char* clip = ImGui::GetClipboardText();
     std::string err;
     if (!clip || !import_text(clip, &err)) {
-        notify(ui("ui.import_failed"), err.empty() ? ui("ui.clipboard_empty") : err, Toast::Error);
+        notify(ui_text("ui.import_failed"), err.empty() ? ui_text("ui.clipboard_empty") : err, Toast::Error);
         return false;
     }
     ctx().config_dirty = true;
-    notify(ui("ui.config_imported"), ui("ui.config_imported_body"), Toast::Success);
+    notify(ui_text("ui.config_imported"), ui_text("ui.config_imported_body"), Toast::Success);
     return true;
 }
 
 bool config::save(std::string_view name) {
     std::string n = clean_name(name);
-    if (n.empty()) { notify(ui("ui.cant_save"), ui("ui.cant_save_body"), Toast::Warning); return false; }
-    if (!write_file(dir() / (n + kExt), encode(false))) { notify(ui("ui.save_failed"), dir().string(), Toast::Error); return false; }
+    if (n.empty()) { notify(ui_text("ui.cant_save"), ui_text("ui.cant_save_body"), Toast::Warning); return false; }
+    if (!write_file(dir() / (n + kExt), encode(false))) { notify(ui_text("ui.save_failed"), dir().string(), Toast::Error); return false; }
     ctx().config_name = n;
     snapshot();
-    notify(ui("ui.config_saved"), n, Toast::Success, 2.5f);
+    notify(ui_text("ui.config_saved"), n, Toast::Success, 2.5f);
     return true;
 }
 
@@ -423,11 +423,11 @@ static bool load_config(std::string_view name, bool quiet) {
     std::string n = clean_name(name);
     std::vector<uint8_t> b;
     std::string err;
-    if (!read_file(dir() / (n + kExt), b)) { notify(ui("ui.load_failed"), n, Toast::Error); return false; }
-    if (!config::decode(b.data(), b.size(), &err, false)) { notify(ui("ui.load_failed"), err.empty() ? n : err, Toast::Error); return false; }
+    if (!read_file(dir() / (n + kExt), b)) { notify(ui_text("ui.load_failed"), n, Toast::Error); return false; }
+    if (!config::decode(b.data(), b.size(), &err, false)) { notify(ui_text("ui.load_failed"), err.empty() ? n : err, Toast::Error); return false; }
     ctx().config_name = n;
     snapshot();
-    if (!quiet) notify(ui("ui.config_loaded"), n, Toast::Success, 2.5f);
+    if (!quiet) notify(ui_text("ui.config_loaded"), n, Toast::Success, 2.5f);
     return true;
 }
 
@@ -439,7 +439,7 @@ bool config::remove(std::string_view name) {
     bool ok = fs::remove(dir() / (n + kExt), ec);
     if (ok && ctx().config_name == n) ctx().config_name.clear();
     ctx().files_epoch++;
-    if (ok) notify(ui("ui.config_deleted"), n, Toast::Info, 2.5f);
+    if (ok) notify(ui_text("ui.config_deleted"), n, Toast::Info, 2.5f);
     return ok;
 }
 
@@ -474,19 +474,19 @@ std::string theme::export_text() { return config::to_text(encode_filtered(is_the
 
 bool theme::import_text(std::string_view text, std::string* error) {
     std::vector<uint8_t> b;
-    if (!config::from_text(text, b)) { if (error) *error = ui("ui.clipboard_no_theme"); return false; }
+    if (!config::from_text(text, b)) { if (error) *error = ui_text("ui.clipboard_no_theme"); return false; }
     int matched = 0, entries = 0;
     if (!decode_filtered(b.data(), b.size(), error, is_theme, &matched, &entries)) return false;
-    if (entries > 0 && matched == 0) { if (error) *error = ui("ui.clipboard_no_theme"); return false; }
+    if (entries > 0 && matched == 0) { if (error) *error = ui_text("ui.clipboard_no_theme"); return false; }
     return decode_filtered(b.data(), b.size(), error, is_theme);
 }
 
 bool theme::save(std::string_view name) {
     std::string n = clean_name(name);
-    if (n.empty()) { notify(ui("ui.cant_save"), ui("ui.cant_save_body"), Toast::Warning); return false; }
-    if (!write_file(theme_dir() / (n + kThemeExt), encode_filtered(is_theme))) { notify(ui("ui.save_failed"), theme_dir().string(), Toast::Error); return false; }
+    if (n.empty()) { notify(ui_text("ui.cant_save"), ui_text("ui.cant_save_body"), Toast::Warning); return false; }
+    if (!write_file(theme_dir() / (n + kThemeExt), encode_filtered(is_theme))) { notify(ui_text("ui.save_failed"), theme_dir().string(), Toast::Error); return false; }
     ctx().files_epoch++;
-    notify(ui("ui.theme_saved"), n, Toast::Success, 2.5f);
+    notify(ui_text("ui.theme_saved"), n, Toast::Success, 2.5f);
     return true;
 }
 
@@ -495,10 +495,10 @@ bool theme::load(std::string_view name) {
     std::vector<uint8_t> b;
     std::string err;
     if (!read_file(theme_dir() / (n + kThemeExt), b) || !decode_filtered(b.data(), b.size(), &err, is_theme)) {
-        notify(ui("ui.load_failed"), err.empty() ? n : err, Toast::Error);
+        notify(ui_text("ui.load_failed"), err.empty() ? n : err, Toast::Error);
         return false;
     }
-    notify(ui("ui.theme_loaded"), n, Toast::Success, 2.5f);
+    notify(ui_text("ui.theme_loaded"), n, Toast::Success, 2.5f);
     return true;
 }
 
@@ -507,7 +507,7 @@ bool theme::remove(std::string_view name) {
     std::string n = clean_name(name);
     bool ok = fs::remove(theme_dir() / (n + kThemeExt), ec);
     ctx().files_epoch++;
-    if (ok) notify(ui("ui.theme_deleted"), n, Toast::Info, 2.5f);
+    if (ok) notify(ui_text("ui.theme_deleted"), n, Toast::Info, 2.5f);
     return ok;
 }
 
@@ -555,10 +555,10 @@ static std::string ago(int64_t t) {
     int64_t now = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now().time_since_epoch()).count();
     int64_t d = std::max<int64_t>(0, now - t);
     char b[48];
-    if (d < 60) return ui("ui.just_now");
-    if (d < 3600) snprintf(b, sizeof b, ui("ui.minutes_ago"), (long long)(d / 60));
-    else if (d < 86400) snprintf(b, sizeof b, ui("ui.hours_ago"), (long long)(d / 3600));
-    else snprintf(b, sizeof b, ui("ui.days_ago"), (long long)(d / 86400));
+    if (d < 60) return ui_text("ui.just_now");
+    if (d < 3600) snprintf(b, sizeof b, ui_text("ui.minutes_ago"), (long long)(d / 60));
+    else if (d < 86400) snprintf(b, sizeof b, ui_text("ui.hours_ago"), (long long)(d / 3600));
+    else snprintf(b, sizeof b, ui_text("ui.days_ago"), (long long)(d / 86400));
     return b;
 }
 
@@ -600,7 +600,7 @@ static int file_list(const char* id, std::vector<config::Info>& list, int& selec
         Box lines = Box::at(ra + ImVec2(36_dp, 5_dp), ImVec2(rw - 60_dp, 30_dp));
         text_in(cdl, c.body, c.fs - 0.5_dp, lines.take_top(16_dp, 1_dp), col(mix(t.text, t.accent_text, rs)), info.name.c_str());
         char meta[96];
-        snprintf(meta, sizeof meta, ui("ui.file_meta"), ago(info.modified).c_str(), info.bytes);
+        snprintf(meta, sizeof meta, ui_text("ui.file_meta"), ago(info.modified).c_str(), info.bytes);
         text_in(cdl, c.body, c.fs - 2.5_dp, lines, col(t.faint), meta);
         if (is_loaded && dirty) cdl->AddCircleFilled(ImVec2(ra.x + rw - 14_dp, ra.y + row * 0.5f), 3_dp, col(t.warning));
         if (dbl) dbl_index = i;
@@ -616,7 +616,7 @@ static int file_list(const char* id, std::vector<config::Info>& list, int& selec
 static void config_list_ui(float w) {
     Context& c = ctx();
     if (c.config_rescan.due(c.files_epoch)) c.config_list = config::list();
-    int dbl = file_list("##cfgs", c.config_list, c.config_selected, c.config_name, c.config_dirty, w, 6, ui("ui.no_configs"), TS_ICON_FILE);
+    int dbl = file_list("##cfgs", c.config_list, c.config_selected, c.config_name, c.config_dirty, w, 6, ui_text("ui.no_configs"), TS_ICON_FILE);
     if (dbl >= 0) config::load(c.config_list[dbl].name);
 }
 
@@ -650,7 +650,7 @@ static bool name_row(const char* id, std::string& name, const char* hint, const 
 
 static void new_config_ui(float w) {
     Context& c = ctx();
-    if (name_row("##newname", c.new_config_name, ui("ui.new_config_hint"), ui("ui.create"), w)) {
+    if (name_row("##newname", c.new_config_name, ui_text("ui.new_config_hint"), ui_text("ui.create"), w)) {
         if (config::save(c.new_config_name)) { c.new_config_name.clear(); c.config_selected = 0; }
     }
 }
@@ -665,22 +665,22 @@ static void actions_ui(float w) {
     ImVec2 p = ImGui::GetCursorScreenPos();
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const char* target = has_sel ? sel.c_str() : ui("ui.select_config");
+    const char* target = has_sel ? sel.c_str() : ui_text("ui.select_config");
     Box sel_lines = Box::at(p, ImVec2(w, 36_dp));
-    text_in(dl, c.body, c.fs - 1_dp, sel_lines.take_top(16_dp, 2_dp), col(t.faint), ui("ui.selected"));
+    text_in(dl, c.body, c.fs - 1_dp, sel_lines.take_top(16_dp, 2_dp), col(t.faint), ui_text("ui.selected"));
     text_in(dl, c.bold, c.fs, sel_lines, col(has_sel ? t.text : t.faint), target);
     p.y += 46_dp;
 
     if (!has_sel) ImGui::BeginDisabled();
     ImGui::SetCursorScreenPos(p);
-    if (small_button("##load", TS_ICON_FOLDER_OPEN, ui("ui.load"), ImVec2(half, h), true)) config::load(sel);
+    if (small_button("##load", TS_ICON_FOLDER_OPEN, ui_text("ui.load"), ImVec2(half, h), true)) config::load(sel);
     ImGui::SetCursorScreenPos(p + ImVec2(half + gap, 0));
-    if (small_button("##save", TS_ICON_SAVE, ui("ui.save"), ImVec2(half, h))) config::save(sel);
+    if (small_button("##save", TS_ICON_SAVE, ui_text("ui.save"), ImVec2(half, h))) config::save(sel);
     p.y += h + gap;
     c.delete_armed = std::max(0.f, c.delete_armed - c.dt);
     bool armed = c.delete_armed > 0.f;
     ImGui::SetCursorScreenPos(p);
-    if (small_button("##del", TS_ICON_TRASH_2, armed ? ui("ui.confirm_delete") : ui("ui.delete"), ImVec2(w, h), false, armed)) {
+    if (small_button("##del", TS_ICON_TRASH_2, armed ? ui_text("ui.confirm_delete") : ui_text("ui.delete"), ImVec2(w, h), false, armed)) {
         if (armed) { config::remove(sel); c.config_selected = -1; c.delete_armed = 0.f; }
         else c.delete_armed = 3.f;
     }
@@ -690,14 +690,14 @@ static void actions_ui(float w) {
     dl->AddLine(ImVec2(p.x, p.y - 4_dp), ImVec2(p.x + w, p.y - 4_dp), col(t.border));
     p.y += 6_dp;
     ImGui::SetCursorScreenPos(p);
-    if (small_button("##exp", TS_ICON_CLIPBOARD_COPY, ui("ui.copy"), ImVec2(half, h))) config::export_clipboard();
-    tip(ImGui::IsItemHovered(), "##exp", ui("ui.copy_config_hint"));
+    if (small_button("##exp", TS_ICON_CLIPBOARD_COPY, ui_text("ui.copy"), ImVec2(half, h))) config::export_clipboard();
+    tip(ImGui::IsItemHovered(), "##exp", ui_text("ui.copy_config_hint"));
     ImGui::SetCursorScreenPos(p + ImVec2(half + gap, 0));
-    if (small_button("##imp", TS_ICON_CLIPBOARD_PASTE, ui("ui.paste"), ImVec2(half, h))) config::import_clipboard();
-    tip(ImGui::IsItemHovered(), "##imp", ui("ui.paste_config_hint"));
+    if (small_button("##imp", TS_ICON_CLIPBOARD_PASTE, ui_text("ui.paste"), ImVec2(half, h))) config::import_clipboard();
+    tip(ImGui::IsItemHovered(), "##imp", ui_text("ui.paste_config_hint"));
     p.y += h + gap;
     ImGui::SetCursorScreenPos(p);
-    if (small_button("##reset", TS_ICON_ROTATE_CCW, ui("ui.reset_all"), ImVec2(w, h))) { config::reset(); notify(ui("ui.settings_reset"), ui("ui.settings_reset_body")); }
+    if (small_button("##reset", TS_ICON_ROTATE_CCW, ui_text("ui.reset_all"), ImVec2(w, h))) { config::reset(); notify(ui_text("ui.settings_reset"), ui_text("ui.settings_reset_body")); }
     p.y += h;
     ImGui::SetCursorScreenPos(p - ImVec2(0, 1));
     ImGui::Dummy(ImVec2(w, 1));
@@ -781,7 +781,7 @@ static void presets_ui(float w) {
         dl->AddCircleFilled(ImVec2(a.x + cw * 0.12f, a.y + 12_dp), 4_dp, col(acc));
         stroke_rect(dl, a - ImVec2(st * 2_dp, st * 2_dp), b + ImVec2(st * 2_dp, st * 2_dp), col(mix(mix(th.border, th.faint, hv), th.accent, st)), 8_dp + st * 2_dp, 1_dp + st * 0.5_dp);
         Box lb = Box::at(ImVec2(a.x, b.y + 4_dp), ImVec2(cw, lh - 4_dp));
-        text_in(dl, c.body, c.fs - 1_dp, lb, col(mix(mix(th.muted, th.text, hv), th.text, st)), ui(pr.key), AlignCenter);
+        text_in(dl, c.body, c.fs - 1_dp, lb, col(mix(mix(th.muted, th.text, hv), th.text, st)), ui_text(pr.key), AlignCenter);
     }
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, rows * (ph + lh) + (rows - 1) * gap));
@@ -806,7 +806,7 @@ static void accent_presets_ui(float w) {
         if (ImGui::InvisibleButton("##acc", ImVec2(d, d))) c.accent.set(colors[i]);
         bool hov = ImGui::IsItemHovered();
         float h = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 20.f);
-        tip(hov, &colors[i], ui(names[i]));
+        tip(hov, &colors[i], ui_text(names[i]));
         ImGui::PopID();
         bool sel = ImGui::ColorConvertFloat4ToU32(colors[i]) == cur;
         if (sel) dl->AddCircle(cc, d * 0.5f + 1_dp, col(colors[i]), 0, 2_dp);
@@ -819,10 +819,10 @@ static void accent_presets_ui(float w) {
 static void theme_files_ui(float w) {
     Context& c = ctx();
     if (c.theme_rescan.due(c.files_epoch)) c.theme_list = theme::list();
-    int dbl = file_list("##themes", c.theme_list, c.theme_selected, std::string(), false, w, 4, ui("ui.no_themes"), TS_ICON_PALETTE);
+    int dbl = file_list("##themes", c.theme_list, c.theme_selected, std::string(), false, w, 4, ui_text("ui.no_themes"), TS_ICON_PALETTE);
     if (dbl >= 0) theme::load(c.theme_list[dbl].name);
     ImGui::Dummy(ImVec2(1, 2_dp));
-    if (name_row("##newtheme", c.new_theme_name, ui("ui.new_theme_hint"), ui("ui.save"), w)) {
+    if (name_row("##newtheme", c.new_theme_name, ui_text("ui.new_theme_hint"), ui_text("ui.save"), w)) {
         if (theme::save(c.new_theme_name)) { c.new_theme_name.clear(); c.theme_selected = 0; }
     }
     ImGui::Dummy(ImVec2(1, 2_dp));
@@ -831,32 +831,32 @@ static void theme_files_ui(float w) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool has_sel = c.theme_selected >= 0 && c.theme_selected < (int)c.theme_list.size();
     if (!has_sel) ImGui::BeginDisabled();
-    if (small_button("##tload", TS_ICON_FOLDER_OPEN, ui("ui.load"), ImVec2(third, h))) theme::load(c.theme_list[c.theme_selected].name);
+    if (small_button("##tload", TS_ICON_FOLDER_OPEN, ui_text("ui.load"), ImVec2(third, h))) theme::load(c.theme_list[c.theme_selected].name);
     ImGui::SetCursorScreenPos(p + ImVec2(third + gap, 0));
     c.theme_delete_armed = std::max(0.f, c.theme_delete_armed - c.dt);
     bool armed = c.theme_delete_armed > 0.f;
-    if (small_button("##tdel", TS_ICON_TRASH_2, armed ? ui("ui.confirm_delete") : ui("ui.delete"), ImVec2(third, h), false, armed)) {
+    if (small_button("##tdel", TS_ICON_TRASH_2, armed ? ui_text("ui.confirm_delete") : ui_text("ui.delete"), ImVec2(third, h), false, armed)) {
         if (armed) { theme::remove(c.theme_list[c.theme_selected].name); c.theme_selected = -1; c.theme_delete_armed = 0.f; }
         else c.theme_delete_armed = 3.f;
     }
     if (!has_sel) ImGui::EndDisabled();
     ImGui::SetCursorScreenPos(p + ImVec2((third + gap) * 2.f, 0));
-    if (small_button("##treset", TS_ICON_ROTATE_CCW, ui("ui.reset"), ImVec2(w - (third + gap) * 2.f, h))) theme::reset();
-    tip(ImGui::IsItemHovered(), "##treset", ui("ui.reset_theme_hint"));
+    if (small_button("##treset", TS_ICON_ROTATE_CCW, ui_text("ui.reset"), ImVec2(w - (third + gap) * 2.f, h))) theme::reset();
+    tip(ImGui::IsItemHovered(), "##treset", ui_text("ui.reset_theme_hint"));
     p.y += h + gap;
     float half = (w - gap) * 0.5f;
     ImGui::SetCursorScreenPos(p);
-    if (small_button("##tcopy", TS_ICON_CLIPBOARD_COPY, ui("ui.copy"), ImVec2(half, h))) {
+    if (small_button("##tcopy", TS_ICON_CLIPBOARD_COPY, ui_text("ui.copy"), ImVec2(half, h))) {
         std::string t = theme::export_text();
         ImGui::SetClipboardText(t.c_str());
-        notify(ui("ui.theme_copied"), ui("ui.theme_copied_body"), Toast::Success, 2.5f);
+        notify(ui_text("ui.theme_copied"), ui_text("ui.theme_copied_body"), Toast::Success, 2.5f);
     }
     ImGui::SetCursorScreenPos(p + ImVec2(half + gap, 0));
-    if (small_button("##tpaste", TS_ICON_CLIPBOARD_PASTE, ui("ui.paste"), ImVec2(half, h))) {
+    if (small_button("##tpaste", TS_ICON_CLIPBOARD_PASTE, ui_text("ui.paste"), ImVec2(half, h))) {
         std::string err;
         const char* clip = ImGui::GetClipboardText();
-        if (clip && theme::import_text(clip, &err)) notify(ui("ui.theme_applied"), "", Toast::Success, 2.5f);
-        else notify(ui("ui.import_failed"), err.empty() ? ui("ui.clipboard_no_theme") : err, Toast::Error);
+        if (clip && theme::import_text(clip, &err)) notify(ui_text("ui.theme_applied"), "", Toast::Success, 2.5f);
+        else notify(ui_text("ui.import_failed"), err.empty() ? ui_text("ui.clipboard_no_theme") : err, Toast::Error);
     }
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, h));
@@ -901,8 +901,8 @@ static void apply_language_setting() {
     if (v.empty()) { reset_language(); return; }
     std::string err;
     std::string path = (fs::path(c.opt.language_dir) / v).string();
-    if (!load_language(path.c_str(), &err)) notify(ui("ui.language_failed"), err, Toast::Error, 5.f);
-    else if (!c.first_frame && ImGui::GetFrameCount() > 1) notify(language_display_name(path), ui("ui.language_loaded"), Toast::Success, 2.f);
+    if (!load_language(path.c_str(), &err)) notify(ui_text("ui.language_failed"), err, Toast::Error, 5.f);
+    else if (!c.first_frame && ImGui::GetFrameCount() > 1) notify(language_display_name(path), ui_text("ui.language_loaded"), Toast::Success, 2.f);
 }
 
 void build_settings_tab() {

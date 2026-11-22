@@ -50,6 +50,7 @@ endif()
 # --- Tessera ----------------------------------------------------------------------------------
 add_library(tessera STATIC
     src/core.cpp
+    src/toolkit.cpp
     src/widgets.cpp
     src/widgets_more.cpp
     src/binds.cpp
@@ -88,7 +89,7 @@ if(TESSERA_BUILD_TESTS)
             COMMENT "Amalgamating single_include/tessera.h")
         add_custom_target(tessera_single_header DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/single_include/tessera.h)
     endif()
-    add_executable(tessera_smoke tests/smoke_test.cpp)
+    add_executable(tessera_smoke tests/smoke_test.cpp tests/toolkit_host.cpp)
     target_link_libraries(tessera_smoke PRIVATE imgui)
     target_include_directories(tessera_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/single_include)
     if(TARGET tessera_single_header)

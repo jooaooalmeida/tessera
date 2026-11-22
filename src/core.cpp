@@ -1370,7 +1370,7 @@ void tips_frame() {
     ImVec2 ts = c.body->CalcTextSizeA(fs, FLT_MAX, wrap, c.tip_text.c_str());
     ImVec2 size(std::ceil(ts.x) + 20_dp, std::ceil(ts.y) + 14_dp);
     ImVec2 m = ImGui::GetIO().MousePos, disp = ImGui::GetIO().DisplaySize;
-    ImVec2 p(m.x + 12_dp, m.y + 20_dp + motion((1.f - a) * 4_dp));
+    ImVec2 p(m.x + 12_dp, m.y + 20_dp + motion_px((1.f - a) * 4_dp));
     if (p.x + size.x > disp.x - 8_dp) p.x = disp.x - 8_dp - size.x;
     if (p.y + size.y > disp.y - 8_dp) p.y = m.y - 10_dp - size.y;
     p = ImVec2(std::floor(p.x), std::floor(p.y));
@@ -1406,20 +1406,20 @@ static void scope_menu(const char* popup_id, ImVec2 at, const std::function<void
     const float rw = 212_dp;
     char hint[32];
     snprintf(hint, sizeof hint, "%d", modified);
-    if (menu_row("##sreset", TS_ICON_ROTATE_CCW, ui(k.reset), modified ? hint : nullptr, modified > 0, rw)) {
+    if (menu_row("##sreset", TS_ICON_ROTATE_CCW, ui_text(k.reset), modified ? hint : nullptr, modified > 0, rw)) {
         for (Setting* s : ss) if (!s->is_default()) { s->reset(); fire_changed(s); }
         popup_close_current();
     }
-    if (menu_row("##scopy", TS_ICON_COPY, ui(k.copy), nullptr, true, rw)) {
+    if (menu_row("##scopy", TS_ICON_COPY, ui_text(k.copy), nullptr, true, rw)) {
         // defaults included: the copy says exactly which settings it covers
         std::string text = config::to_text(encode_filtered(in_scope, true));
         ImGui::SetClipboardText(text.c_str());
         char body[96];
-        snprintf(body, sizeof body, ui("ui.group_copied_body"), modified, (int)text.size());
-        notify(ui(k.copied), body, Toast::Success, 2.5f);
+        snprintf(body, sizeof body, ui_text("ui.group_copied_body"), modified, (int)text.size());
+        notify(ui_text(k.copied), body, Toast::Success, 2.5f);
         popup_close_current();
     }
-    if (menu_row("##spaste", TS_ICON_CLIPBOARD_PASTE, ui(k.paste), nullptr, true, rw)) {
+    if (menu_row("##spaste", TS_ICON_CLIPBOARD_PASTE, ui_text(k.paste), nullptr, true, rw)) {
         const char* clip = ImGui::GetClipboardText();
         std::vector<uint8_t> blob;
         std::string err;
@@ -1428,12 +1428,12 @@ static void scope_menu(const char* popup_id, ImVec2 at, const std::function<void
         // tab (or a tab's on one of its subtabs) leaves everything else alone
         std::vector<Setting*> hit;
         auto in_both = [&](Setting& s) { if (!in_scope(s)) return false; hit.push_back(&s); return true; };
-        if (!clip || !config::from_text(clip, blob)) notify(ui("ui.paste_failed"), ui("ui.clipboard_no_settings"), Toast::Warning, 3.f);
-        else if (!decode_filtered(blob.data(), blob.size(), &err, in_both, &matched, &entries)) notify(ui("ui.paste_failed"), err, Toast::Error, 3.f);
-        else if (entries > 0 && matched == 0) notify(ui("ui.paste_failed"), ui(k.other), Toast::Warning, 3.f);
+        if (!clip || !config::from_text(clip, blob)) notify(ui_text("ui.paste_failed"), ui_text("ui.clipboard_no_settings"), Toast::Warning, 3.f);
+        else if (!decode_filtered(blob.data(), blob.size(), &err, in_both, &matched, &entries)) notify(ui_text("ui.paste_failed"), err, Toast::Error, 3.f);
+        else if (entries > 0 && matched == 0) notify(ui_text("ui.paste_failed"), ui_text(k.other), Toast::Warning, 3.f);
         else {
             decode_filtered(blob.data(), blob.size(), nullptr, [&hit](Setting& s) { return std::find(hit.begin(), hit.end(), &s) != hit.end(); });
-            notify(ui(k.pasted), name, Toast::Success, 2.5f);
+            notify(ui_text(k.pasted), name, Toast::Success, 2.5f);
         }
         popup_close_current();
     }
@@ -1502,7 +1502,7 @@ static void header_switch(ImDrawList* dl, Setting* s, ImVec2 p) {
     bool hov = ImGui::IsItemHovered();
     float on = anim(ImGui::GetID("on"), v ? 1.f : 0.f, 16.f);
     float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
-    tip(hov, s, v ? ui("ui.group_turn_off") : ui("ui.group_turn_on"));
+    tip(hov, s, v ? ui_text("ui.group_turn_off") : ui_text("ui.group_turn_on"));
     ImGui::PopID();
     ImVec4 off = raw(c.dark) ? mix(t.hover, t.faint, hv * 0.35f) : mix(ImVec4(0.82f, 0.84f, 0.87f, 1.f), ImVec4(0.74f, 0.76f, 0.80f, 1.f), hv);
     dl->AddRectFilled(p, p + ImVec2(w, h), col(mix(off, t.accent, on)), h * 0.5f);
@@ -1543,7 +1543,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
             }
             bool hov = ImGui::IsItemHovered();
             float ha = anim(ImGui::GetID("ha"), hov ? 1.f : 0.f, 18.f);
-            tip(hov, card.jump_tab, ui("ui.open_page"));
+            tip(hov, card.jump_tab, ui_text("ui.open_page"));
             ImGui::PopID();
             ImGui::PopID();
             Box r = row;
@@ -1568,7 +1568,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
             ImVec2& menu_at = c.group_menu_at;
             if (ImGui::InvisibleButton("##gm", mb.size())) { popup_toggle("##gmenu"); menu_at = ImVec2(mb.max.x - 224_dp, mb.max.y + 6_dp); }
             bool mhov = ImGui::IsItemHovered();
-            tip(mhov, g, ui("ui.group_menu"));
+            tip(mhov, g, ui_text("ui.group_menu"));
             // right-click anywhere on the header opens it too
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(pos.x, pos.y), ImVec2(pos.x + w, row.max.y + 4_dp))) {
                 popup_open("##gmenu", false);
@@ -1701,11 +1701,11 @@ static void draw_content(float w) {
             ImDrawList* dl = ImGui::GetWindowDrawList();
             ImVec2 p = ImGui::GetCursorScreenPos();
             char msg[160];
-            snprintf(msg, sizeof msg, ui("ui.no_results"), c.search);
+            snprintf(msg, sizeof msg, ui_text("ui.no_results"), c.search);
             dl->AddCircleFilled(ImVec2(p.x + w * 0.5f, p.y + 112_dp), 28_dp, col(t.raised));
             icon_centered(dl, ImVec2(p.x + w * 0.5f, p.y + 112_dp), 24_dp, col(t.faint), TS_ICON_SEARCH_X);
             text_in(dl, c.bold, c.fs, Box::at(ImVec2(p.x, p.y + 152_dp), ImVec2(w, 18_dp)), col(t.text), msg, AlignCenter);
-            text_in(dl, c.body, c.fs - 1_dp, Box::at(ImVec2(p.x, p.y + 174_dp), ImVec2(w, 16_dp)), col(t.muted), ui("ui.no_results_hint"), AlignCenter);
+            text_in(dl, c.body, c.fs - 1_dp, Box::at(ImVec2(p.x, p.y + 174_dp), ImVec2(w, 16_dp)), col(t.muted), ui_text("ui.no_results_hint"), AlignCenter);
             ImGui::Dummy(ImVec2(w, 210_dp));
             return;
         }
@@ -1802,7 +1802,7 @@ static void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw) {
             dl->AddCircleFilled(ImVec2(icx + 9_dp, ry + row_h * 0.5f - 9_dp), 3_dp, col(t.accent, 1.f - label_a));
         }
         if (c.sidebar_t > 0.5f) tip(hov, tab, tab->label_.c_str());
-        else if (tab == c.settings_tab && c.config_dirty) tip(hov, tab, ui("ui.unsaved_changes"));
+        else if (tab == c.settings_tab && c.config_dirty) tip(hov, tab, ui_text("ui.unsaved_changes"));
         ImGui::PopID();
     };
 
@@ -1865,7 +1865,7 @@ static void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw) {
     dl->AddRectFilled(bp, bp + ImVec2(btn, btn), col(t.hover, h * 0.6f), 8_dp);
     icon_centered(dl, bp + ImVec2(btn * 0.5f, btn * 0.5f), 16_dp, col(mix(t.muted, t.text, h)),
                   raw(c.sidebar_collapsed) ? TS_ICON_PANEL_LEFT_OPEN : TS_ICON_PANEL_LEFT_CLOSE);
-    tip(chov, &c.sidebar_collapsed, raw(c.sidebar_collapsed) ? ui("ui.expand_sidebar") : ui("ui.collapse_sidebar"));
+    tip(chov, &c.sidebar_collapsed, raw(c.sidebar_collapsed) ? ui_text("ui.expand_sidebar") : ui_text("ui.collapse_sidebar"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1901,10 +1901,10 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
     Tab* tab = c.active_tab;
     bool has_subs = tab && (tab->subs_.size() > 1 || (tab->subs_.size() == 1 && !tab->subs_[0]->name_.empty()));
     bool searching = c.search[0] || c.search_open;
-    const char* title = c.search[0] ? ui("ui.search_title") : (tab ? tab->label_.c_str() : "");
+    const char* title = c.search[0] ? ui_text("ui.search_title") : (tab ? tab->label_.c_str() : "");
     float title_w = text_w(c.bold, c.fs + 3_dp, title);
     char count[48] = "";
-    if (c.search[0]) snprintf(count, sizeof count, c.search_count == 1 ? ui("ui.result") : ui("ui.results"), c.search_count);
+    if (c.search[0]) snprintf(count, sizeof count, c.search_count == 1 ? ui_text("ui.result") : ui_text("ui.results"), c.search_count);
     float count_w = count[0] ? text_w(c.body, c.fs - 1_dp, count) + 10_dp : 0.f;
     auto subs_width = [&](float tab_pad) {
         float sw = pad * 2.f;
@@ -2033,13 +2033,13 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         subs_end = da.x + dw;
     }
 
-    if (icon_button("##theme", tb, bs, raw(c.dark) ? TS_ICON_MOON : TS_ICON_SUN, raw(c.dark) ? ui("ui.to_light") : ui("ui.to_dark"))) c.dark.set(!raw(c.dark));
+    if (icon_button("##theme", tb, bs, raw(c.dark) ? TS_ICON_MOON : TS_ICON_SUN, raw(c.dark) ? ui_text("ui.to_light") : ui_text("ui.to_dark"))) c.dark.set(!raw(c.dark));
 
     // --- search: a field when there's room, otherwise an icon that expands while in use --------
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) { c.search_open = true; c.search_focus = true; }
     if (!search_field && !searching) {
         char hint[64];
-        snprintf(hint, sizeof hint, ui("ui.search_hint"), shortcut_mod());
+        snprintf(hint, sizeof hint, ui_text("ui.search_hint"), shortcut_mod());
         if (icon_button("##search_btn", ImVec2(limit - bs, tb.y), bs, TS_ICON_SEARCH, hint)) { c.search_open = true; c.search_focus = true; }
     } else {
         float left = expanded_search ? x0 : (show_subs ? subs_end + 12_dp : x);
@@ -2056,7 +2056,7 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         ImGui::SetNextItemWidth(std::max(10.f, sw - (c.search[0] ? 58_dp : 36_dp)));
         if (c.search_focus) { ImGui::SetKeyboardFocusHere(); c.search_focus = false; }
         push_text_colors(t.text, t.faint);
-        ImGui::InputTextWithHint("##search", ui("ui.search_placeholder"), c.search, sizeof c.search);
+        ImGui::InputTextWithHint("##search", ui_text("ui.search_placeholder"), c.search, sizeof c.search);
         ImGui::PopStyleColor(2);
         bool active = ImGui::IsItemActive();
         if (active && ImGui::IsKeyPressed(ImGuiKey_Escape)) c.search[0] = 0;
@@ -2080,7 +2080,7 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
             const float icon_w = mac_keys() ? 11_dp + 2_dp : 0.f;
             float kw = icon_w + text_w(c.body, kfs, k);
             ImVec2 ka(sa.x + sw - kw - 18_dp, sa.y + 8_dp), kb(sa.x + sw - 7_dp, sa.y + bs - 8_dp);
-            if (ka.x > sa.x + 36_dp + text_w(c.body, c.fs, ui("ui.search_placeholder")) + 8_dp) {
+            if (ka.x > sa.x + 36_dp + text_w(c.body, c.fs, ui_text("ui.search_placeholder")) + 8_dp) {
                 dl->AddRectFilled(ka, kb, col(t.hover), 5_dp);
                 Box kbox = Box(ka, kb);
                 Box inner = Box::at(ImVec2(std::round(kbox.center().x - kw * 0.5f), ka.y), ImVec2(kw, kb.y - ka.y));
@@ -2256,7 +2256,7 @@ static void draw_menu() {
     push_fade(0.25f + 0.75f * ease_out(pt));   // the page fades in when it changes
     // the content stops short of the right and bottom edges, leaving them to the resize handles
     ImGui::BeginChild("##content", ImVec2(cw - 8_dp, ws.y - 62_dp - 6_dp), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground);
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(motion((1.f - ease_out(pt)) * 6_dp)));
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(motion_px((1.f - ease_out(pt)) * 6_dp)));
     draw_content(ImGui::GetContentRegionAvail().x);
     ImGui::Dummy(ImVec2(1, 4_dp));
     float sy = ImGui::GetScrollY(), smax = ImGui::GetScrollMaxY();
@@ -2325,7 +2325,7 @@ void render() {
     if (c.open && !typing) {
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) {
             if (!c.config_name.empty()) config::save(c.config_name);
-            else { notify(ui("ui.no_config_to_save"), ui("ui.no_config_to_save_body"), Toast::Warning); select("settings"); }
+            else { notify(ui_text("ui.no_config_to_save"), ui_text("ui.no_config_to_save_body"), Toast::Warning); select("settings"); }
         }
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_Repeat)) undo();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_Repeat) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_Repeat)) redo();

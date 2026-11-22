@@ -13,6 +13,7 @@
 #include "imgui.h"
 #include "icons.h"
 
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -186,6 +187,141 @@ private:
 
 // Evaluate a CSS-style cubic bezier (x1, y1, x2, y2) at x in 0..1. For curve() values use Curve::eval.
 float bezier(ImVec4 curve, float x);
+
+// ---------------------------------------------------------------------------------------------
+// UI toolkit (stable API): what Tessera draws with, for controls of your own that look and behave
+// like the built-in ones - in a group (Group::control), an overlay or your own ImGui windows.
+// Lengths are design pixels at 100% scale unless a name says otherwise; colours come from the
+// theme; animations follow the user's Animation speed and Reduce motion settings.
+// See docs/getting-started.md, "Custom controls and overlays".
+// ---------------------------------------------------------------------------------------------
+
+// A rectangle you carve pieces off: rows are built as "take the control from the right, the label
+// gets the rest" instead of hand-computed offsets. Coordinates are screen pixels.
+struct Box {
+    ImVec2 min, max;
+    Box() = default;
+    Box(ImVec2 a, ImVec2 b) : min(a), max(b) {}
+    static Box at(ImVec2 p, ImVec2 size) { return Box(p, ImVec2(p.x + size.x, p.y + size.y)); }
+    float w() const { return max.x - min.x; }
+    float h() const { return max.y - min.y; }
+    ImVec2 size() const { return ImVec2(w(), h()); }
+    ImVec2 center() const { return ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f); }
+    bool empty() const { return max.x <= min.x || max.y <= min.y; }
+    bool contains(ImVec2 p) const { return p.x >= min.x && p.y >= min.y && p.x < max.x && p.y < max.y; }
+    Box inset(float x, float y) const { return Box(ImVec2(min.x + x, min.y + y), ImVec2(max.x - x, max.y - y)); }
+    // cut a piece off one side; the box keeps the rest (minus the gap)
+    Box take_left(float width, float gap = 0.f) { Box r(min, ImVec2(min.x + width, max.y)); min.x += width + gap; return r; }
+    Box take_right(float width, float gap = 0.f) { Box r(ImVec2(max.x - width, min.y), max); max.x -= width + gap; return r; }
+    Box take_top(float height, float gap = 0.f) { Box r(min, ImVec2(max.x, min.y + height)); min.y += height + gap; return r; }
+    Box take_bottom(float height, float gap = 0.f) { Box r(ImVec2(min.x, max.y - height), max); max.y -= height + gap; return r; }
+    // a box of the given size centred vertically at the right / left edge
+    Box right(float width, float height) const { float y = std::round(min.y + (h() - height) * 0.5f); return Box(ImVec2(max.x - width, y), ImVec2(max.x, y + height)); }
+    Box left(float width, float height) const { float y = std::round(min.y + (h() - height) * 0.5f); return Box(ImVec2(min.x, y), ImVec2(min.x + width, y + height)); }
+};
+
+// Theme colours and metrics.
+namespace style {
+struct Colors {
+    ImVec4 bg, sidebar, surface, raised, hover, border;   // neutrals, darkest to lightest (border is translucent)
+    ImVec4 text, muted, faint;                            // text levels
+    ImVec4 accent, accent_text, on_accent;                // accent, accent readable as text, ink drawn on the accent
+    ImVec4 shadow, danger, warning, success, info;
+};
+// The current theme: light / dark, the user's palette, accent and High contrast. Animated while it
+// transitions, so read it every frame instead of keeping a copy.
+const Colors& colors();
+// The accent as it looks right now: users can animate it (rainbow, pulse, gradient); `along` picks
+// a point on a gradient (0..1).
+ImVec4 accent(float along = 0.f);
+bool dark();
+// Colour for an ImDrawList call, with the current fade and disabled dimming applied. ts::draw does
+// this for you.
+ImU32 col(const ImVec4& c, float alpha = 1.f);
+// A panel's base colour (card fill, shadow): follows push_panel_fade's base stage.
+ImU32 panel_col(const ImVec4& c, float alpha = 1.f);
+// Fade what follows (multiplies ImGui's style alpha too, so ImGui widgets fade with it).
+void push_fade(float f);
+// Fade a panel: its base fades over the first half, everything on it over the second, so a
+// translucent stack of layers never comes apart. Draw the base with panel_col().
+void push_panel_fade(float f);
+void pop_fade();
+
+// Design pixels (100% scale) to logical pixels: follows the user's Interface scale.
+float dp(float v);
+enum class TextSize { Body, Control, Small, Hint, Tiny, Title };   // labels, button / field text, paragraphs, hints, chips, headline numbers
+float text_size(TextSize s = TextSize::Body);                       // in pixels
+enum class Weight { Regular, Bold };
+ImFont* font(Weight w = Weight::Regular);
+enum class Shape { Small, Control, Card, Window };                 // chips, fields and buttons, cards and popovers, the menu
+float rounding(Shape s = Shape::Control);                           // in pixels
+// The menu's row metrics, in pixels: switch rows, field rows (combos, inputs), slider rows,
+// buttons, the gap between rows and a card's padding.
+struct Metrics { float row, field, slider, button, gap, pad; };
+Metrics metrics();
+} // namespace style
+
+// Animation, the way the built-in controls animate.
+namespace motion {
+// An eased value moving toward target, kept by key (frame-rate independent exponential easing).
+// Honours Animation speed; with Reduce motion it settles faster.
+float anim(ImGuiID id, float target, float speed = 14.f);
+float anim(const void* key, float target, float speed = 14.f);
+float anim(const char* str_id, float target, float speed = 14.f);   // keyed by ImGui::GetID(str_id)
+// The per-frame easing factor for a speed, for values you keep yourself: v += (target - v) * factor(14)
+float factor(float speed);
+float ease_out(float t);         // cubic, t in 0..1
+float distance(float px);        // px, or 0 with Reduce motion: use for slides and nudges
+bool reduced();
+float dt();                      // this frame's animation delta in seconds (clamped)
+double time();                   // seconds since init
+} // namespace motion
+
+// Drawing helpers. Each draws into the current ImGui window's draw list unless one is given, and
+// applies the current fade to the colours it's given.
+namespace draw {
+enum class Align { Left, Center, Right };
+struct TextOpts {
+    ImVec4 color = ImVec4(0, 0, 0, -1);   // alpha < 0: the theme's text colour
+    float alpha = 1.f;
+    style::TextSize size = style::TextSize::Body;
+    float px = 0.f;                       // explicit size in pixels (overrides size)
+    style::Weight weight = style::Weight::Regular;
+    Align align = Align::Left;
+    ImDrawList* dl = nullptr;
+};
+// Text centred vertically on its cap height (the optical centre), aligned horizontally, clipped
+// to the box only when it doesn't fit.
+void text_in(const Box& b, const char* s, const TextOpts& o = {});
+// Text with its top-left at p (wrapped at `wrap` pixels when > 0), snapped to physical pixels.
+void text(ImVec2 p, const char* s, const TextOpts& o = {}, float wrap = 0.f);
+ImVec2 text_size(const char* s, const TextOpts& o = {}, float wrap = 0.f);
+float cap_height(style::TextSize s = style::TextSize::Body, style::Weight w = style::Weight::Regular);
+struct IconOpts {
+    ImVec4 color = ImVec4(0, 0, 0, -1);   // alpha < 0: the theme's text colour
+    float alpha = 1.f;
+    float px = 0.f;                       // 0: the body text size
+    ImDrawList* dl = nullptr;
+};
+// An icon (TS_ICON_*) centred on its ink, not its advance box, so every glyph sits dead centre.
+void icon_in(const Box& b, const char* icon, const IconOpts& o = {});
+void icon_at(ImVec2 center, const char* icon, const IconOpts& o = {});
+// A raised card: soft shadow, fill and hairline border. rounding < 0: style::rounding(Shape::Card).
+void card(const Box& b, float alpha = 1.f, float rounding = -1.f, ImDrawList* dl = nullptr);
+void shadow(const Box& b, float rounding, float alpha = 1.f, float spread = 1.f, ImDrawList* dl = nullptr);
+// The frame of a field (combo, input, key chip): hover and active are 0..1.
+void field(const Box& b, float hover, float active, float rounding = -1.f, ImDrawList* dl = nullptr);
+// A small accent pill ("NEW") whose left edge is centred on left_center. Returns its width.
+float badge(ImVec2 left_center, const char* text, float alpha = 1.f, ImDrawList* dl = nullptr);
+// A true rounded rectangle with a linear gradient from c0 at p0 to c1 at p1.
+void gradient_rect(const Box& b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1, ImDrawList* dl = nullptr);
+// A checkerboard clipped to a rounded rect (behind translucent colours). cell in pixels.
+void checker(const Box& b, float rounding, float cell = 5.f, ImDrawList* dl = nullptr);
+// The animated tick of checkboxes: t 0..1 draws it in. size and thickness in pixels / design pixels.
+void check_mark(ImVec2 top_left, float size, float t, ImVec4 color, float thickness = 2.f, ImDrawList* dl = nullptr);
+// A circular arc from angle a0 to a1 (radians, 0 = right, clockwise on screen).
+void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl = nullptr);
+} // namespace draw
 
 // ---------------------------------------------------------------------------------------------
 // Layout tree: Tab > Subtab > Group > items. Objects live as long as the Tessera context, so

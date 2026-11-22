@@ -40,7 +40,7 @@ internal = strip_pragma(read(os.path.join(src, "internal.h")))
 internal = internal.replace('#include "tessera/tessera.h"\n', "")
 internal = re.sub(r"#ifndef IMGUI_DEFINE_MATH_OPERATORS\n#define IMGUI_DEFINE_MATH_OPERATORS\n#endif\n", "", internal)
 
-files = ["core.cpp", "widgets.cpp", "widgets_more.cpp", "binds.cpp", "history.cpp", "config.cpp", "overlay.cpp", "i18n.cpp", "layout_json.cpp"]
+files = ["core.cpp", "toolkit.cpp", "widgets.cpp", "widgets_more.cpp", "binds.cpp", "history.cpp", "config.cpp", "overlay.cpp", "i18n.cpp", "layout_json.cpp"]
 seen_helpers = set()
 parts = []
 for name in files:

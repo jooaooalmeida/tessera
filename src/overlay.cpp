@@ -151,20 +151,20 @@ ImVec2 KeybindList::draw(ImDrawList* dl, ImVec2 p, float a) {
     for (auto& r : anim.rows) rows_h += row * ease_out(r.t);
     float h = std::round(head + rows_h + 8_dp);
     card(dl, p, p + ImVec2(w, h), a, 10_dp);
-    list_header(dl, p, w, head, TS_ICON_KEYBOARD, ui("ui.keybinds"), (int)binds.size(), a);
+    list_header(dl, p, w, head, TS_ICON_KEYBOARD, ui_text("ui.keybinds"), (int)binds.size(), a);
 
     dl->PushClipRect(p + ImVec2(0, head), p + ImVec2(w, h - 2_dp), true);
     float y = p.y + head + 4_dp;
     if (anim.empty_t > 0.01f) {
         float ea = a * ease_out(anim.empty_t);
-        text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), col(T().faint, ea), any_bound ? ui("ui.no_active_binds") : ui("ui.nothing_bound"));
+        text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), col(T().faint, ea), any_bound ? ui_text("ui.no_active_binds") : ui_text("ui.nothing_bound"));
         y += row * ease_out(anim.empty_t);
     }
     for (auto& r : anim.rows) {
         const BindRow& b = last[r.key];
         float et = ease_out(r.t);
         float ra = a * et;
-        float slide = motion((1.f - et) * 10_dp);
+        float slide = motion_px((1.f - et) * 10_dp);
         float on = ts::anim(ImHashStr(r.key.c_str()), b.on ? 1.f : 0.f, 14.f);
         float ry = y - row * (1.f - et) * 0.5f;   // rows grow from their centre
         float cy = ry + row * 0.5f;
@@ -200,20 +200,20 @@ ImVec2 SpectatorList::draw(ImDrawList* dl, ImVec2 p, float a) {
     for (auto& r : anim.rows) rows_h += row * ease_out(r.t);
     float h = std::round(head + rows_h + 8_dp);
     card(dl, p, p + ImVec2(w, h), a, 10_dp);
-    list_header(dl, p, w, head, TS_ICON_EYE, ui("ui.spectators"), (int)now.size(), a);
+    list_header(dl, p, w, head, TS_ICON_EYE, ui_text("ui.spectators"), (int)now.size(), a);
 
     dl->PushClipRect(p + ImVec2(0, head), p + ImVec2(w, h - 2_dp), true);
     float y = p.y + head + 4_dp;
     if (anim.empty_t > 0.01f) {
         float ea = a * ease_out(anim.empty_t);
-        text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), col(T().faint, ea), ui("ui.nobody_watching"));
+        text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), col(T().faint, ea), ui_text("ui.nobody_watching"));
         y += row * ease_out(anim.empty_t);
     }
     for (auto& r : anim.rows) {
         const Spectator& s = last[r.key];
         float et = ease_out(r.t);
         float ra = a * et;
-        float slide = motion((1.f - et) * 10_dp);
+        float slide = motion_px((1.f - et) * 10_dp);
         float ry = y - row * (1.f - et) * 0.5f;
         Box line(ImVec2(p.x + 12_dp + slide, ry), ImVec2(p.x + w - 14_dp + slide, ry + row));
         Box av = line.take_left(20_dp, 8_dp).left(20_dp, 20_dp);
@@ -508,11 +508,11 @@ static void draw_drag_hint(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
     const Theme& th = c.theme;
     float a = ease_out(t), ca = 1.f;
     push_panel_fade(a);
-    const char* text = snap_t > 0.5f ? ui("ui.snapping") : ui("ui.hold_shift");
+    const char* text = snap_t > 0.5f ? ui_text("ui.snapping") : ui_text("ui.hold_shift");
     const float h = 34_dp, fs = c.fs - 1_dp;
     float tw = text_w(c.body, fs, text);
     float w = std::round(14_dp + 16_dp + 8_dp + tw + 14_dp);
-    Box pill = Box::at(ImVec2(std::round((disp.x - w) * 0.5f), std::round(18_dp - motion((1.f - a) * 8_dp))), ImVec2(w, h));
+    Box pill = Box::at(ImVec2(std::round((disp.x - w) * 0.5f), std::round(18_dp - motion_px((1.f - a) * 8_dp))), ImVec2(w, h));
     draw_card(dl, pill.min, pill.max, 1.f, h * 0.5f);
     Box row = pill.inset(14_dp, 0.f);
     ImVec4 ic = mix(th.muted, th.accent_text, snap_t);
@@ -586,7 +586,7 @@ void overlays_frame() {
         if (hov) hovered = &o;
         float hl = anim(ImHashStr(o.id.c_str()), (hov || c.dragging == &o) ? 1.f : 0.f, 16.f);
         if (hl > 0.01f) stroke_rect(odl, p - ImVec2(3_dp, 3_dp), p + o.size_ + ImVec2(3_dp, 3_dp), col(c.theme.accent, 0.8f * hl), 12_dp, 1.5_dp);
-        tip(hov && !c.dragging, &o, ui("ui.drag_to_move"));
+        tip(hov && !c.dragging, &o, ui_text("ui.drag_to_move"));
     }
     if (hovered && !c.dragging && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         c.dragging = hovered;
@@ -634,7 +634,7 @@ void toasts_frame() {
         t.y += (target_y - t.y) * k;
         t.in += ((t.closing ? 0.f : 1.f) - t.in) * k;
         float e = ease_out(t.in);
-        float x = io.DisplaySize.x - 20_dp - w + motion((1.f - e) * 40_dp);
+        float x = io.DisplaySize.x - 20_dp - w + motion_px((1.f - e) * 40_dp);
         ImVec2 a(std::round(x), std::round(t.y)), b(a.x + w, a.y + h);
         bool hov = ImGui::IsMouseHoveringRect(a, b, false);
         float hv = anim(ImHashStr("tessera_toast") ^ t.id, hov ? 1.f : 0.f, 16.f);

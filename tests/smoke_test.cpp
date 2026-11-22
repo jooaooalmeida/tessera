@@ -2,22 +2,28 @@
 // simulated input, and checks undo / redo, search, scale and languages end to end.
 #define TESSERA_IMPLEMENTATION
 #include "tessera.h"
+#include "smoke.h"
 
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 
-static int g_fail = 0;
-static ImVec2 g_display(1280, 800);
-#define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); g_fail++; } } while (0)
+int g_fail = 0;
+ImVec2 g_display(1280, 800);
 
-static void frame(int n = 1) {
+// the host's own ImGui code for the next frames (runs before ts::render(), like a host's windows)
+std::function<void()> g_host_ui;
+std::function<void()> g_host_ui_after;   // after ts::render()
+
+void frame(int n, float dt) {
     for (int i = 0; i < n; i++) {
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = g_display;
-        io.DeltaTime = 1.f / 60.f;
+        io.DeltaTime = dt;
         ImGui::NewFrame();
+        if (g_host_ui) g_host_ui();
         ts::render();
+        if (g_host_ui_after) g_host_ui_after();
         ImGui::Render();
         // pretend to be a renderer: accept texture uploads
         ImDrawData* dd = ImGui::GetDrawData();
@@ -29,7 +35,7 @@ static void frame(int n = 1) {
     }
 }
 
-static void click(ImVec2 p, int button = 0) {
+void click(ImVec2 p, int button) {
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(p.x, p.y); frame();
     io.AddMouseButtonEvent(button, true); frame();
@@ -213,7 +219,7 @@ int main() {
     frame(2);
     CHECK(ts::ctx().tabs[0]->label_ == "Mira");
     CHECK(fov.item()->label == "Campo de visão");
-    CHECK(!ts::load_language_text("ui.results = %s broken\n") || strcmp(ts::ui("ui.results"), "%d results") == 0);   // placeholder mismatch is ignored
+    CHECK(!ts::load_language_text("ui.results = %s broken\n") || strcmp(ts::ui_text("ui.results"), "%d results") == 0);   // placeholder mismatch is ignored
     ts::reset_language();
     CHECK(fov.item()->label == "Field of view");
     // list rows that finished leaving are dropped (nothing piles up over a session)
@@ -304,7 +310,7 @@ int main() {
     {
         CHECK(ts::load_language_text("ui.search_placeholder = Procurar\n"));
         frame(2);
-        CHECK(strcmp(ts::ui("ui.search_placeholder"), "Procurar") == 0);
+        CHECK(strcmp(ts::ui_text("ui.search_placeholder"), "Procurar") == 0);
         int fonts = ImGui::GetIO().Fonts->Fonts.Size;
         // a saved interface scale and menu size come back as they were (no rescaling at startup)
         ts::set_scale(1.5f);
@@ -322,7 +328,7 @@ int main() {
         frame(30);
         CHECK(ImGui::GetIO().Fonts->Fonts.Size == fonts);
         CHECK(ts::load_language_text("ui.search_placeholder = Suchen\n"));   // same language counter as before
-        CHECK(strcmp(ts::ui("ui.search_placeholder"), "Suchen") == 0);
+        CHECK(strcmp(ts::ui_text("ui.search_placeholder"), "Suchen") == 0);
         ts::tab("Again").group("G").toggle("x", "X");
         frame(10);
     }
@@ -400,6 +406,9 @@ int main() {
         CHECK(ts::ctx().overlays.size() == 3 && ts::ctx().overlays[1]->id == "keybinds");
         std::filesystem::remove_all("/tmp/tessera-smoke-ov", ec);
     }
+
+    // a host built only from the public UI toolkit (tests/toolkit_host.cpp sees just the public header)
+    toolkit_host(o);
 
     ts::shutdown();
     ImGui::DestroyContext();

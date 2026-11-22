@@ -179,9 +179,8 @@ struct Item {
 // ---------------------------------------------------------------------------------------------
 // Theme
 // ---------------------------------------------------------------------------------------------
-struct Theme {
-    ImVec4 bg, sidebar, surface, raised, hover, border, text, muted, faint, accent, accent_text, on_accent, shadow, danger, warning, success, info;
-};
+// The palette is the public style::Colors (one type, so style::colors() is the theme itself).
+using Theme = style::Colors;
 // The user-editable neutrals of one mode (dark or light).
 enum { PAL_Bg, PAL_Sidebar, PAL_Surface, PAL_Raised, PAL_Hover, PAL_Border, PAL_Text, PAL_Muted, PAL_Faint, PAL_Count };
 struct Palette { ImVec4 c[PAL_Count]; };
@@ -398,7 +397,7 @@ struct Context {
     int resize_axes = 0;
     ImVec2 resize_px;              // menu size in pixels while it's being resized
     const void* last_page = nullptr;
-    std::unordered_map<const char*, const char*> ui_cache;   // ui(): by key address
+    std::unordered_map<const char*, const char*> ui_cache;   // ui_text(): by key address
     int ui_cache_gen = -1;
     ImGuiID toast_counter = 0;
     bool fonts_loaded = false;
@@ -428,7 +427,7 @@ Context& ctx();
 bool has_ctx();
 inline bool reduced_motion() { return ctx().reduced_motion.valid() && raw(ctx().reduced_motion); }
 // motion distance: 0 with reduced motion
-inline float motion(float v) { return reduced_motion() ? 0.f : v; }
+inline float motion_px(float v) { return reduced_motion() ? 0.f : v; }
 float anim_k(float speed);   // per-frame easing factor for a speed (applies anim speed / reduced motion)
 
 // animation helpers: frame-rate independent exponential easing keyed by ImGui IDs
@@ -459,28 +458,7 @@ inline void polyline(ImDrawList* dl, const ImVec2* pts, int n, ImU32 c, float th
 #define TS_ROUND_LEFT ImDrawFlags_RoundCornersLeft
 #endif
 
-// ---------------------------------------------------------------------------------------------
-// Layout: a box you carve pieces off. Rows are built as "take the control from the right,
-// the label gets the rest" instead of hand-computed offsets.
-// ---------------------------------------------------------------------------------------------
-struct Box {
-    ImVec2 min, max;
-    Box() = default;
-    Box(ImVec2 a, ImVec2 b) : min(a), max(b) {}
-    static Box at(ImVec2 p, ImVec2 size) { return Box(p, p + size); }
-    float w() const { return max.x - min.x; }
-    float h() const { return max.y - min.y; }
-    ImVec2 size() const { return max - min; }
-    ImVec2 center() const { return (min + max) * 0.5f; }
-    Box inset(float x, float y) const { return Box(min + ImVec2(x, y), max - ImVec2(x, y)); }
-    Box take_left(float width, float gap = 0.f) { Box r(min, ImVec2(min.x + width, max.y)); min.x += width + gap; return r; }
-    Box take_right(float width, float gap = 0.f) { Box r(ImVec2(max.x - width, min.y), max); max.x -= width + gap; return r; }
-    Box take_top(float height, float gap = 0.f) { Box r(min, ImVec2(max.x, min.y + height)); min.y += height + gap; return r; }
-    // a box of the given size centred vertically at the right / left edge
-    Box right(float width, float height) const { float y = std::round(min.y + (h() - height) * 0.5f); return Box(ImVec2(max.x - width, y), ImVec2(max.x, y + height)); }
-    Box left(float width, float height) const { float y = std::round(min.y + (h() - height) * 0.5f); return Box(ImVec2(min.x, y), ImVec2(min.x + width, y + height)); }
-};
-
+// Layout: ts::Box (public, in tessera.h).
 enum Align { AlignLeft, AlignCenter, AlignRight };
 
 // drawing helpers (core.cpp)
@@ -593,7 +571,7 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
 void apply_palettes_to_theme();
 
 // i18n.cpp
-const char* ui(const char* key);   // built-in UI string by key ("ui.search")
+const char* ui_text(const char* key);   // built-in UI string by key ("ui.search")
 // The key ImGui's Ctrl shortcuts use, by name: Cmd on macOS (ConfigMacOSXBehaviors), Ctrl elsewhere
 bool mac_keys();
 const char* shortcut_mod();

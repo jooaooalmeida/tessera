@@ -150,7 +150,7 @@ void value_binds_frame() {
 std::string format_value(Item& it, const Value& v) {
     char b[64];
     switch (v.kind) {
-    case Kind::Bool: return v.b ? ui("ui.on") : ui("ui.off");
+    case Kind::Bool: return v.b ? ui_text("ui.on") : ui_text("ui.off");
     case Kind::Int:
         if (has_options(it)) return v.i >= 0 && v.i < (int)it.options.size() ? it.options[v.i] : "-";
         snprintf(b, sizeof b, it.fmt.empty() ? "%d" : it.fmt.c_str(), v.i);
@@ -165,7 +165,7 @@ std::string format_value(Item& it, const Value& v) {
     case Kind::Mask: {
         std::string r;
         for (size_t i = 0; i < it.options.size(); i++) if (v.m & (1ull << i)) r += (r.empty() ? "" : ", ") + it.options[i];
-        return r.empty() ? ui("ui.none") : r;
+        return r.empty() ? ui_text("ui.none") : r;
     }
     default: return value_to_text(v);
     }
@@ -180,9 +180,9 @@ void open_value_binds(ImVec2 at) {
 }
 
 static const char* action_name(Item& it, int a) {
-    if (a == VB_Hold) return ui("ui.vb_hold");
-    if (a == VB_Toggle) return ui("ui.vb_toggle");
-    return is_bool(it) ? ui("ui.vb_flip") : ui("ui.vb_next");
+    if (a == VB_Hold) return ui_text("ui.vb_hold");
+    if (a == VB_Toggle) return ui_text("ui.vb_toggle");
+    return is_bool(it) ? ui_text("ui.vb_flip") : ui_text("ui.vb_next");
 }
 
 void value_binds_popup(Item& it) {
@@ -203,8 +203,8 @@ void value_binds_popup(Item& it) {
     ImVec2 hp = ImGui::GetCursorScreenPos();
     Box head = Box::at(hp, ImVec2(iw, 24_dp));
     icon_in(dl, head.take_left(16_dp, 8_dp), 15_dp, col(T().accent_text), TS_ICON_KEYBOARD);
-    float tw = text_w(c.bold, c.fs - 0.5_dp, ui("ui.key_binds"));
-    text_in(dl, c.bold, c.fs - 0.5_dp, head.take_left(tw, 8_dp), col(T().text), ui("ui.key_binds"));
+    float tw = text_w(c.bold, c.fs - 0.5_dp, ui_text("ui.key_binds"));
+    text_in(dl, c.bold, c.fs - 0.5_dp, head.take_left(tw, 8_dp), col(T().text), ui_text("ui.key_binds"));
     text_in(dl, c.body, c.fs - 1_dp, head, col(T().faint), it.label.c_str());
     ImGui::Dummy(ImVec2(iw, 24_dp));
     ImGui::Dummy(ImVec2(1, 6_dp));
@@ -212,7 +212,7 @@ void value_binds_popup(Item& it) {
     // the key column is as wide as the widest chip, so the rows line up without a gap
     auto chip_w = [&](const Keybind& k, const void* id) {
         char kl[64];
-        if (c.capture_id == id) snprintf(kl, sizeof kl, "%s", ui("ui.press_key")); else key_label(k, kl, sizeof kl);
+        if (c.capture_id == id) snprintf(kl, sizeof kl, "%s", ui_text("ui.press_key")); else key_label(k, kl, sizeof kl);
         return std::min(120_dp, std::round(std::max(64_dp, text_w(c.body, c.fs - 1_dp, kl) + 22_dp)));
     };
     float key_col = 64_dp;
@@ -235,14 +235,14 @@ void value_binds_popup(Item& it) {
         if (ImGui::InvisibleButton("##mode", ImVec2(aw, ah))) { ak.mode = (BindMode)(((int)ak.mode + 1) % 3); it.bind->latch = false; fire_changed(it.bind); }
         bool mhov = ImGui::IsItemHovered();
         float mh = anim(ImGui::GetID("mh"), mhov ? 1.f : 0.f, 18.f);
-        tip(mhov, &ak, ui("ui.vb_mode_hint"));
-        const char* mode = ak.mode == BindMode::Hold ? ui("ui.mode_hold") : ak.mode == BindMode::Toggle ? ui("ui.mode_toggle") : ui("ui.mode_always");
+        tip(mhov, &ak, ui_text("ui.vb_mode_hint"));
+        const char* mode = ak.mode == BindMode::Hold ? ui_text("ui.mode_hold") : ak.mode == BindMode::Toggle ? ui_text("ui.mode_toggle") : ui_text("ui.mode_always");
         dl->AddRectFilled(ap, ap + ImVec2(aw, ah), col(mix(T().raised, T().hover, mh)), 6_dp);
         text_in(dl, c.body, c.fs - 1.5_dp, Box::at(ap, ImVec2(aw, ah)), col(mix(T().muted, T().text, mh)), mode, AlignCenter);
         Box vb = Box::at(ImVec2(ap.x + aw + 8_dp, rp.y), ImVec2(iw - (ap.x - rp.x + aw + 8_dp) - 28_dp, rh));
         icon_in(dl, vb.take_left(12_dp, 6_dp), 12_dp, col(T().faint), TS_ICON_ARROW_RIGHT);
         bool on = detail::key_active(it.bind) && ak.key != ImGuiKey_None;
-        text_in(dl, c.body, c.fs - 0.5_dp, vb, col(on ? T().accent_text : T().text), ui("ui.vb_activates"));
+        text_in(dl, c.body, c.fs - 0.5_dp, vb, col(on ? T().accent_text : T().text), ui_text("ui.vb_activates"));
         if (ak.key != ImGuiKey_None) {
             ImVec2 xp(rp.x + iw - 24_dp, rp.y + (rh - 24_dp) * 0.5f);
             ImGui::SetCursorScreenPos(xp);
@@ -260,7 +260,7 @@ void value_binds_popup(Item& it) {
     }
     if (binds.empty() && !it.bind) {
         ImVec2 ep = ImGui::GetCursorScreenPos();
-        text_in(dl, c.body, c.fs - 1_dp, Box::at(ep, ImVec2(iw, 28_dp)), col(T().faint), ui("ui.vb_none"), AlignCenter);
+        text_in(dl, c.body, c.fs - 1_dp, Box::at(ep, ImVec2(iw, 28_dp)), col(T().faint), ui_text("ui.vb_none"), AlignCenter);
         ImGui::Dummy(ImVec2(iw, 28_dp));
     }
     for (int i = 0; i < (int)binds.size(); i++) {
@@ -285,7 +285,7 @@ void value_binds_popup(Item& it) {
         if (ImGui::InvisibleButton("##act", ImVec2(aw, ah))) { b.action = (uint8_t)((b.action + 1) % na); b.latched = false; changed = true; }
         bool ahov = ImGui::IsItemHovered();
         float ah_t = anim(ImGui::GetID("ah"), ahov ? 1.f : 0.f, 18.f);
-        tip(ahov, &b, ui("ui.vb_action_hint"));
+        tip(ahov, &b, ui_text("ui.vb_action_hint"));
         dl->AddRectFilled(ap, ap + ImVec2(aw, ah), col(mix(T().raised, T().hover, ah_t)), 6_dp);
         text_in(dl, c.body, c.fs - 1.5_dp, Box::at(ap, ImVec2(aw, ah)), col(mix(T().muted, T().text, ah_t)), action_name(it, b.action), AlignCenter);
         // value: bools flip, options step, numbers take the slider's current value
@@ -302,7 +302,7 @@ void value_binds_popup(Item& it) {
             }
             bool vhov = ImGui::IsItemHovered();
             float vh = anim(ImGui::GetID("vh"), vhov ? 1.f : 0.f, 18.f);
-            tip(vhov, &b.value, s->kind == Kind::Float || (s->kind == Kind::Int && !has_options(it)) ? ui("ui.vb_value_hint_number") : ui("ui.vb_value_hint"));
+            tip(vhov, &b.value, s->kind == Kind::Float || (s->kind == Kind::Int && !has_options(it)) ? ui_text("ui.vb_value_hint_number") : ui_text("ui.vb_value_hint"));
             Box vb = Box::at(vp, ImVec2(vw, rh));
             icon_in(dl, vb.take_left(12_dp, 6_dp), 12_dp, col(T().faint), TS_ICON_ARROW_RIGHT);
             std::string vt = format_value(it, b.value);
@@ -323,7 +323,7 @@ void value_binds_popup(Item& it) {
     if (remove >= 0) { binds.erase(binds.begin() + remove); changed = true; }
 
     ImGui::Dummy(ImVec2(1, 2_dp));
-    if (small_button("##vbadd", TS_ICON_PLUS, ui("ui.vb_add"), ImVec2(iw, 32_dp))) {
+    if (small_button("##vbadd", TS_ICON_PLUS, ui_text("ui.vb_add"), ImVec2(iw, 32_dp))) {
         ValueBind b;
         b.value = s->stored();
         if (s->kind == Kind::Bool) b.value.b = !b.value.b;   // a bind that does what the switch doesn't
@@ -333,7 +333,7 @@ void value_binds_popup(Item& it) {
     }
     ImGui::Dummy(ImVec2(1, 6_dp));
     ImVec2 tp = ImGui::GetCursorScreenPos();
-    const char* help = ui("ui.vb_help");
+    const char* help = ui_text("ui.vb_help");
     float th = c.body->CalcTextSizeA(c.fs - 2_dp, FLT_MAX, iw, help).y;
     add_text(dl, c.body, c.fs - 2_dp, tp, col(T().faint), help, nullptr, iw);
     ImGui::Dummy(ImVec2(iw, th));

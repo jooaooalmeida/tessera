@@ -198,7 +198,7 @@ static const char* english(const char* key) {
     return nullptr;
 }
 
-const char* ui(const char* key) {
+const char* ui_text(const char* key) {
     // cached by the key's address (keys are literals), rebuilt when the language changes
     Context& c = ctx();
     auto& cache = c.ui_cache;
@@ -215,7 +215,7 @@ const char* ui(const char* key) {
 }
 
 bool mac_keys() { return ImGui::GetIO().ConfigMacOSXBehaviors; }
-const char* shortcut_mod() { return mac_keys() ? ui("ui.key_cmd") : ui("ui.key_ctrl"); }
+const char* shortcut_mod() { return mac_keys() ? ui_text("ui.key_cmd") : ui_text("ui.key_ctrl"); }
 
 const char* tr(const char* key, const char* fallback) {
     Context& c = ctx();
@@ -247,7 +247,7 @@ std::string date(int64_t unix_seconds) {
     std::time_t t = (std::time_t)unix_seconds;
     std::tm tmv = *std::localtime(&t);
     char b[64];
-    if (!std::strftime(b, sizeof b, ui("ui.date_format"), &tmv)) std::strftime(b, sizeof b, "%d/%m/%Y", &tmv);
+    if (!std::strftime(b, sizeof b, ui_text("ui.date_format"), &tmv)) std::strftime(b, sizeof b, "%d/%m/%Y", &tmv);
     return b;
 }
 

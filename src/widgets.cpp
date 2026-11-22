@@ -134,7 +134,7 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     snprintf(name, sizeof name, "##tspop%08X", gid);
     ImVec2 disp = ImGui::GetIO().DisplaySize;
     pos.x = clampf(pos.x, 4_dp, std::max(4_dp, disp.x - width - 4_dp));
-    ImGui::SetNextWindowPos(ImVec2(std::round(pos.x), std::round(pos.y - motion((1.f - e) * 8_dp))));
+    ImGui::SetNextWindowPos(ImVec2(std::round(pos.x), std::round(pos.y - motion_px((1.f - e) * 8_dp))));
     ImGui::SetNextWindowSize(ImVec2(width, st.h));
     push_panel_fade(e);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
@@ -239,7 +239,7 @@ bool menu_row(const char* id, const char* icon, const char* label, const char* h
 // Keybinds
 // ---------------------------------------------------------------------------------------------
 void key_label(const Keybind& k, char* buf, size_t n) {
-    if (k.key == ImGuiKey_None && !k.mods) { snprintf(buf, n, "%s", k.mode == BindMode::Always ? ui("ui.key_always") : ui("ui.key_none")); return; }
+    if (k.key == ImGuiKey_None && !k.mods) { snprintf(buf, n, "%s", k.mode == BindMode::Always ? ui_text("ui.key_always") : ui_text("ui.key_none")); return; }
     const char* name = k.key == ImGuiKey_None ? "" : ImGui::GetKeyName(k.key);   // no key: just the modifiers ("Ctrl+")
     struct { ImGuiKey key; const char* label; } pretty[] = {
         {ImGuiKey_MouseLeft, "M1"}, {ImGuiKey_MouseRight, "M2"}, {ImGuiKey_MouseMiddle, "M3"}, {ImGuiKey_MouseX1, "M4"},
@@ -330,9 +330,9 @@ float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact,
             char mods[48];
             key_label(preview, mods, sizeof mods);   // "Ctrl+Shift+"
             snprintf(buf, sizeof buf, "%s...", preview.mods ? mods : "");
-        } else snprintf(buf, sizeof buf, "%s", ui("ui.press_key"));
+        } else snprintf(buf, sizeof buf, "%s", ui_text("ui.press_key"));
     } else key_label(kb, buf, sizeof buf);
-    const char* mode = kb.mode == BindMode::Hold ? ui("ui.mode_hold") : kb.mode == BindMode::Toggle ? ui("ui.mode_toggle") : "";
+    const char* mode = kb.mode == BindMode::Hold ? ui_text("ui.mode_hold") : kb.mode == BindMode::Toggle ? ui_text("ui.mode_toggle") : "";
     bool show_mode = !compact && !capturing && kb.key != ImGuiKey_None && *mode && changed;
     float fs = compact ? c.fs - 1.5_dp : c.fs - 1_dp;
     float tw = text_size(c.body, fs, buf).x;
@@ -354,10 +354,10 @@ float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact,
     Box content = Box::at(ImVec2(std::round(pa.x + (w - tw - mw) * 0.5f), pa.y), ImVec2(tw + mw, h));
     text_in(dl, c.body, fs, content.take_left(tw), col(tc, pulse), buf);
     if (show_mode) text_in(dl, c.body, fs - 1_dp, content, col(T().faint), mode, AlignRight);
-    tip(hov && !capturing, id, changed ? ui("ui.key_hint") : ui("ui.key_hint_short"));
+    tip(hov && !capturing, id, changed ? ui_text("ui.key_hint") : ui_text("ui.key_hint_short"));
 
     if (changed && begin_popup_anim("##mode", ImVec2(pa.x + w - 150_dp, pa.y + h + 6_dp), 150_dp, 5_dp, 3 * 30_dp - 2_dp)) {
-        const char* names[] = {ui("ui.mode_hold"), ui("ui.mode_toggle"), ui("ui.mode_always")};
+        const char* names[] = {ui_text("ui.mode_hold"), ui_text("ui.mode_toggle"), ui_text("ui.mode_always")};
         for (int i = 0; i < 3; i++) {
             ImGui::PushID(i);
             ImVec2 ra = ImGui::GetCursorScreenPos();
@@ -441,7 +441,7 @@ static bool picker(Item& it, Setting* s, bool alpha) {
 
     // animation mode
     if (has_fx) {
-        const char* modes[] = {ui("ui.fx_static"), ui("ui.fx_rainbow"), ui("ui.fx_pulse"), ui("ui.fx_gradient")};
+        const char* modes[] = {ui_text("ui.fx_static"), ui_text("ui.fx_rainbow"), ui_text("ui.fx_pulse"), ui_text("ui.fx_gradient")};
         ImVec2 sp = ImGui::GetCursorScreenPos();
         int m = segment_control("##fxmode", modes, 4, fx.mode, sp, ImVec2(w, 28_dp), c.fs - 2_dp);
         ImGui::SetCursorScreenPos(sp);
@@ -479,7 +479,7 @@ static bool picker(Item& it, Setting* s, bool alpha) {
             if (sc.w < 0.999f) checker(dl, sw.min, sw.max, 4_dp, 4_dp);
             dl->AddRectFilled(sw.min, sw.max, col(sc), 4_dp);
             dl->AddRect(sw.min, sw.max, col(T().border), 4_dp);
-            text_in(dl, c.body, c.fs - 1_dp, row, col(sel ? T().text : T().muted), i == 0 ? ui("ui.fx_from") : ui("ui.fx_to"));
+            text_in(dl, c.body, c.fs - 1_dp, row, col(sel ? T().text : T().muted), i == 0 ? ui_text("ui.fx_from") : ui_text("ui.fx_to"));
         }
         ImGui::SetCursorScreenPos(sp);
         ImGui::Dummy(ImVec2(w, bh));
@@ -579,7 +579,7 @@ static bool picker(Item& it, Setting* s, bool alpha) {
     if (has_fx && (fx.mode == 1 || fx.mode == 2)) {
         ImGui::Dummy(ImVec2(1, 6_dp));
         float sp = fx.speed;
-        if (mini_slider("##fxspeed", ui("ui.fx_speed"), &sp, 0.1f, 3.f, "%.1fx", w)) { fx.speed = sp; set_color_fx(s, fx); }
+        if (mini_slider("##fxspeed", ui_text("ui.fx_speed"), &sp, 0.1f, 3.f, "%.1fx", w)) { fx.speed = sp; set_color_fx(s, fx); }
     }
     return changed;
 }
@@ -748,7 +748,7 @@ static void draw_slider(Item& it, float w) {
         ImGui::SetCursorScreenPos(ImVec2(p.x + w - vw - 8_dp, p.y));
         if (ImGui::InvisibleButton("##val", ImVec2(vw + 8_dp, label_h))) begin_edit();
         val_hov = ImGui::IsItemHovered();
-        tip(val_hov, &it.edit_buf, ui("ui.type_value"));
+        tip(val_hov, &it.edit_buf, ui_text("ui.type_value"));
     }
 
     // track
@@ -881,7 +881,7 @@ static void draw_combo(Item& it, float w) {
     field_frame(dl, fa, fb, hv, op);
     std::string shown;
     bool empty = false;
-    if (multi) { shown = multi_summary(it, *(uint64_t*)it.s->ptr()); if (shown.empty()) { shown = ui("ui.none"); empty = true; } }
+    if (multi) { shown = multi_summary(it, *(uint64_t*)it.s->ptr()); if (shown.empty()) { shown = ui_text("ui.none"); empty = true; } }
     else shown = (cur >= 0 && cur < (int)it.options.size()) ? it.options[cur] : "-";
     text_in(dl, c.body, c.fs - 0.5_dp, Box(fa + ImVec2(11_dp, 0.f), ImVec2(fb.x - 28_dp, fb.y)), col(empty ? T().faint : T().text), shown.c_str());
     // chevron rotates as the list opens
@@ -1104,7 +1104,7 @@ static void item_context(Item& it, ImVec2 p, float w, float h) {
     const float rw = 200_dp;
     auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
     bool modified = on_color ? mod(it.color) : mod(it.s) || mod(it.bind);
-    if (menu_row("##reset", TS_ICON_ROTATE_CCW, ui("ui.reset_default"), nullptr, modified, rw)) {
+    if (menu_row("##reset", TS_ICON_ROTATE_CCW, ui_text("ui.reset_default"), nullptr, modified, rw)) {
         auto rs = [](Setting* s) {
             if (!s) return;
             s->reset(); fire_changed(s);
@@ -1118,12 +1118,12 @@ static void item_context(Item& it, ImVec2 p, float w, float h) {
     std::string v = value_to_text(target->stored());
     std::string shown = v.size() > 14 ? v.substr(0, 13) + "..." : v;
     for (char& ch : shown) if (ch == '\n') ch = ',';
-    if (menu_row("##copy", TS_ICON_COPY, ui(on_color ? "ui.copy_color" : "ui.copy_value"), shown.c_str(), true, rw)) { ImGui::SetClipboardText(v.c_str()); popup_close_current(); }
-    if (menu_row("##paste", TS_ICON_CLIPBOARD_PASTE, ui(on_color ? "ui.paste_color" : "ui.paste_value"), nullptr, true, rw)) {
+    if (menu_row("##copy", TS_ICON_COPY, ui_text(on_color ? "ui.copy_color" : "ui.copy_value"), shown.c_str(), true, rw)) { ImGui::SetClipboardText(v.c_str()); popup_close_current(); }
+    if (menu_row("##paste", TS_ICON_CLIPBOARD_PASTE, ui_text(on_color ? "ui.paste_color" : "ui.paste_value"), nullptr, true, rw)) {
         const char* clip = ImGui::GetClipboardText();
         Value nv;
         if (clip && value_from_text(target->kind, clip, nv)) { clamp_value(target, nv); store_value(target, nv); fire_changed(target); }
-        else notify(ui("ui.cant_paste"), clip && *clip ? ui("ui.cant_paste_kind") : ui("ui.clipboard_empty"), Toast::Warning, 3.f);
+        else notify(ui_text("ui.cant_paste"), clip && *clip ? ui_text("ui.cant_paste_kind") : ui_text("ui.clipboard_empty"), Toast::Warning, 3.f);
         popup_close_current();
     }
     bool open_binds = false;
@@ -1131,7 +1131,7 @@ static void item_context(Item& it, ImVec2 p, float w, float h) {
         char n[16];
         int count = (int)it.s->vbinds.size() + (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None ? 1 : 0);
         snprintf(n, sizeof n, "%d", count);
-        if (menu_row("##binds", TS_ICON_KEYBOARD, ui("ui.key_binds"), count ? n : nullptr, true, rw)) {
+        if (menu_row("##binds", TS_ICON_KEYBOARD, ui_text("ui.key_binds"), count ? n : nullptr, true, rw)) {
             popup_close_current();
             open_binds = true;
         }
@@ -1192,7 +1192,7 @@ void draw_item(Item& it, float w) {
     float h = item_height(it, w);
     // disabled rows explain themselves on hover
     if ((disabled || group_off) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(p, p + ImVec2(w, h))) {
-        const char* why = group_off ? ui("ui.group_off") : (it.reason.empty() ? nullptr : it.reason.c_str());
+        const char* why = group_off ? ui_text("ui.group_off") : (it.reason.empty() ? nullptr : it.reason.c_str());
         if (why) tip(true, &it.reason, why, true);   // clicking a disabled row does nothing, so the reason stays up
     }
     // a small accent dot right after the label marks values that differ from their defaults
