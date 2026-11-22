@@ -48,48 +48,71 @@ int segment_control(const char* id, const char* const* labels, int n, int sel, I
     return result;
 }
 
-static float seg_need(Item& it) {
+static float seg_need(const std::vector<std::string>& options) {
     Context& c = ctx();
     float mw = 0.f;
-    for (auto& o : it.options) mw = std::max(mw, text_w(c.body, c.fs - 0.5_dp, o.c_str()));
-    return std::round((mw + 22_dp) * (float)it.options.size() + 6_dp);
+    for (auto& o : options) mw = std::max(mw, text_w(c.body, c.fs - 0.5_dp, o.c_str()));
+    return std::round((mw + 22_dp) * (float)options.size() + 6_dp);
 }
 
-static bool seg_inline(Item& it, float w) {
+// beside the label when both fit, else under it
+static bool seg_inline(const RowSpec& r, const std::vector<std::string>& options, float w) {
     Context& c = ctx();
-    float lw = text_w(c.body, c.fs, it.label.c_str()) + (it.tooltip.empty() ? 0.f : 18_dp) + 16_dp;
-    return it.label.empty() || lw + seg_need(it) <= w;
+    bool labelled = r.label && *r.label;
+    float lw = text_w(c.body, c.fs, labelled ? r.label : "") + (r.tooltip && *r.tooltip ? 18_dp : 0.f) + 16_dp;
+    return !labelled || lw + seg_need(options) <= w;
 }
 
-float segmented_height(Item& it, float w) { return seg_inline(it, w) ? 32_dp : 20_dp + 4_dp + 32_dp; }
+float segmented_core_height(const RowSpec& r, const std::vector<std::string>& options, float w) { return seg_inline(r, options, w) ? 32_dp : 20_dp + 4_dp + 32_dp; }
 
-void draw_segmented(Item& it, float w) {
+// Segmented row: 2-5 options in a pill with a sliding highlight, beside the label (or under it when narrow).
+bool segmented_core(const RowSpec& r, int* vp, const std::vector<std::string>& options, float w) {
     Context& c = ctx();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    bool inl = seg_inline(it, w);
+    bool inl = seg_inline(r, options, w);
+    bool labelled = r.label && *r.label;
     std::vector<const char*> labels;
-    for (auto& o : it.options) labels.push_back(o.c_str());
-    int& v = *(int*)it.s->ptr();
+    for (auto& o : options) labels.push_back(o.c_str());
+    int& v = *vp;
     ImVec2 sp;
     ImVec2 ss;
     if (inl) {
-        float need = std::min(seg_need(it), w);
-        ss = ImVec2(it.label.empty() ? w : need, 30_dp);
+        float need = std::min(seg_need(options), w);
+        ss = ImVec2(labelled ? need : w, 30_dp);
         sp = ImVec2(p.x + w - ss.x, p.y + 1_dp);
         ImGui::SetCursorScreenPos(p);
-        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - ss.x - 8_dp), 32_dp));
-        tip(ImGui::IsItemHovered(), &it, it.tooltip.c_str());
-        if (!it.label.empty()) label_text(dl, it, p, 32_dp, ImGui::IsItemHovered() ? 1.f : 0.f, w - ss.x - 8_dp);
+        if (labelled || r.item) {
+            ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - ss.x - 8_dp), 32_dp));
+            if (r.tooltip && *r.tooltip) tip(ImGui::IsItemHovered(), r.key, r.tooltip);
+            if (labelled) row_label(dl, r, p, 32_dp, ImGui::IsItemHovered() ? 1.f : 0.f, w - ss.x - 8_dp);
+        }
     } else {
-        label_text(dl, it, p, 20_dp, 0.f, w);
+        row_label(dl, r, p, 20_dp, 0.f, w);
         sp = ImVec2(p.x, p.y + 24_dp);
         ss = ImVec2(w, 32_dp);
     }
-    int nv = segment_control("##segc", labels.data(), (int)labels.size(), std::min(std::max(v, 0), (int)labels.size() - 1), sp, ss, c.fs - 0.5_dp);
-    if (nv != v) { v = nv; fire_changed(it.s); }
+    bool changed = false;
+    if (!labels.empty()) {
+        int nv = segment_control("##segc", labels.data(), (int)labels.size(), std::min(std::max(v, 0), (int)labels.size() - 1), sp, ss, c.fs - 0.5_dp);
+        if (nv != v) { v = nv; changed = true; }
+    }
     ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, segmented_height(it, w)));
+    ImGui::Dummy(ImVec2(w, segmented_core_height(r, options, w)));
+    return changed;
+}
+
+static RowSpec seg_row(Item& it) {
+    RowSpec r;
+    r.label = it.label.c_str();
+    r.tooltip = it.tooltip.c_str();
+    r.key = &it;
+    r.item = &it;
+    return r;
+}
+float segmented_height(Item& it, float w) { return segmented_core_height(seg_row(it), it.options, w); }
+void draw_segmented(Item& it, float w) {
+    if (segmented_core(seg_row(it), (int*)it.s->ptr(), it.options, w)) fire_changed(it.s);
 }
 
 // ---------------------------------------------------------------------------------------------

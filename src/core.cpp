@@ -2172,6 +2172,7 @@ static void draw_menu() {
     if (popups_visible()) flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
     if (!c.open || c.dragging) flags |= ImGuiWindowFlags_NoInputs;
     ImGui::Begin("##tessera", nullptr, flags);
+    c.in_menu = true;
     ImGui::PopStyleVar();
     ImVec2 wp = ImGui::GetWindowPos();
     moving = GImGui->MovingWindow && GImGui->MovingWindow->RootWindow == ImGui::GetCurrentWindow();
@@ -2289,6 +2290,7 @@ static void draw_menu() {
         scale_verts(bg, bg_vtx0, ctr, sc, false);
         scale_window_tree(ImGui::GetCurrentWindow(), ctr, sc);
     }
+    c.in_menu = false;
     ImGui::End();
     pop_fade();
 }

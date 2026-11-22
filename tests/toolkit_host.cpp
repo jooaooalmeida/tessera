@@ -299,6 +299,94 @@ void toolkit_host(const ts::Options& base) {
         frame(30);
     }
 
+    // --- controls on plain values, in a host window ---------------------------------------------
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        bool loop = false, mute = false;
+        float volume = 50.f;
+        int quality = 0, speed = 1, clicks = 0, changes = 0;
+        std::string name = "abc";
+        ImVec4 tint(1, 0, 0, 1);
+        ts::Keybind key;
+        enum { Toggle, Check, Slider, Combo, Seg, Input, Color, Key, Button, Count };
+        ImVec2 mn[Count], mx[Count];
+        bool hovered_toggle_row = false;
+        g_host_ui = [&] {
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(420, 700));
+            ImGui::Begin("Player settings", nullptr, ImGuiWindowFlags_NoDecoration);
+            auto rect = [&](int i) { mn[i] = ImGui::GetItemRectMin(); mx[i] = ImGui::GetItemRectMax(); };
+            changes += ts::ui::toggle("Loop##loop", &loop); rect(Toggle);
+            hovered_toggle_row = ImGui::IsItemHovered();
+            ts::ui::tooltip("Play the file again when it ends");
+            changes += ts::ui::checkbox("Mute", &mute); rect(Check);
+            changes += ts::ui::slider("Volume", &volume, 0.f, 100.f, "%.0f%%"); rect(Slider);
+            changes += ts::ui::combo("Quality", &quality, {"Auto", "1080p", "720p"}); rect(Combo);
+            ImGui::SetNextItemWidth(300.f);
+            changes += ts::ui::segmented("##speed", &speed, {"0.5x", "1x", "2x"}); rect(Seg);
+            changes += ts::ui::input("Name", &name, "Your name"); rect(Input);
+            changes += ts::ui::color("Tint", &tint); rect(Color);
+            changes += ts::ui::keybind("Screenshot", &key); rect(Key);
+            if (ts::ui::button("Apply", {.icon = TS_ICON_CHECK, .primary = true})) clicks++;
+            rect(Button);
+            ts::ui::badge("NEW");
+            ImGui::End();
+        };
+        frame(3);
+        const float row_w = mx[Toggle].x - mn[Toggle].x;
+        CHECK(row_w > 380.f && near(mx[Toggle].y - mn[Toggle].y, ts::style::metrics().row));
+        CHECK(near(mx[Slider].y - mn[Slider].y, ts::style::metrics().slider));
+
+        click(ImVec2(mx[Toggle].x - 18.f, mn[Toggle].y + 15.f));   // the switch
+        CHECK(loop && changes == 1);
+        click(ImVec2(mn[Toggle].x + 20.f, mn[Toggle].y + 15.f));   // or anywhere on its row
+        CHECK(!loop && changes == 2);
+        io.AddMousePosEvent(mn[Toggle].x + 20.f, mn[Toggle].y + 15.f);
+        frame(2);
+        CHECK(hovered_toggle_row);   // the control is one item: tooltips and hover cover the row
+        click(ImVec2(mn[Check].x + 9.f, mn[Check].y + 15.f));
+        CHECK(mute);
+        // the track starts and ends 7 design px in from the row's edges
+        float track_y = mn[Slider].y + 20.f + 12.f;
+        click(ImVec2(mn[Slider].x + 7.f + (row_w - 14.f) * 0.75f, track_y));
+        CHECK(near(volume, 75.f, 1.f));
+        // a combo opens its list below the field; picking a row closes it
+        click(ImVec2(mx[Combo].x - 20.f, mn[Combo].y + 16.f));
+        frame(30);
+        click(ImVec2(mx[Combo].x - 60.f, mx[Combo].y + 6.f + 5.f + 30.f + 14.f));   // the second row
+        CHECK(quality == 1);
+        frame(30);
+        // a bare segmented control spans the width it was given
+        CHECK(near(mx[Seg].x - mn[Seg].x, 300.f));
+        click(ImVec2(mn[Seg].x + 3.f + 98.f * 2.5f, mn[Seg].y + 16.f));
+        CHECK(speed == 2);
+        int before = changes;
+        click(ImVec2(mx[Button].x - 10.f, mn[Button].y + 10.f));
+        CHECK(clicks == 1 && changes == before);
+        // typing into the text field; meanwhile keys belong to the UI
+        click(ImVec2(mx[Input].x - 20.f, mn[Input].y + 16.f));
+        io.AddInputCharactersUTF8("xyz");
+        frame(2);
+        CHECK(name == "abcxyz" && ts::wants_keyboard());
+        click(ImVec2(mn[Input].x + 5.f, mx[Button].y + 100.f));   // elsewhere: the field lets go
+        CHECK(!ts::wants_keyboard());
+        // the key chip captures the next key
+        click(ImVec2(mx[Key].x - 30.f, mn[Key].y + 16.f));
+        frame(3);
+        CHECK(ts::wants_keyboard());
+        io.AddKeyEvent(ImGuiKey_F9, true); frame(); io.AddKeyEvent(ImGuiKey_F9, false); frame(2);
+        CHECK(key.key == ImGuiKey_F9 && !ts::wants_keyboard());
+        // the colour swatch opens a picker (and nothing changes until the user edits)
+        before = changes;
+        click(ImVec2(mx[Color].x - 19.f, mn[Color].y + 16.f));
+        frame(30);
+        CHECK(ts::wants_mouse() && changes == before && tint.x == 1.f);
+        io.AddKeyEvent(ImGuiKey_Escape, true); frame(); io.AddKeyEvent(ImGuiKey_Escape, false); frame(30);
+        g_host_ui = nullptr;
+        io.AddMousePosEvent(-100.f, -100.f);
+        frame(30);
+    }
+
     ts::shutdown();
     std::filesystem::remove_all(o.config_dir, ec);
     ts::init(base);

@@ -186,16 +186,19 @@ region); with `##id` only the control itself is drawn.
 
 ```cpp
 namespace ui {
-struct ButtonOpts { const char* icon = nullptr; bool primary = false; bool danger = false; ImVec2 size = {0, 0}; };
+struct ButtonOpts { const char* icon = nullptr; bool primary = false; bool danger = false; ImVec2 size = {0, 0}; };   // size: design px, x 0 fit, x < 0 fill
 bool button(const char* label, const ButtonOpts& o = {});
-struct IconButtonOpts { bool lit = false; bool round = false; float size = 0.f; const char* tooltip = nullptr; };
+struct IconButtonOpts { bool lit = false; bool round = false; bool flat = false; float size = 0.f; const char* tooltip = nullptr; };
 bool icon_button(const char* id, const char* icon, const IconButtonOpts& o = {});
 bool toggle(const char* label, bool* v);
 bool checkbox(const char* label, bool* v);
-bool slider(const char* label, float* v, float min, float max, const char* fmt = "%.1f");
+bool slider(const char* label, float* v, float min, float max, const char* fmt = "%.1f");   // bare: just the track
 bool slider(const char* label, int* v, int min, int max, const char* fmt = "%d");
+bool range(const char* label, ImVec2* lo_hi, float min, float max, const char* fmt = "%.0f");
 bool segmented(const char* label, int* sel, std::initializer_list<const char*> options);
+bool segmented(const char* label, int* sel, const std::vector<std::string>& options);
 bool combo(const char* label, int* sel, const std::vector<std::string>& options);
+bool multi(const char* label, uint64_t* mask, const std::vector<std::string>& options);
 bool input(const char* label, std::string* text, const char* hint = nullptr);
 bool color(const char* label, ImVec4* c, bool alpha = true);
 bool keybind(const char* label, Keybind* k);
@@ -207,7 +210,12 @@ void tooltip(bool hovered, const void* key, const char* text);   // free-form ta
 
 Each returns true when the value changed (or the button was clicked), the ImGui convention. The
 built-in items now draw through the same code: a toggle row in a group and `ui::toggle("Loop", &v)`
-are one implementation (the item adds its label decorations, search highlight and bindings).
+are one implementation (the item adds its label decorations, search highlight and bindings). Each
+control is one ImGui item group, so `ui::tooltip()` and `ImGui::IsItemHovered()` right after it
+cover the whole row. A labelled control is as wide as the content region, a bare one has its
+natural width (or ImGui's item width); `ImGui::SetNextItemWidth()` overrides both. Controls drawn
+outside `ts::render()` push Tessera's font and ImGui style while they draw. `range` and `multi`
+were added beyond the original list because the item code already had them.
 
 ### 5. Popovers and menus
 

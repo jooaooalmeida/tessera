@@ -145,6 +145,156 @@ static std::string shown_label(const char* label) {
     return end ? std::string(label, end) : std::string(label);
 }
 
+// A control drawn outside ts::render() (in a host window) gets Tessera's font and ImGui style
+// while it draws, so ImGui's own parts (text fields, popups) look the same as in the menu.
+struct Scope {
+    bool pushed = false;
+    Scope() {
+        Context& c = ctx();
+        if (c.in_render) return;
+        if (c.body) ImGui::PushFont(c.body, c.fs);
+        push_style();
+        c.in_render = pushed = true;
+    }
+    ~Scope() {
+        if (!pushed) return;
+        Context& c = ctx();
+        pop_style();
+        if (c.body) ImGui::PopFont();
+        c.in_render = false;
+    }
+    Scope(const Scope&) = delete;
+    Scope& operator=(const Scope&) = delete;
+};
+
+static ControlState& state(ImGuiID id) { return ctx().control_states[id]; }
+
+// A labelled control spans the content region; a bare one has its natural width (or ImGui's item
+// width). SetNextItemWidth() wins over both.
+static float row_width(bool labelled, float natural) {
+    ImGuiContext& g = *GImGui;
+    if (g.NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) return std::max(1.f, ImGui::CalcItemWidth());
+    if (labelled) return std::max(1.f, ImGui::GetContentRegionAvail().x);
+    return natural > 0.f ? natural : std::max(1.f, ImGui::CalcItemWidth());
+}
+
+// Runs a control's body inside its id scope and one item group.
+template <class F> static bool control(const char* label, F&& body) {
+    Scope scope;
+    std::string shown = shown_label(label);
+    RowSpec r;
+    r.label = shown.c_str();
+    ImGui::PushID(label);
+    ImGui::BeginGroup();
+    bool changed = body(r, !shown.empty());
+    ImGui::EndGroup();
+    ImGui::PopID();
+    return changed;
+}
+
+bool button(const char* label, const ButtonOpts& o) {
+    Scope scope;
+    Context& c = ctx();
+    std::string shown = shown_label(label);
+    bool has_icon = o.icon && *o.icon, has_text = !shown.empty();
+    float h = o.size.y > 0.f ? dp(o.size.y) : 32_dp;
+    float natural = has_text ? (has_icon ? 16_dp + 7_dp : 0.f) + text_w(c.body, c.fs - 0.5_dp, shown.c_str()) + 28_dp : h;
+    float w = o.size.x > 0.f ? dp(o.size.x) : o.size.x < 0.f ? ImGui::GetContentRegionAvail().x : std::ceil(natural);
+    return small_button(label, o.icon, shown.c_str(), ImVec2(std::max(1.f, w), h), o.primary, o.danger);
+}
+
+bool icon_button(const char* id, const char* icon, const IconButtonOpts& o) {
+    Scope scope;
+    const Theme& t = ctx().theme;
+    float s = o.size > 0.f ? dp(o.size) : 32_dp;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton(id, ImVec2(s, s));
+    ImGuiID iid = ImGui::GetItemID();   // keyed by this button, so neighbours don't share a hover
+    bool hov = ImGui::IsItemHovered();
+    float hv = anim(ImHashStr("h", 0, iid), hov ? 1.f : 0.f, 18.f);
+    float pr = anim(ImHashStr("p", 0, iid), ImGui::IsItemActive() ? 1.f : 0.f, 30.f);
+    float lit = anim(ImHashStr("l", 0, iid), o.lit ? 1.f : 0.f, 16.f);
+    ImVec2 in(pr, pr);
+    float rounding = o.round ? s * 0.5f : 9_dp;
+    ImVec4 base = o.flat ? with_alpha(t.hover, t.hover.w * hv) : mix(t.raised, t.hover, hv);
+    ImVec4 bg = mix(base, with_alpha(t.accent, 0.16f + 0.08f * hv), lit);
+    if (bg.w > 0.f) dl->AddRectFilled(p + in, p + ImVec2(s, s) - in, col(bg), rounding);
+    icon_centered(dl, p + ImVec2(s * 0.5f, s * 0.5f), std::round(s * 0.5f), col(mix(mix(t.muted, t.text, hv), t.accent_text, lit)), icon);
+    if (o.tooltip) tip(hov, (const void*)(uintptr_t)iid, o.tooltip);
+    return clicked;
+}
+
+bool toggle(const char* label, bool* v) {
+    return control(label, [&](RowSpec& r, bool labelled) { return toggle_core(r, v, row_width(labelled, 36_dp), false); });
+}
+bool checkbox(const char* label, bool* v) {
+    return control(label, [&](RowSpec& r, bool labelled) { return toggle_core(r, v, row_width(labelled, 18_dp), true); });
+}
+bool slider(const char* label, float* v, float min, float max, const char* fmt) {
+    return control(label, [&](RowSpec& r, bool labelled) {
+        return slider_core(r, SliderFloat, v, min, max, fmt, state(ImGui::GetID("##st")), row_width(labelled, 0.f), !labelled);
+    });
+}
+bool slider(const char* label, int* v, int min, int max, const char* fmt) {
+    return control(label, [&](RowSpec& r, bool labelled) {
+        return slider_core(r, SliderInt, v, (float)min, (float)max, fmt, state(ImGui::GetID("##st")), row_width(labelled, 0.f), !labelled);
+    });
+}
+bool range(const char* label, ImVec2* lo_hi, float min, float max, const char* fmt) {
+    return control(label, [&](RowSpec& r, bool labelled) {
+        return slider_core(r, SliderRange, lo_hi, min, max, fmt, state(ImGui::GetID("##st")), row_width(labelled, 0.f), !labelled);
+    });
+}
+bool segmented(const char* label, int* sel, const std::vector<std::string>& options) {
+    return control(label, [&](RowSpec& r, bool labelled) { return segmented_core(r, sel, options, row_width(labelled, 0.f)); });
+}
+bool segmented(const char* label, int* sel, std::initializer_list<const char*> options) {
+    std::vector<std::string> o(options.begin(), options.end());
+    return segmented(label, sel, o);
+}
+bool combo(const char* label, int* sel, const std::vector<std::string>& options) {
+    return control(label, [&](RowSpec& r, bool labelled) { return combo_core(r, sel, nullptr, options, row_width(labelled, 0.f), !labelled); });
+}
+bool multi(const char* label, uint64_t* mask, const std::vector<std::string>& options) {
+    return control(label, [&](RowSpec& r, bool labelled) { return combo_core(r, nullptr, mask, options, row_width(labelled, 0.f), !labelled); });
+}
+bool input(const char* label, std::string* text, const char* hint) {
+    return control(label, [&](RowSpec& r, bool labelled) { return input_core(r, text, hint, row_width(labelled, 0.f)); });
+}
+bool color(const char* label, ImVec4* c, bool alpha) {
+    return control(label, [&](RowSpec& r, bool labelled) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float w = row_width(labelled, 38_dp);
+        if (labelled) {
+            ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - 48_dp), 32_dp));
+            row_label(dl, r, p, 32_dp, ImGui::IsItemHovered() ? 1.f : 0.f, w - 48_dp);
+        }
+        ColorEdit e;
+        e.v = c;
+        e.c2_default = e.show0 = e.show1 = *c;
+        e.alpha = alpha;
+        int changed = color_button_core(e, state(ImGui::GetID("##st")), "##color", ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp));
+        ImGui::SetCursorScreenPos(p);
+        ImGui::Dummy(ImVec2(w, 32_dp));
+        return (changed & ColorEdit::Value) != 0;
+    });
+}
+bool keybind(const char* label, Keybind* k) {
+    return control(label, [&](RowSpec& r, bool labelled) {
+        const void* id = (const void*)(uintptr_t)ImGui::GetID("##key");
+        return key_row_core(r, k, id, row_width(labelled, 110_dp));
+    });
+}
+void badge(const char* text) {
+    Scope scope;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    const float h = 16_dp;
+    float w = draw_badge(ImGui::GetWindowDrawList(), ImVec2(p.x, p.y + h * 0.5f), text);
+    ImGui::Dummy(ImVec2(w, h));
+}
+
 void tooltip(const char* text) {
     if (!ImGui::IsItemHovered()) return;
     ImGuiID id = ImGui::GetItemID();

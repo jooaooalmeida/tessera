@@ -132,6 +132,17 @@ struct Rescan {
     }
 };
 
+// Runtime state of one control: the slider's inline editor and dragged knob, the colour picker's
+// hue (kept when saturation or value hit 0, per gradient stop) and edited stop. Items keep one each;
+// ts::ui controls keep theirs in the context, by id.
+struct ControlState {
+    float hsv[2][3] = {{0, 0, 0}, {0, 0, 0}};
+    int stop = 0;
+    bool editing = false;
+    char edit_buf[32] = {};
+    int handle = 0;
+};
+
 struct Item {
     ItemType type;
     std::string id, label, tooltip, fmt, hint, badge, reason;
@@ -157,11 +168,8 @@ struct Item {
     ImGuiID uid = 0;
 
     // runtime
-    float hsv[2][3] = {{0, 0, 0}, {0, 0, 0}};   // colour picker keeps hue when s or v hit 0 (per gradient stop)
-    int stop = 0;               // colour picker: which stop is edited
-    bool editing = false;       // slider inline text edit
-    char edit_buf[32] = {};
-    int handle = 0;             // range slider / curve: which knob is dragged
+    ControlState cs;            // slider editor, colour picker
+    int handle = 0;             // curve: which point is dragged
     float last_h = 24.f;        // custom items: measured height
     // list editor (runtime): rows animate in, out and between places by entry
     struct ListRow { std::string key; int dup = 0; float y = 0.f, t = 0.f, lift = 0.f, order = 0.f; bool alive = true; };
@@ -357,6 +365,8 @@ struct Context {
     int capture_frames = 0;
     int capture_seen = -1;
     ImGuiKey capture_mod = ImGuiKey_None;   // a modifier pressed alone: bound on release
+    bool capture_in_menu = false;           // the capturing chip is in the menu (not a host window)
+    bool in_menu = false;                   // drawing the menu window
 
     std::vector<ToastItem> toasts;
     std::vector<std::unique_ptr<Overlay>> overlays;
@@ -403,6 +413,7 @@ struct Context {
 
     // per-context UI state (kept here, not in statics, so shutdown() + init() starts clean)
     std::unordered_map<ImGuiID, PopupState> popups;
+    std::unordered_map<ImGuiID, ControlState> control_states;   // ts::ui controls, by id
     ImGuiID current_popup = 0;
     ImVec2 ctx_menu_at, vb_menu_at, group_menu_at;
     Tab* scope_tab = nullptr;      // right-clicked tab or subtab (scope_sub set) for the scope menu
@@ -578,6 +589,35 @@ bool bindable(Item& it);
 std::string vb_serialize(const std::vector<ValueBind>& binds);
 void vb_parse(Setting* s, const std::string& text, std::vector<ValueBind>& out);
 void vb_sync(Setting* s);
+// Control cores: built-in items and ts::ui controls draw through these. Each draws at the cursor,
+// w pixels wide, writes the value through its pointer and returns true when it changed it.
+struct RowSpec {
+    const char* label = "";      // "": no label
+    const char* tooltip = "";    // the row's tooltip (and its info icon)
+    const void* key = nullptr;   // tooltip key
+    Item* item = nullptr;        // built-in items: badge, binds icon, search highlight
+    bool lit = false;            // a value bind is holding the value
+};
+void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover, float max_w);
+bool toggle_core(const RowSpec& r, bool* v, float w, bool checkbox, float reserved = 0.f);
+enum { SliderFloat = 0, SliderInt = 1, SliderRange = 2 };
+bool slider_core(const RowSpec& r, int kind, void* v, float mn, float mx, const char* fmt, ControlState& st, float w, bool compact);
+bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<std::string>& options, float w, bool field_only, bool* opened = nullptr);
+bool input_core(const RowSpec& r, std::string* s, const char* hint, float w);
+bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w);
+bool segmented_core(const RowSpec& r, int* v, const std::vector<std::string>& options, float w);
+float segmented_core_height(const RowSpec& r, const std::vector<std::string>& options, float w);
+// what a colour control edits
+struct ColorEdit {
+    enum { Value = 1, Fx = 2 };   // what changed
+    ImVec4* v = nullptr;
+    ColorFx* fx = nullptr;        // animation (rainbow / pulse / gradient); nullptr: a plain colour
+    ImVec4 c2_default;            // second stop when pulse / gradient is first picked
+    ImVec4 show0, show1;          // what the swatch shows (live colours)
+    bool gradient = false;
+    bool alpha = true;
+};
+int color_button_core(ColorEdit& e, ControlState& cs, const void* id, ImVec2 a, ImVec2 size);
 // more widgets (widgets_more.cpp)
 int segment_control(const char* id, const char* const* labels, int n, int sel, ImVec2 pos, ImVec2 size, float font_size);
 void draw_segmented(Item& it, float w);

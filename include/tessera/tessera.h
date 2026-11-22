@@ -326,6 +326,41 @@ void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickne
 // Immediate-mode controls, tooltips, popovers and menus: the built-in ones, usable on plain values
 // in any ImGui window (or overlay, or Group::control). Calls work inside and outside ts::render().
 namespace ui {
+// Controls on plain values. Each returns true when it changed the value (buttons: when clicked).
+// Labels follow ImGui's convention: the text before "##" is shown, the whole string is the id.
+// With a visible label the control draws a menu row (label left, control right) as wide as the
+// content region (or SetNextItemWidth); with only "##id" it draws the bare control. Each control
+// is one ImGui item group, so ui::tooltip() and ImGui::IsItemHovered() right after it apply to all of it.
+struct ButtonOpts {
+    const char* icon = nullptr;     // TS_ICON_*, before the label
+    bool primary = false;           // filled with the accent
+    bool danger = false;            // destructive: red
+    ImVec2 size = ImVec2(0, 0);     // design px; x 0: fit the label, x < 0: fill the row; y 0: a field's height
+};
+bool button(const char* label, const ButtonOpts& o = {});
+struct IconButtonOpts {
+    bool lit = false;               // on / active: accent tint (e.g. a toggled tool, an open popover)
+    bool round = false;             // a circle instead of a rounded square
+    bool flat = false;              // no background until hovered (toolbars over content)
+    float size = 0.f;               // design px; 0: a field's height
+    const char* tooltip = nullptr;
+};
+bool icon_button(const char* id, const char* icon, const IconButtonOpts& o = {});
+bool toggle(const char* label, bool* v);
+bool checkbox(const char* label, bool* v);
+// Without a visible label a slider is just the track and shows its value as a tooltip.
+bool slider(const char* label, float* v, float min, float max, const char* fmt = "%.1f");
+bool slider(const char* label, int* v, int min, int max, const char* fmt = "%d");
+bool range(const char* label, ImVec2* lo_hi, float min, float max, const char* fmt = "%.0f");
+bool segmented(const char* label, int* sel, std::initializer_list<const char*> options);
+bool segmented(const char* label, int* sel, const std::vector<std::string>& options);
+bool combo(const char* label, int* sel, const std::vector<std::string>& options);
+bool multi(const char* label, uint64_t* mask, const std::vector<std::string>& options);
+bool input(const char* label, std::string* text, const char* hint = nullptr);
+bool color(const char* label, ImVec4* c, bool alpha = true);
+bool keybind(const char* label, Keybind* k);    // click to capture, right-click for hold / toggle / always
+void badge(const char* text);                   // a small accent pill ("NEW") at the cursor
+
 // Tessera's tooltip (short delay, fade, wraps) for the last item, like ImGui::SetItemTooltip.
 void tooltip(const char* text);
 // The same for any target: call every frame while it's hovered. key identifies the target.

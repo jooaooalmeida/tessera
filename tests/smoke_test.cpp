@@ -25,7 +25,8 @@ static LONG WINAPI crash_trace(EXCEPTION_POINTERS* e) {
     sym->SizeOfStruct = sizeof(SYMBOL_INFO);
     sym->MaxNameLen = 255;
     for (USHORT i = 0; i < n; i++) {
-        IMAGEHLP_LINE64 line = {sizeof(line)};
+        IMAGEHLP_LINE64 line{};
+        line.SizeOfStruct = sizeof(line);
         DWORD disp = 0;
         DWORD64 d64 = 0;
         bool have_sym = SymFromAddr(proc, (DWORD64)frames[i], &d64, sym);
