@@ -8,7 +8,7 @@
 //   auto fov  = g.slider("fov", "Field of view", 1.f, 180.f, 90.f, "%.0f deg");
 //   ...
 //   ImGui::NewFrame(); ts::render(); ImGui::Render();
-//   if (on.active()) use(*fov);
+//   if (on.active()) use(fov.value());
 #pragma once
 #include "imgui.h"
 #include "icons.h"
@@ -47,7 +47,7 @@ struct Keybind {
 // A smoothing / easing curve: points from x = 0 to x = 1 (y in 0..1), joined by a smooth line that
 // passes through every point and never overshoots them (monotone cubic), so it stays a valid easing
 // however the points are placed. The first and last point sit at x = 0 and x = 1. Up to 16 points.
-//   float k = curve->eval(t);          // t in 0..1
+//   float k = curve.eval(t);           // t in 0..1
 struct Curve {
     static constexpr int kMaxPoints = 16;
     std::vector<ImVec2> points;
@@ -98,24 +98,41 @@ Setting* item_keybind(Item* it, Keybind k);
 Setting* item_color_setting(Item* it);
 Setting* item_keybind_setting(Item* it);
 void item_hotkey(Item* it, Keybind k, const void* value);
-bool item_active(Item* it);
+bool active(Setting* s);
 bool key_active(Setting* s);
 bool key_pressed(Setting* s);
 ImVec4 live_color(Setting* s, float along);
 } // namespace detail
 
 // A stable handle to a value owned by Tessera (or bound to one of yours). Cheap to copy;
-// dereferencing is a pointer read, so keep it around instead of looking values up per frame.
+// value() is a pointer read, so keep handles around instead of looking values up per frame.
 template <class T> class Var {
 public:
     Var() = default;
     explicit Var(Setting* s) : s_(s) {}
-    T& operator*() const { return *static_cast<T*>(detail::value(s_)); }
-    T* operator->() const { return static_cast<T*>(detail::value(s_)); }
-    T get() const { return **this; }
-    void set(const T& v) { **this = v; detail::changed(s_); }   // fires on_change, marks config dirty
+    // The stored value. Change it with set(), so listeners hear about it.
+    const T& value() const { return *static_cast<const T*>(detail::value(s_)); }
+    void set(const T& v) { *static_cast<T*>(detail::value(s_)) = v; detail::changed(s_); }   // fires on_change, marks config dirty
     bool valid() const { return s_ != nullptr; }
     Setting* setting() const { return s_; }
+
+    // Whether the setting is in effect right now, i.e. the menu shows it as on and usable:
+    //  - not greyed out: its group's header switch is on and its enabled_if() / visible_if() hold
+    //  - toggles and checkboxes: also on and, if a key is bound, its condition holds
+    //  - keybinds: also the key condition holds (held / toggled on / always)
+    //  - a toggle's attached colour or key: the same as the toggle
+    // Use it to decide whether a feature runs; value() is the stored value, whatever the state.
+    bool active() const { return detail::active(s_); }
+    // Keybinds: the key went down this frame.
+    template <class U = T, std::enable_if_t<std::is_same<U, Keybind>::value, int> = 0>
+    bool pressed() const { return detail::key_pressed(s_); }
+    // Colours can be animated by the user (rainbow, pulse, two-colour gradient): the colour to draw
+    // with right now. `along` (0..1) picks a point on a gradient, e.g. the height of a bar.
+    template <class U = T, std::enable_if_t<std::is_same<U, ImVec4>::value, int> = 0>
+    ImVec4 live(float along = 0.f) const { return detail::live_color(s_, along); }
+    // Curves: y at x (0..1).
+    template <class U = T, std::enable_if_t<std::is_same<U, Curve>::value, int> = 0>
+    float eval(float x) const { return value().eval(x); }
 
 protected:
     Setting* s_ = nullptr;
@@ -134,7 +151,7 @@ public:
     Ref& enabled_if(std::function<bool()> fn, std::string_view reason = {}) { detail::item_enabled(item_, std::move(fn), reason); return *this; }
     Ref& on_change(std::function<void(const T&)> fn) {
         Var<T> self(this->s_);
-        detail::item_on_change(item_, [self, fn] { fn(*self); });
+        detail::item_on_change(item_, [self, fn] { fn(self.value()); });
         return *this;
     }
     // Store the value in your own variable. Its current value becomes the default.
@@ -153,13 +170,11 @@ public:
         static_assert(std::is_same<T, bool>::value, "color() attaches to toggles");
         detail::item_color(item_, def, alpha); return *this;
     }
-    // Attach a keybind to the row (stored as "<path>.key"). See active().
+    // Attach a keybind to the row (stored as "<path>.key"). active() then also checks the key.
     Ref& keybind(ImGuiKeyChord key = ImGuiKey_None, BindMode mode = BindMode::Hold) {
         static_assert(std::is_same<T, bool>::value, "keybind() attaches to toggles");
         detail::item_keybind(item_, Keybind(key, mode)); return *this;
     }
-    // Enabled and, if a key is bound, its condition holds (held / toggled on / always).
-    bool active() const { return detail::item_active(item_); }
     Var<ImVec4> color_var() const { return Var<ImVec4>(detail::item_color_setting(item_)); }
     Var<Keybind> keybind_var() const { return Var<Keybind>(detail::item_keybind_setting(item_)); }
 
@@ -169,13 +184,6 @@ private:
     Item* item_;
 };
 
-// Keybind helpers for standalone keybind settings.
-inline bool active(Var<Keybind> k) { return detail::key_active(k.setting()); }
-inline bool pressed(Var<Keybind> k) { return detail::key_pressed(k.setting()); }
-
-// Colours can be animated by the user (rainbow, pulse, two-colour gradient). live() returns the
-// colour to draw with right now; `along` (0..1) picks a point on a gradient, e.g. the height of a bar.
-inline ImVec4 live(Var<ImVec4> c, float along = 0.f) { return detail::live_color(c.setting(), along); }
 // Evaluate a CSS-style cubic bezier (x1, y1, x2, y2) at x in 0..1. For curve() values use Curve::eval.
 float bezier(ImVec4 curve, float x);
 
@@ -207,7 +215,7 @@ public:
     // Editable list of strings: add, remove, drag to reorder.
     Ref<std::vector<std::string>> list(std::string_view id, std::string_view label, std::vector<std::string> def = {}, std::string hint = {});
     // Smoothing curve: click to add a point, drag to move it, double-click a point to remove it.
-    // Read it with curve->eval(t). See ts::Curve.
+    // Read it with curve.eval(t). See ts::Curve.
     Ref<Curve> curve(std::string_view id, std::string_view label, Curve def = Curve::from_bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f)));
     // The same, starting from a CSS-style cubic bezier (x1, y1, x2, y2).
     Ref<Curve> curve(std::string_view id, std::string_view label, ImVec4 bezier_def);

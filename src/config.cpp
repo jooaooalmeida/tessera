@@ -124,13 +124,13 @@ static void put_entry(std::vector<uint8_t>& o, Setting& s, const Value& v) {
     }
 }
 
-std::vector<uint8_t> encode_filtered(const SettingFilter& f) {
+std::vector<uint8_t> encode_filtered(const SettingFilter& f, bool with_defaults) {
     std::vector<uint8_t> o;
     put_varint(o, kFormatVersion);
     o.push_back(0);   // crc placeholder
     size_t crc_at = o.size() - 1;
     for (Setting& s : ctx().settings) {
-        if (!f(s) || s.is_default()) continue;
+        if (!f(s) || (!with_defaults && s.is_default())) continue;
         put_entry(o, s, s.stored());   // a value bind's temporary value is never saved
     }
     o[crc_at] = crc8(o.data() + crc_at + 1, o.size() - crc_at - 1);
@@ -519,10 +519,10 @@ void theme::reset() {
 
 void apply_palettes_to_theme() {
     Context& c = ctx();
-    bool dark = *c.dark;
+    bool dark = raw(c.dark);
     Palette p = palette_default(dark);
     for (int i = 0; i < PAL_Count; i++) if (Setting* s = c.pal[dark ? 1 : 0][i]) p.c[i] = *(ImVec4*)s->ptr();
-    c.target = make_theme(p, dark, detail::live_color(c.accent.setting(), 0.f), *c.high_contrast);
+    c.target = make_theme(p, dark, detail::live_color(c.accent.setting(), 0.f), raw(c.high_contrast));
 }
 
 // Per-machine values (theme, accent, menu key, overlay positions) save themselves.
@@ -537,7 +537,7 @@ void config_frame() {
     c.app_focused = focused;
     // remember the config as it changes (load, save, rename, delete), so it is kept while the
     // option is off and nothing has been loaded yet
-    if (c.config_name != c.config_name_seen) { *c.last_config = c.config_name; c.config_name_seen = c.config_name; }
+    if (c.config_name != c.config_name_seen) { raw(c.last_config) = c.config_name; c.config_name_seen = c.config_name; }
     if (c.dirty_timer < 0.25f) return;
     c.dirty_timer = 0.f;
     c.config_dirty = config::encode(false) != c.config_snapshot;
@@ -727,7 +727,7 @@ static const std::vector<Preset>& presets() {
 
 static bool palette_is(const Preset& p) {
     Context& c = ctx();
-    if (*c.dark != p.dark) return false;
+    if (raw(c.dark) != p.dark) return false;
     for (int i = 0; i < PAL_Count; i++) {
         Setting* s = c.pal[p.dark ? 1 : 0][i];
         if (!s || ImGui::ColorConvertFloat4ToU32(*(ImVec4*)s->ptr()) != ImGui::ColorConvertFloat4ToU32(p.pal.c[i])) return false;
@@ -741,7 +741,7 @@ static void apply_preset(const Preset& p) {
         Setting* s = c.pal[p.dark ? 1 : 0][i];
         if (s) { *(ImVec4*)s->ptr() = p.pal.c[i]; fire_changed(s); }
     }
-    if (*c.dark != p.dark) c.dark.set(p.dark);
+    if (raw(c.dark) != p.dark) c.dark.set(p.dark);
 }
 
 static void presets_ui(float w) {
@@ -798,7 +798,7 @@ static void accent_presets_ui(float w) {
     const int n = 8;
     const float d = 22_dp;
     float step = (w - d) / (n - 1);
-    ImU32 cur = ImGui::ColorConvertFloat4ToU32(*c.accent);
+    ImU32 cur = ImGui::ColorConvertFloat4ToU32(raw(c.accent));
     for (int i = 0; i < n; i++) {
         ImVec2 cc(std::round(p.x + d * 0.5f + step * i), p.y + d * 0.5f + 2_dp);
         ImGui::SetCursorScreenPos(cc - ImVec2(d * 0.5f, d * 0.5f));
@@ -873,7 +873,7 @@ static void palette_row(Group& g, bool dark, int idx, const char* id, const char
     it->s->local = true;
     it->s->theme = true;
     it->alpha = idx == PAL_Border;
-    it->visible = [dark] { return *ctx().dark == dark; };
+    it->visible = [dark] { return raw(ctx().dark) == dark; };
     c.pal[dark ? 1 : 0][idx] = it->s;
 }
 
@@ -897,7 +897,7 @@ static std::vector<std::string> language_files(std::vector<std::string>* names) 
 
 static void apply_language_setting() {
     Context& c = ctx();
-    const std::string& v = *c.language;
+    const std::string& v = raw(c.language);
     if (v.empty()) { reset_language(); return; }
     std::string err;
     std::string path = (fs::path(c.opt.language_dir) / v).string();
@@ -1001,10 +1001,10 @@ void config_first_frame() {
     g_only_new = true;   // values the app set between init() and now win over the file
     if (!c.local_blob.empty()) config::decode(c.local_blob.data(), c.local_blob.size(), nullptr, true);
     g_only_new = false;
-    if (!c.language->empty()) apply_language_setting();   // the app's own tabs exist now
+    if (!raw(c.language).empty()) apply_language_setting();   // the app's own tabs exist now
     // the config used last time, now that the app's own settings exist. A missing or damaged file
     // shows the usual warning and is forgotten, so it isn't tried again on every start
-    if (*c.load_last && !c.last_config->empty() && !load_config(*c.last_config, true)) c.last_config->clear();
+    if (raw(c.load_last) && !raw(c.last_config).empty() && !load_config(raw(c.last_config), true)) raw(c.last_config).clear();
     c.local_snapshot = config::encode(true);
     c.config_snapshot = config::encode(false);
 }

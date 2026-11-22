@@ -118,6 +118,7 @@ void popup_toggle(const char* id) {
 }
 void popup_close_current() { Context& c = ctx(); if (c.current_popup) c.popups[c.current_popup].open = false; }
 void popups_close_all() { for (auto& kv : ctx().popups) kv.second.open = false; }
+bool popups_visible() { for (auto& kv : ctx().popups) if (kv.second.open || kv.second.t > 0.f) return true; return false; }
 
 bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float est_h) {
     Context& c = ctx();
@@ -161,7 +162,7 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     dl->PushClipRectFullScreen();   // the shadow lives outside the window
     draw_shadow(dl, wp, wp + ws, 10_dp, 0.9f, 0.45f);
     dl->PopClipRect();
-    dl->AddRectFilled(wp, wp + ws, panel_col(mix(T().surface, T().raised, *c.dark ? 0.5f : 0.f)), 10_dp);
+    dl->AddRectFilled(wp, wp + ws, panel_col(mix(T().surface, T().raised, raw(c.dark) ? 0.5f : 0.f)), 10_dp);
     dl->AddRect(wp, wp + ws, panel_col(T().border), 10_dp);
     return true;
 }
@@ -185,9 +186,10 @@ bool small_button(const char* id, const char* icon, const char* label, ImVec2 si
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 a = ImGui::GetCursorScreenPos();
     bool clicked = ImGui::InvisibleButton(id, size);
-    float h = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
+    ImGuiID item = ImGui::GetItemID();   // keyed by this button, so neighbours don't share a hover
+    float h = anim(ImHashStr("h", 0, item), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
     bool held = ImGui::IsItemActive();
-    float press = anim(ImGui::GetID("p"), held ? 1.f : 0.f, 30.f);
+    float press = anim(ImHashStr("p", 0, item), held ? 1.f : 0.f, 30.f);
     ImVec2 inset(press * 1_dp, press * 1_dp);
     ImVec2 b = a + size;
     ImVec4 fg;
@@ -220,7 +222,9 @@ bool menu_row(const char* id, const char* icon, const char* label, const char* h
     const float rh = 30_dp;
     if (!enabled) ImGui::BeginDisabled();
     bool clicked = ImGui::InvisibleButton(id, ImVec2(rw, rh));
-    float hv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
+    // keyed by this row's button: the rows of one popup share an ID scope, so GetID("h") gave
+    // them all one animation and hovering any row lit up every row
+    float hv = anim(ImHashStr("h", 0, ImGui::GetItemID()), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
     if (!enabled) ImGui::EndDisabled();
     if (hv > 0.f) dl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().hover, hv * 0.7f), 6_dp);
     ImVec4 fg = enabled ? mix(mix(T().muted, T().text, 0.7f), T().text, hv) : T().faint;
@@ -416,7 +420,7 @@ static bool mini_slider(const char* id, const char* label, float* v, float mn, f
     float hv = anim(ImGui::GetID(id), (hov || act) ? 1.f : 0.f, 18.f);
     text_in(dl, c.body, c.fs - 1_dp, Box::at(p, ImVec2(lw, h)), col(T().muted), label);
     float cy = std::round(p.y + h * 0.5f), f = saturate((*v - mn) / (mx - mn));
-    dl->AddRectFilled(ImVec2(tx0, cy - 2_dp), ImVec2(tx1, cy + 2_dp), col(*c.dark ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), 2_dp);
+    dl->AddRectFilled(ImVec2(tx0, cy - 2_dp), ImVec2(tx1, cy + 2_dp), col(raw(c.dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), 2_dp);
     dl->AddRectFilled(ImVec2(tx0, cy - 2_dp), ImVec2(tx0 + (tx1 - tx0) * f, cy + 2_dp), col(T().accent), 2_dp);
     ImVec2 kc(tx0 + (tx1 - tx0) * f, cy);
     dl->AddCircleFilled(kc, 6_dp + hv, col(T().accent));
@@ -590,6 +594,7 @@ static void color_button(Item& it, Setting* s, ImVec2 a, ImVec2 size, bool alpha
         sync_hsv(it.hsv[0], *(ImVec4*)s->ptr());
         sync_hsv(it.hsv[1], color_fx(s).has_c2 ? color_fx(s).c2 : fx_second_color(s));
     }
+    if (s == it.color) { it.swatch_min = a; it.swatch_max = a + size; }   // the right-click menu targets it
     float h = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
     float open = anim(ImGui::GetID("o"), popup_is_open("##picker") ? 1.f : 0.f, 18.f);
     swatch(dl, a, a + size, s, 6_dp, std::max(h, open));
@@ -665,21 +670,21 @@ static void draw_toggle(Item& it, float w, bool checkbox) {
         label_text(dl, it, p, K_ROW, hv, ax - p.x - 8_dp);
         const float th = 20_dp;
         ImVec2 ta(right - sw_w, std::round(p.y + (K_ROW - th) * 0.5f)), tb = ta + ImVec2(sw_w, th);
-        ImVec4 off = *ctx().dark ? mix(T().hover, T().faint, hv * 0.35f) : mix(ImVec4(0.82f, 0.84f, 0.87f, 1.f), ImVec4(0.74f, 0.76f, 0.80f, 1.f), hv);
+        ImVec4 off = raw(ctx().dark) ? mix(T().hover, T().faint, hv * 0.35f) : mix(ImVec4(0.82f, 0.84f, 0.87f, 1.f), ImVec4(0.74f, 0.76f, 0.80f, 1.f), hv);
         dl->AddRectFilled(ta, tb, col(mix(off, T().accent, on)), th * 0.5f);
         float kr = 7_dp;
         float stretch = pr * 4_dp;
         float kx0 = ta.x + 3_dp + (sw_w - 6_dp - kr * 2.f - stretch) * on;
         ImVec2 ka(kx0, ta.y + 3_dp), kb(kx0 + kr * 2.f + stretch, ta.y + 3_dp + kr * 2.f);
         dl->AddRectFilled(ka + ImVec2(0, 1_dp), kb + ImVec2(0, 1_dp), col(ImVec4(0, 0, 0, 0.22f)), kr);
-        dl->AddRectFilled(ka, kb, col(mix(*ctx().dark ? T().muted : ImVec4(1, 1, 1, 1), ImVec4(1, 1, 1, 1), on)), kr);
+        dl->AddRectFilled(ka, kb, col(mix(raw(ctx().dark) ? T().muted : ImVec4(1, 1, 1, 1), ImVec4(1, 1, 1, 1), on)), kr);
     }
 }
 
 static void slider_track(ImDrawList* dl, ImVec2 a, float w, float f0, float f1) {
     const float th = 4_dp;
     ImVec2 ta(a.x, a.y - th * 0.5f), tb(a.x + w, a.y + th * 0.5f);
-    dl->AddRectFilled(ta, tb, col(*ctx().dark ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), th * 0.5f);
+    dl->AddRectFilled(ta, tb, col(raw(ctx().dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), th * 0.5f);
     if (f1 > f0) dl->AddRectFilled(ImVec2(a.x + w * f0, ta.y), ImVec2(a.x + w * f1, tb.y), col(T().accent), th * 0.5f);
 }
 
@@ -1086,14 +1091,19 @@ static void item_context(Item& it, ImVec2 p, float w, float h) {
         popup_open("##ctx", false);
         menu_pos = ImGui::GetIO().MousePos;
         c.right_consumed_frame = ImGui::GetFrameCount();
+        // the menu acts on what was right-clicked: the colour swatch, or else the setting's value
+        it.ctx_color = it.color && it.swatch_max.x > it.swatch_min.x && ImGui::IsMouseHoveringRect(it.swatch_min, it.swatch_max);
     }
-    bool can_bind = bindable(it) && it.s->vb;
+    bool on_color = it.ctx_color && it.color;
+    Setting* target = on_color ? it.color : it.s;
+    bool can_bind = !on_color && bindable(it) && it.s->vb;
     if (!begin_popup_anim("##ctx", menu_pos + ImVec2(2_dp, 2_dp), 212_dp, 6_dp, (can_bind ? 4 : 3) * 32_dp - 2_dp)) {
         value_binds_popup(it);
         return;
     }
     const float rw = 200_dp;
-    bool modified = item_modified(it);
+    auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
+    bool modified = on_color ? mod(it.color) : mod(it.s) || mod(it.bind);
     if (menu_row("##reset", TS_ICON_ROTATE_CCW, ui("ui.reset_default"), nullptr, modified, rw)) {
         auto rs = [](Setting* s) {
             if (!s) return;
@@ -1101,17 +1111,18 @@ static void item_context(Item& it, ImVec2 p, float w, float h) {
             if (s->fx) { s->fx->reset(); fire_changed(s->fx); }
             if (s->vb) { s->vb->reset(); fire_changed(s->vb); }
         };
-        rs(it.s); rs(it.color); rs(it.bind);
+        if (on_color) rs(it.color);
+        else { rs(it.s); rs(it.bind); }
         popup_close_current();
     }
-    std::string v = value_to_text(it.s->stored());
+    std::string v = value_to_text(target->stored());
     std::string shown = v.size() > 14 ? v.substr(0, 13) + "..." : v;
     for (char& ch : shown) if (ch == '\n') ch = ',';
-    if (menu_row("##copy", TS_ICON_COPY, ui("ui.copy_value"), shown.c_str(), true, rw)) { ImGui::SetClipboardText(v.c_str()); popup_close_current(); }
-    if (menu_row("##paste", TS_ICON_CLIPBOARD_PASTE, ui("ui.paste_value"), nullptr, true, rw)) {
+    if (menu_row("##copy", TS_ICON_COPY, ui(on_color ? "ui.copy_color" : "ui.copy_value"), shown.c_str(), true, rw)) { ImGui::SetClipboardText(v.c_str()); popup_close_current(); }
+    if (menu_row("##paste", TS_ICON_CLIPBOARD_PASTE, ui(on_color ? "ui.paste_color" : "ui.paste_value"), nullptr, true, rw)) {
         const char* clip = ImGui::GetClipboardText();
         Value nv;
-        if (clip && value_from_text(it.s->kind, clip, nv)) { clamp_value(it.s, nv); store_value(it.s, nv); fire_changed(it.s); }
+        if (clip && value_from_text(target->kind, clip, nv)) { clamp_value(target, nv); store_value(target, nv); fire_changed(target); }
         else notify(ui("ui.cant_paste"), clip && *clip ? ui("ui.cant_paste_kind") : ui("ui.clipboard_empty"), Toast::Warning, 3.f);
         popup_close_current();
     }
@@ -1134,6 +1145,7 @@ void draw_item(Item& it, float w) {
     Context& c = ctx();
     c.in_widget = true;
     ImGui::PushID((int)it.uid);
+    it.swatch_min = it.swatch_max = ImVec2(0, 0);   // set again if the swatch is drawn this frame
     bool disabled = !is_enabled(it);
     bool group_off = it.group && it.group->header_ && !*(bool*)it.group->header_->ptr();
     if (disabled) ImGui::BeginDisabled();

@@ -78,18 +78,18 @@ int main() {
         // Your app, using the values (Tessera already handled the menu key and key binds)
         ImGuiIO& io = ImGui::GetIO();
         fps.push(io.Framerate);
-        if (spin.active()) angle += *speed * io.DeltaTime;   // on, and its key condition holds
-        if (*show) {
+        if (spin.active()) angle += speed.value() * io.DeltaTime;   // on, usable, and its key condition holds
+        if (show.active()) {
             ImDrawList* dl = ImGui::GetBackgroundDrawList();
             ImVec2 c(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
-            float r = *radius * g_zoom;
-            ImU32 color = ImGui::ColorConvertFloat4ToU32(ts::live(show.color_var()));   // live(): animated colours too
+            float r = radius.value() * g_zoom;
+            ImU32 color = ImGui::ColorConvertFloat4ToU32(show.color_var().live());   // live(): animated colours too
             dl->PathClear();
-            for (int i = 0; i < *sides; i++) {
-                float a = angle + 6.2831853f * (float)i / (float)*sides;
+            for (int i = 0; i < sides.value(); i++) {
+                float a = angle + 6.2831853f * (float)i / (float)sides.value();
                 dl->PathLineTo(ImVec2(c.x + std::cos(a) * r, c.y + std::sin(a) * r));
             }
-            if (*shape == 1) dl->PathFillConvex(color); else dl->PathStroke(color, ImDrawFlags_Closed, 3.f);
+            if (shape.value() == 1) dl->PathFillConvex(color); else dl->PathStroke(color, ImDrawFlags_Closed, 3.f);
         }
         // Clicks and keys that land on the menu shouldn't also reach your app
         if (!io.WantCaptureMouse && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { /* your click handling */ }

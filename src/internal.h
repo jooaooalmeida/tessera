@@ -14,6 +14,10 @@
 
 namespace ts {
 
+// Tessera's own access to a handle's value: readable and writable, without firing on_change
+// (the public API only offers value() and set()).
+template <class T> T& raw(const Var<T>& v) { return *static_cast<T*>(detail::value(v.setting())); }
+
 // ---------------------------------------------------------------------------------------------
 // Scale. Every layout length is written in 100%-scale units with the _dp suffix (30_dp), so the
 // whole interface follows the user's scale setting. Fonts are re-rasterised at the scaled size.
@@ -168,6 +172,8 @@ struct Item {
     int drag_row = -1;          // entry being dragged
     float drag_grab = 0.f;      // where in the row it was grabbed
     Rescan rescan;              // IT_ComboText: when to call refresh
+    ImVec2 swatch_min, swatch_max;   // attached colour swatch this frame (empty when not drawn)
+    bool ctx_color = false;     // the right-click menu was opened on the swatch: it acts on the colour
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -249,6 +255,7 @@ public:
     bool fades_with_style() const override { return true; }
     RowAnim anim;
     std::unordered_map<std::string, BindRow> last;   // rows keep their text while fading out
+    Var<bool> show_all;                              // also list binds that aren't in effect
     ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
     ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;
 };
@@ -373,6 +380,10 @@ struct Context {
     std::unordered_map<ImGuiID, PopupState> popups;
     ImGuiID current_popup = 0;
     ImVec2 ctx_menu_at, vb_menu_at, group_menu_at;
+    Tab* scope_tab = nullptr;      // right-clicked tab or subtab (scope_sub set) for the scope menu
+    Subtab* scope_sub = nullptr;
+    ImVec2 scope_at;
+    bool scope_request = false;    // open the scope menu at the menu window's level this frame
     std::unordered_map<std::string, float> search_heights;
     std::vector<CapMetrics> cap_cache;
     Tab* tab_slide_from = nullptr;
@@ -413,7 +424,7 @@ struct Context {
 
 Context& ctx();
 bool has_ctx();
-inline bool reduced_motion() { return ctx().reduced_motion.valid() && *ctx().reduced_motion; }
+inline bool reduced_motion() { return ctx().reduced_motion.valid() && raw(ctx().reduced_motion); }
 // motion distance: 0 with reduced motion
 inline float motion(float v) { return reduced_motion() ? 0.f : v; }
 float anim_k(float speed);   // per-frame easing factor for a speed (applies anim speed / reduced motion)
@@ -532,6 +543,7 @@ void popup_toggle(const char* id);
 bool popup_is_open(const char* id);
 void popup_close_current();
 void popups_close_all();
+bool popups_visible();   // any popup open or still fading out
 void end_popup_anim();
 bool small_button(const char* id, const char* icon, const char* label, ImVec2 size, bool primary = false, bool danger = false);
 // context-menu row inside a popup; returns true when clicked
@@ -567,7 +579,9 @@ void config_frame();
 void config_first_frame();
 std::string slugify(std::string_view s);
 using SettingFilter = std::function<bool(Setting&)>;
-std::vector<uint8_t> encode_filtered(const SettingFilter& f);
+// with_defaults: also write settings at their default, so the result lists exactly which settings it
+// covers (group / subtab / tab copies: pasting then touches only those)
+std::vector<uint8_t> encode_filtered(const SettingFilter& f, bool with_defaults = false);
 // apply a blob to the settings f accepts (those absent from it go back to defaults).
 // With dry_entries set nothing is applied: it receives the entry count and matched how many of
 // them f accepts.

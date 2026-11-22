@@ -116,10 +116,10 @@ static void collect_binds(std::vector<BindRow>& out) {
                 for (auto& it : g->items_) {
                     if (it->bind && it->s->stored().b && ((Keybind*)it->bind->ptr())->key != ImGuiKey_None) {
                         key_label(*(Keybind*)it->bind->ptr(), kb, sizeof kb);
-                        out.push_back({it->bind->path, it->label, kb, detail::item_active(it.get())});
+                        out.push_back({it->bind->path, it->label, kb, detail::active(it->s)});
                     } else if (it->type == IT_Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {
                         key_label(*(Keybind*)it->s->ptr(), kb, sizeof kb);
-                        out.push_back({it->s->path, it->label, kb, detail::key_active(it->s)});
+                        out.push_back({it->s->path, it->label, kb, detail::active(it->s)});
                     }
                     if (it->s && it->s->vb) {
                         for (size_t i = 0; i < it->s->vbinds.size(); i++) {
@@ -138,6 +138,9 @@ ImVec2 KeybindList::draw(ImDrawList* dl, ImVec2 p, float a) {
     Context& c = ctx();
     std::vector<BindRow> binds;
     collect_binds(binds);
+    bool any_bound = !binds.empty();
+    // by default only what's in effect right now; rows slide in and out as keys activate
+    if (!show_all.valid() || !raw(show_all)) binds.erase(std::remove_if(binds.begin(), binds.end(), [](const BindRow& b) { return !b.on; }), binds.end());
     std::vector<std::string> keys;
     for (auto& b : binds) keys.push_back(b.key);
     anim.update(keys);
@@ -154,7 +157,7 @@ ImVec2 KeybindList::draw(ImDrawList* dl, ImVec2 p, float a) {
     float y = p.y + head + 4_dp;
     if (anim.empty_t > 0.01f) {
         float ea = a * ease_out(anim.empty_t);
-        text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), col(T().faint, ea), ui("ui.nothing_bound"));
+        text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), col(T().faint, ea), any_bound ? ui("ui.no_active_binds") : ui("ui.nothing_bound"));
         y += row * ease_out(anim.empty_t);
     }
     for (auto& r : anim.rows) {
@@ -345,6 +348,10 @@ void overlays_init() {
     c.overlays.emplace_back(wm);
     auto* kb = new KeybindList();
     register_overlay(kb, "keybinds", "Keybind list", false);
+    Var<bool> kb_on = kb->enabled;
+    kb->show_all = overlays_group()->toggle("keybinds_all", "Show inactive binds", false).local()
+        .tooltip("List every bound key, not just the ones in effect. Handy while you learn your binds.")
+        .visible_if([kb_on] { return raw(kb_on); });
     c.overlays.emplace_back(kb);
 }
 
@@ -476,14 +483,14 @@ void overlays_frame() {
         Overlay& o = *c.overlays[i];
         ImVec2 sz = o.size_.x > 0.f ? o.size_ : ImVec2(200_dp, 60_dp);
         ImVec2 room(std::max(0.f, disp.x - sz.x), std::max(0.f, disp.y - sz.y));
-        ImVec2 n = *o.pos, p;
+        ImVec2 n = raw(o.pos), p;
         if (n.x < 0.f && n.y < 0.f) p = o.default_pos(disp, sz);
         else p = ImVec2(n.x / 10000.f * room.x, n.y / 10000.f * room.y);
         if (c.dragging == &o) {
-            ImVec2 raw = io.MousePos - c.drag_offset;
-            if (io.KeyShift) p = ImVec2(snap_axis(raw.x, sz.x, disp.x, c.snap_guides.x), snap_axis(raw.y, sz.y, disp.y, c.snap_guides.y));
-            else p = raw;   // free move; Shift snaps
-            *o.pos = ImVec2(room.x > 0.f ? std::round(saturate(p.x / room.x) * 10000.f) : 0.f, room.y > 0.f ? std::round(saturate(p.y / room.y) * 10000.f) : 0.f);
+            ImVec2 want = io.MousePos - c.drag_offset;
+            if (io.KeyShift) p = ImVec2(snap_axis(want.x, sz.x, disp.x, c.snap_guides.x), snap_axis(want.y, sz.y, disp.y, c.snap_guides.y));
+            else p = want;   // free move; Shift snaps
+            raw(o.pos) = ImVec2(room.x > 0.f ? std::round(saturate(p.x / room.x) * 10000.f) : 0.f, room.y > 0.f ? std::round(saturate(p.y / room.y) * 10000.f) : 0.f);
         }
         p.x = clampf(p.x, 0.f, std::max(0.f, disp.x - sz.x));
         p.y = clampf(p.y, 0.f, std::max(0.f, disp.y - sz.y));
@@ -499,7 +506,7 @@ void overlays_frame() {
     float k = 1.f - std::exp(-40.f * c.dt);   // snaps settle quickly; the outline is drawn from the same position
     for (size_t i = 0; i < c.overlays.size(); i++) {
         Overlay& o = *c.overlays[i];
-        o.alpha_ += ((*o.enabled ? 1.f : 0.f) - o.alpha_) * anim_k(20.f);
+        o.alpha_ += ((raw(o.enabled) ? 1.f : 0.f) - o.alpha_) * anim_k(20.f);
         if (o.shown_.x < 0.f) o.shown_ = target[i];
         if ((c.dragging == &o && !io.KeyShift) || reduced_motion()) o.shown_ = target[i];
         else o.shown_ = o.shown_ + (target[i] - o.shown_) * k;

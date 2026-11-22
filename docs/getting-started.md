@@ -121,17 +121,121 @@ named in upper case with underscores).
 
 ## 5. Use the values
 
-A handle reads like a pointer:
+Every handle works the same way, whatever created it:
 
 ```cpp
-if (*show) draw_circle(*radius, *sides, *shape == 1);
-if (spin.active()) angle += speed * dt;      // on AND its key condition holds (here: toggled with S)
-ImVec4 c = ts::live(show.color_var());       // the colour right now (users can animate colours)
+if (show.active()) draw_circle(radius.value(), sides.value(), shape.value() == 1);
+if (spin.active()) angle += speed * dt;
+ImVec4 c = show.color_var().live();          // the colour right now (users can animate colours)
 ```
 
-Handles are cheap to copy and stay valid until `ts::shutdown()`, so store them wherever your
-code needs them: globals, members, or a struct of settings. From any file you can also look a
-value up by its path: `ts::get<float>("scene.radius")`.
+- `handle.value()` reads the value. Change it with `handle.set(v)`.
+- `handle.active()` says whether the setting is in effect right now: what the menu shows as on
+  and usable. A row greyed out by its group's header switch or by `enabled_if`, or hidden by
+  `visible_if`, is not active. A toggle or checkbox must also be on, and if it has a key bound
+  (`.keybind()`), the key condition must hold: held, toggled on, or always. Use `active()` to
+  decide whether a feature runs, and `value()` for the value itself.
+- `colour.live()` gives a colour as it should be drawn now; users can animate colours.
+- `keybind.pressed()` says whether a keybind's key went down this frame.
+- `curve.eval(t)` gives a curve's value at `t` (0 to 1).
+
+Handles are cheap to copy and stay valid until `ts::shutdown()`.
+
+### From other files
+
+The menu is usually built in one file and its values used in others, where `show` and `spin`
+don't exist. There are two ways to reach them.
+
+**Share the handles.** Put them in a struct that every file can see, and fill it while building
+the menu. The compiler checks every name and type, so this is the safest option:
+
+```cpp
+// settings.h
+#pragma once
+#include "tessera.h"
+
+struct Settings {
+    ts::Var<bool>   show, spin;
+    ts::Var<ImVec4> show_color;
+    ts::Var<float>  radius;
+    ts::Var<int>    sides, shape;
+};
+extern Settings settings;
+void build_menu();   // once, after ts::init()
+```
+
+```cpp
+// menu.cpp
+#include "settings.h"
+Settings settings;
+
+void build_menu() {
+    auto& scene = ts::tab("Scene", TS_ICON_SHAPES);
+    auto& look  = scene.group("Circle");
+    auto show = look.toggle("show", "Show circle", true).color();
+    settings.show       = show;
+    settings.show_color = show.color_var();
+    settings.radius     = look.slider("radius", "Radius", 10.f, 300.f, 120.f, "%.0f px");
+    settings.sides      = look.slider("sides", "Sides", 3, 64, 48);
+    settings.shape      = look.segmented("fill", "Style", {"Outline", "Filled"}, 1);
+    settings.spin       = scene.group("Motion").toggle("spin", "Spin", true).keybind(ImGuiKey_S, ts::BindMode::Toggle);
+}
+```
+
+```cpp
+// game.cpp
+#include "settings.h"
+
+if (settings.show.active()) draw_circle(settings.radius.value(), settings.sides.value(), settings.shape.value() == 1);
+if (settings.spin.active()) angle += speed * dt;
+ImVec4 c = settings.show_color.live();
+```
+
+**Look them up by path.** No shared header needed: `ts::get<T>(path)` finds a setting by its
+path, `tab.subtab.id`. The parts are the tab and subtab names in lower case, with spaces turned
+into underscores, then the id. Group names aren't part of it, and a tab without subtabs has no
+subtab part:
+
+| setting | path |
+|---|---|
+| `radius` in tab "Scene" (no subtabs) | `scene.radius` |
+| `fov` in tab "Aimbot", subtab "Field of View" | `aimbot.field_of_view.fov` |
+| the colour attached to a toggle with `.color()` | `scene.show.color` |
+| the key attached to a toggle with `.keybind()` | `scene.spin.key` |
+
+`T` must match the widget: `bool` for toggles and checkboxes, `float` or `int` for sliders (as
+created), `int` for combos, selects and segmented, `uint64_t` for multi, `ImVec2` for range,
+`ImVec4` for colours, `ts::Keybind` for keybinds, `std::string` for inputs,
+`std::vector<std::string>` for lists and `ts::Curve` for curves. A wrong path or type gives an
+invalid handle: check `valid()`, because reading an invalid one asserts.
+
+Each `get()` searches by name, so look values up once, after the menu is built, and keep the
+handles:
+
+```cpp
+// game.cpp
+#include "tessera.h"
+
+static ts::Var<float> radius;
+static ts::Var<bool>  spin;
+
+void game_init() {                                  // after the menu is built
+    radius = ts::get<float>("scene.radius");
+    spin   = ts::get<bool>("scene.spin");
+    IM_ASSERT(radius.valid() && spin.valid());
+}
+
+void game_frame(float dt) {
+    if (spin.active()) angle += speed * dt;
+    draw_circle(radius.value());
+}
+```
+
+The menu shows labels, not paths. To see the paths, write a translation template with
+`ts::export_language_template("paths.lang")`. Among the group titles and tooltips, each setting
+appears as `path = English label`. Attached `.color` and `.key` aren't listed.
+
+### Binding, reacting and setting
 
 If you already have variables, `bind()` makes the menu read and write yours, and their current
 values become the defaults:

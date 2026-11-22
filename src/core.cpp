@@ -495,9 +495,23 @@ Setting* item_keybind(Item* it, Keybind k) {
 }
 Setting* item_color_setting(Item* it) { return it->color; }
 Setting* item_keybind_setting(Item* it) { return it->bind; }
-bool item_active(Item* it) {
-    bool on = *(bool*)it->s->ptr();
-    return on && (!it->bind || key_active(it->bind));
+// Var::active(): in effect right now, i.e. what the menu shows as on and usable.
+bool active(Setting* s) {
+    IM_ASSERT(s && "invalid ts::Var");
+    Item* it = s->owner;
+    if (!it) return s->kind == Kind::Bool ? *(bool*)s->ptr() : s->kind == Kind::Key ? key_active(s) : true;
+    Group* g = it->group;
+    if (g && g->header_ == s) return *(bool*)s->ptr();   // a group's header switch is never greyed out itself
+    if (it->s != s) return active(it->s);                // attached colour, key, hotkey: follow the row
+    // greyed out (or hidden) rows are not in effect
+    if (g && g->header_ && !*(bool*)g->header_->ptr()) return false;
+    if (it->visible && !it->visible()) return false;
+    if (it->enabled && !it->enabled()) return false;
+    switch (s->kind) {
+    case Kind::Bool: return *(bool*)s->ptr() && (!it->bind || key_active(it->bind));
+    case Kind::Key: return key_active(s);
+    default: return true;
+    }
 }
 bool key_active(Setting* s) {
     if (!s) return false;
@@ -672,7 +686,7 @@ void push_text_colors(ImVec4 text, ImVec4 hint) {
 // ---------------------------------------------------------------------------------------------
 float anim_k(float speed) {
     Context& c = ctx();
-    float mul = c.anim_speed.valid() ? *c.anim_speed : 1.f;
+    float mul = c.anim_speed.valid() ? raw(c.anim_speed) : 1.f;
     if (reduced_motion()) mul *= 2.5f;   // fewer moving parts and quicker fades
     return 1.f - std::exp(-speed * mul * c.dt);
 }
@@ -1094,7 +1108,7 @@ void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha
 void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) {
     const Theme& t = ctx().theme;
     draw_shadow(dl, a, b, rounding, alpha * 0.7f, 0.5f);
-    dl->AddRectFilled(a, b, panel_col(mix(t.surface, t.raised, *ctx().dark ? 0.35f : 0.f), alpha), rounding);
+    dl->AddRectFilled(a, b, panel_col(mix(t.surface, t.raised, raw(ctx().dark) ? 0.35f : 0.f), alpha), rounding);
     dl->AddRect(a, b, panel_col(t.border, alpha), rounding);
 }
 
@@ -1367,52 +1381,87 @@ void tips_frame() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Group menu: reset / copy / paste a whole card
+// Scope menus: reset / copy / paste a whole card, subtab or tab
 // ---------------------------------------------------------------------------------------------
 static void group_settings(Group* g, std::vector<Setting*>& out) {
     auto add = [&](Setting* s) { if (s) { out.push_back(s); if (s->fx) out.push_back(s->fx); if (s->vb) out.push_back(s->vb); } };
     for (auto& it : g->items_) { add(it->s); add(it->color); add(it->bind); }
 }
+static void subtab_settings(Subtab* sub, std::vector<Setting*>& out) { for (auto& g : sub->groups_) group_settings(g.get(), out); }
+static void tab_settings(Tab* tab, std::vector<Setting*>& out) { for (auto& sub : tab->subs_) subtab_settings(sub.get(), out); }
 
-static void group_menu(Group* g, ImVec2 at) {
-    if (!begin_popup_anim("##gmenu", at, 224_dp, 6_dp, 3 * 32_dp - 2_dp)) return;
+struct ScopeText { const char *reset, *copy, *paste, *copied, *pasted, *other; };
+static const ScopeText kGroupText  = {"ui.group_reset", "ui.group_copy", "ui.group_paste", "ui.group_copied", "ui.group_pasted", "ui.paste_other_group"};
+static const ScopeText kSubtabText = {"ui.subtab_reset", "ui.subtab_copy", "ui.subtab_paste", "ui.subtab_copied", "ui.subtab_pasted", "ui.paste_other_subtab"};
+static const ScopeText kTabText    = {"ui.tab_reset", "ui.tab_copy", "ui.tab_paste", "ui.tab_copied", "ui.tab_pasted", "ui.paste_other_tab"};
+
+// collect() fills the scope's settings; only called while the popup is showing
+static void scope_menu(const char* popup_id, ImVec2 at, const std::function<void(std::vector<Setting*>&)>& collect, const std::string& name, const ScopeText& k) {
+    if (!begin_popup_anim(popup_id, at, 224_dp, 6_dp, 3 * 32_dp - 2_dp)) return;
     std::vector<Setting*> ss;
-    group_settings(g, ss);
-    auto in_group = [ss](Setting& s) { return std::find(ss.begin(), ss.end(), &s) != ss.end(); };
+    collect(ss);
+    auto in_scope = [&ss](Setting& s) { return std::find(ss.begin(), ss.end(), &s) != ss.end(); };
     int modified = 0;
     for (Setting* s : ss) if (!s->is_default()) modified++;
     const float rw = 212_dp;
     char hint[32];
     snprintf(hint, sizeof hint, "%d", modified);
-    if (menu_row("##greset", TS_ICON_ROTATE_CCW, ui("ui.group_reset"), modified ? hint : nullptr, modified > 0, rw)) {
+    if (menu_row("##sreset", TS_ICON_ROTATE_CCW, ui(k.reset), modified ? hint : nullptr, modified > 0, rw)) {
         for (Setting* s : ss) if (!s->is_default()) { s->reset(); fire_changed(s); }
         popup_close_current();
     }
-    if (menu_row("##gcopy", TS_ICON_COPY, ui("ui.group_copy"), nullptr, true, rw)) {
-        std::string text = config::to_text(encode_filtered(in_group));
+    if (menu_row("##scopy", TS_ICON_COPY, ui(k.copy), nullptr, true, rw)) {
+        // defaults included: the copy says exactly which settings it covers
+        std::string text = config::to_text(encode_filtered(in_scope, true));
         ImGui::SetClipboardText(text.c_str());
         char body[96];
         snprintf(body, sizeof body, ui("ui.group_copied_body"), modified, (int)text.size());
-        notify(ui("ui.group_copied"), body, Toast::Success, 2.5f);
+        notify(ui(k.copied), body, Toast::Success, 2.5f);
         popup_close_current();
     }
-    if (menu_row("##gpaste", TS_ICON_CLIPBOARD_PASTE, ui("ui.group_paste"), nullptr, true, rw)) {
+    if (menu_row("##spaste", TS_ICON_CLIPBOARD_PASTE, ui(k.paste), nullptr, true, rw)) {
         const char* clip = ImGui::GetClipboardText();
         std::vector<uint8_t> blob;
         std::string err;
-        int matched = 0;
-        int entries = 0;
+        int matched = 0, entries = 0;
+        // only settings both in the copy and in this scope change, so a subtab's copy pasted on its
+        // tab (or a tab's on one of its subtabs) leaves everything else alone
+        std::vector<Setting*> hit;
+        auto in_both = [&](Setting& s) { if (!in_scope(s)) return false; hit.push_back(&s); return true; };
         if (!clip || !config::from_text(clip, blob)) notify(ui("ui.paste_failed"), ui("ui.clipboard_no_settings"), Toast::Warning, 3.f);
-        // dry run first: a string copied from another group would otherwise just reset this one
-        else if (!decode_filtered(blob.data(), blob.size(), &err, in_group, &matched, &entries)) notify(ui("ui.paste_failed"), err, Toast::Error, 3.f);
-        else if (entries > 0 && matched == 0) notify(ui("ui.paste_failed"), ui("ui.paste_other_group"), Toast::Warning, 3.f);
+        else if (!decode_filtered(blob.data(), blob.size(), &err, in_both, &matched, &entries)) notify(ui("ui.paste_failed"), err, Toast::Error, 3.f);
+        else if (entries > 0 && matched == 0) notify(ui("ui.paste_failed"), ui(k.other), Toast::Warning, 3.f);
         else {
-            decode_filtered(blob.data(), blob.size(), nullptr, in_group);
-            notify(ui("ui.group_pasted"), g->label_, Toast::Success, 2.5f);
+            decode_filtered(blob.data(), blob.size(), nullptr, [&hit](Setting& s) { return std::find(hit.begin(), hit.end(), &s) != hit.end(); });
+            notify(ui(k.pasted), name, Toast::Success, 2.5f);
         }
         popup_close_current();
     }
     end_popup_anim();
+}
+
+static void group_menu(Group* g, ImVec2 at) {
+    scope_menu("##gmenu", at, [g](std::vector<Setting*>& out) { group_settings(g, out); }, g->label_, kGroupText);
+}
+
+// right-clicked tab or subtab: requested from the sidebar / top bar, opened and drawn at the
+// menu window's level so the popup id is the same wherever it was asked for
+static void request_scope_menu(Tab* tab, Subtab* sub) {
+    Context& c = ctx();
+    if (!tab || tab == c.settings_tab) return;   // the built-in Settings tab has no scope menu
+    c.scope_tab = tab;
+    c.scope_sub = sub;
+    c.scope_at = ImGui::GetIO().MousePos + ImVec2(2_dp, 2_dp);
+    c.scope_request = true;
+}
+static void scope_menu_frame() {
+    Context& c = ctx();
+    if (c.scope_request) { popup_open("##scope", false); c.scope_request = false; }
+    Tab* tab = c.scope_tab;
+    Subtab* sub = c.scope_sub;
+    if (!tab) return;
+    if (sub) scope_menu("##scope", c.scope_at, [sub](std::vector<Setting*>& out) { subtab_settings(sub, out); }, sub->label_, kSubtabText);
+    else scope_menu("##scope", c.scope_at, [tab](std::vector<Setting*>& out) { tab_settings(tab, out); }, tab->label_, kTabText);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1455,7 +1504,7 @@ static void header_switch(ImDrawList* dl, Setting* s, ImVec2 p) {
     float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
     tip(hov, s, v ? ui("ui.group_turn_off") : ui("ui.group_turn_on"));
     ImGui::PopID();
-    ImVec4 off = *c.dark ? mix(t.hover, t.faint, hv * 0.35f) : mix(ImVec4(0.82f, 0.84f, 0.87f, 1.f), ImVec4(0.74f, 0.76f, 0.80f, 1.f), hv);
+    ImVec4 off = raw(c.dark) ? mix(t.hover, t.faint, hv * 0.35f) : mix(ImVec4(0.82f, 0.84f, 0.87f, 1.f), ImVec4(0.74f, 0.76f, 0.80f, 1.f), hv);
     dl->AddRectFilled(p, p + ImVec2(w, h), col(mix(off, t.accent, on)), h * 0.5f);
     float kr = h * 0.5f - 3_dp;
     ImVec2 kc(p.x + 3_dp + kr + (w - 6_dp - kr * 2.f) * on, p.y + h * 0.5f);
@@ -1702,6 +1751,7 @@ static void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw) {
         ImGui::PushID(tab);
         bool clicked = ImGui::InvisibleButton("##tab", ImVec2(rw, row_h));
         bool hov = ImGui::IsItemHovered();
+        if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) request_scope_menu(tab, nullptr);
         if (clicked && (c.active_tab != tab || c.search[0])) { c.active_tab = tab; c.search[0] = 0; }
         bool act = c.active_tab == tab && !c.search[0];
         float h = anim(ImGui::GetID("hov"), hov && !act ? 1.f : 0.f, 18.f);
@@ -1792,13 +1842,13 @@ static void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw) {
     float bx = x0 + (rw - btn) - (rw - btn) * 0.5f * c.sidebar_t;
     ImVec2 bp(std::round(bx), by + 6_dp);
     ImGui::SetCursorScreenPos(bp);
-    if (ImGui::InvisibleButton("##collapse", ImVec2(btn, btn))) c.sidebar_collapsed.set(!*c.sidebar_collapsed);
+    if (ImGui::InvisibleButton("##collapse", ImVec2(btn, btn))) c.sidebar_collapsed.set(!raw(c.sidebar_collapsed));
     bool chov = ImGui::IsItemHovered();
     float h = anim(ImGui::GetID("col_hov"), chov ? 1.f : 0.f, 18.f);
     dl->AddRectFilled(bp, bp + ImVec2(btn, btn), col(t.hover, h * 0.6f), 8_dp);
     icon_centered(dl, bp + ImVec2(btn * 0.5f, btn * 0.5f), 16_dp, col(mix(t.muted, t.text, h)),
-                  *c.sidebar_collapsed ? TS_ICON_PANEL_LEFT_OPEN : TS_ICON_PANEL_LEFT_CLOSE);
-    tip(chov, &c.sidebar_collapsed, *c.sidebar_collapsed ? ui("ui.expand_sidebar") : ui("ui.collapse_sidebar"));
+                  raw(c.sidebar_collapsed) ? TS_ICON_PANEL_LEFT_OPEN : TS_ICON_PANEL_LEFT_CLOSE);
+    tip(chov, &c.sidebar_collapsed, raw(c.sidebar_collapsed) ? ui("ui.expand_sidebar") : ui("ui.collapse_sidebar"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1899,6 +1949,7 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
             ImGui::PushID((int)i);
             if (ImGui::InvisibleButton("##sub", ImVec2(widths[i], sh - pad * 2.f))) tab->active_ = (int)i;
             bool hov = ImGui::IsItemHovered();
+            if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) request_scope_menu(tab, tab->subs_[i].get());
             float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
             ImGui::PopID();
             bool act = tab->active_ == (int)i;
@@ -1926,7 +1977,7 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         float ind_x = seg_x(from) + (seg_x(to) - seg_x(from)) * slide;
         float ind_w = widths[from] + (widths[to] - widths[from]) * slide;
         ImVec2 pa(sa.x + ind_x, sa.y + pad), pb(pa.x + ind_w, sa.y + sh - pad);
-        bool dark = *c.dark;
+        bool dark = raw(c.dark);
         if (!dark) dl->AddRectFilled(pa + ImVec2(0, 1_dp), pb + ImVec2(0, 1.5_dp), col(t.shadow, 0.6f), 7_dp);
         dl->AddRectFilled(pa, pb, col(dark ? t.hover : t.surface), 7_dp);
         split.Merge(dl);
@@ -1938,6 +1989,7 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         ImGui::SetCursorScreenPos(da);
         if (ImGui::InvisibleButton("##subdrop", ImVec2(dw, sh))) popup_toggle("##subs");
         bool hov = ImGui::IsItemHovered();
+        if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) request_scope_menu(tab, tab->subs_[std::min(tab->active_, (int)tab->subs_.size() - 1)].get());
         bool open = popup_is_open("##subs");
         float hv = anim(ImGui::GetID("sdh"), hov ? 1.f : 0.f, 18.f);
         field_frame(dl, da, da + ImVec2(dw, sh), hv, open ? 1.f : 0.f, 9_dp);
@@ -1964,7 +2016,7 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         subs_end = da.x + dw;
     }
 
-    if (icon_button("##theme", tb, bs, *c.dark ? TS_ICON_MOON : TS_ICON_SUN, *c.dark ? ui("ui.to_light") : ui("ui.to_dark"))) c.dark.set(!*c.dark);
+    if (icon_button("##theme", tb, bs, raw(c.dark) ? TS_ICON_MOON : TS_ICON_SUN, raw(c.dark) ? ui("ui.to_light") : ui("ui.to_dark"))) c.dark.set(!raw(c.dark));
 
     // --- search: a field when there's room, otherwise an icon that expands while in use --------
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) { c.search_open = true; c.search_focus = true; }
@@ -2058,13 +2110,13 @@ static void draw_menu() {
     float e = ease_out(c.open_t);
     float a = e * (1.f - drag_fade);   // dragging an overlay: the menu fades out of the way, and back in on release
 
-    c.sidebar_t = anim(ImHashStr("tessera_sidebar"), *c.sidebar_collapsed ? 1.f : 0.f, 14.f);
+    c.sidebar_t = anim(ImHashStr("tessera_sidebar"), raw(c.sidebar_collapsed) ? 1.f : 0.f, 14.f);
     const float sw = std::round(210_dp + (68_dp - 210_dp) * c.sidebar_t);
 
     // size: a fraction of the display, so the menu keeps its proportions at any resolution
     // (never smaller than what its layout needs at the current scale)
     const ImVec2 min_px(std::round(620.f * c.scale), std::round(440.f * c.scale));
-    ImVec2 ext = *c.menu_size;
+    ImVec2 ext = raw(c.menu_size);
     ImVec2 size = ext.x < 0.f ? c.opt.size * c.scale : ImVec2(ext.x / 10000.f * io.DisplaySize.x, ext.y / 10000.f * io.DisplaySize.y);
     size = ImVec2(std::round(std::max(size.x, min_px.x)), std::round(std::max(size.y, min_px.y)));
     size.x = std::min(size.x, io.DisplaySize.x);
@@ -2082,20 +2134,24 @@ static void draw_menu() {
             if (cp.x != mw->Pos.x || cp.y != mw->Pos.y) ImGui::SetWindowPos(mw, cp);
         }
     if (!moving) {
-        ImVec2 n = *c.menu_pos;
+        ImVec2 n = raw(c.menu_pos);
         ImVec2 want = n.x < 0.f ? room * 0.5f : ImVec2(n.x / 10000.f * room.x, n.y / 10000.f * room.y);
         ImGui::SetNextWindowPos(ImVec2(std::round(want.x), std::round(want.y)), ImGuiCond_Always);
     }
     push_panel_fade(a);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings;
+    // A click on the menu focuses it at the end of the frame, which would raise it above a popup
+    // that already put itself on top this frame: the popup vanished for one frame (a flicker) when
+    // closed by clicking elsewhere. Popups are separate windows, so keep the menu from rising.
+    if (popups_visible()) flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
     if (!c.open || c.dragging) flags |= ImGuiWindowFlags_NoInputs;
     ImGui::Begin("##tessera", nullptr, flags);
     ImGui::PopStyleVar();
     ImVec2 wp = ImGui::GetWindowPos();
     moving = GImGui->MovingWindow && GImGui->MovingWindow->RootWindow == ImGui::GetCurrentWindow();
     if (moving) {
-        *c.menu_pos = ImVec2(room.x > 0.f ? std::round(wp.x / room.x * 10000.f) : 0.f, room.y > 0.f ? std::round(wp.y / room.y * 10000.f) : 0.f);
+        raw(c.menu_pos) = ImVec2(room.x > 0.f ? std::round(wp.x / room.x * 10000.f) : 0.f, room.y > 0.f ? std::round(wp.y / room.y * 10000.f) : 0.f);
     }
     wp = ImVec2(std::round(wp.x), std::round(wp.y));
     ImVec2 ws = ImGui::GetWindowSize();
@@ -2113,6 +2169,7 @@ static void draw_menu() {
     ImVec2 ca(wp.x + sw, wp.y);
     float cw = ws.x - sw;
     draw_topbar(dl, ca, cw);
+    scope_menu_frame();
 
     // resizing: the bottom-right corner and the right and bottom edges. Checked before the content so
     // its scrollbar never gets the press first. Hit-tested by hand, since
@@ -2146,10 +2203,10 @@ static void draw_menu() {
                 if (axes & 2) ns.y += io.MouseDelta.y;
                 ImVec2 disp(std::max(1.f, io.DisplaySize.x), std::max(1.f, io.DisplaySize.y));
                 ns = ImVec2(clampf(ns.x, min_px.x, disp.x), clampf(ns.y, min_px.y, disp.y));
-                *c.menu_size = ImVec2(ns.x / disp.x * 10000.f, ns.y / disp.y * 10000.f);
+                raw(c.menu_size) = ImVec2(ns.x / disp.x * 10000.f, ns.y / disp.y * 10000.f);
                 // the top-left corner stays put: re-express the position against the new free space
                 ImVec2 nroom(std::max(0.f, disp.x - ns.x), std::max(0.f, disp.y - ns.y));
-                *c.menu_pos = ImVec2(nroom.x > 0.f ? std::round(saturate(wp.x / nroom.x) * 10000.f) : 0.f, nroom.y > 0.f ? std::round(saturate(wp.y / nroom.y) * 10000.f) : 0.f);
+                raw(c.menu_pos) = ImVec2(nroom.x > 0.f ? std::round(saturate(wp.x / nroom.x) * 10000.f) : 0.f, nroom.y > 0.f ? std::round(saturate(wp.y / nroom.y) * 10000.f) : 0.f);
             } else {
                 ImGui::ClearActiveID();
                 fire_changed(c.menu_size.setting());
@@ -2219,12 +2276,12 @@ void render() {
     c.fade = c.panel = 1.f;
     c.fade_stack.clear();
     // scale changes apply once the mouse is released, so a slider doesn't move under the cursor
-    float want = clampf(*c.scale_pct / 100.f, 0.75f, 2.f);
+    float want = clampf(raw(c.scale_pct) / 100.f, 0.75f, 2.f);
     if (want != c.scale && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         // the menu grows and shrinks with the interface, keeping its share of the screen per scale step.
         // Not on the first frame: that just adopts the saved scale, which the saved size was made at
-        ImVec2 ext = *c.menu_size;
-        if (ext.x > 0.f && !c.first_frame) *c.menu_size = ImVec2(std::min(10000.f, ext.x * want / c.scale), std::min(10000.f, ext.y * want / c.scale));
+        ImVec2 ext = raw(c.menu_size);
+        if (ext.x > 0.f && !c.first_frame) raw(c.menu_size) = ImVec2(std::min(10000.f, ext.x * want / c.scale), std::min(10000.f, ext.y * want / c.scale));
         c.scale = want;
         popups_close_all();
     }

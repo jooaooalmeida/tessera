@@ -31,7 +31,7 @@ int segment_control(const char* id, const char* const* labels, int n, int sel, I
     it->second += (target - it->second) * anim_k(18.f);
     if (std::fabs(target - it->second) < 0.002f) it->second = target;
     ImVec2 ha(std::round(pos.x + pad + it->second * sw), pos.y + pad), hb(std::round(ha.x + sw), pos.y + size.y - pad);
-    bool dark = *c.dark;
+    bool dark = raw(c.dark);
     if (!dark) dl->AddRectFilled(ha + ImVec2(0, 1_dp), hb + ImVec2(0, 1.5_dp), col(T().shadow, 0.6f), 6_dp);
     dl->AddRectFilled(ha, hb, col(dark ? T().hover : T().surface), 6_dp);
     int result = sel;
@@ -333,7 +333,7 @@ void draw_list(Item& it, float w) {
                 float e = s * 2_dp * lift_t;
                 dl->AddRectFilled(ra - ImVec2(e, e - 3_dp * lift_t), rb + ImVec2(e, e + 3_dp * lift_t), col(T().shadow, 0.10f * lift_t * a), 6_dp + e);
             }
-            dl->AddRectFilled(ra, rb, col(mix(T().raised, *c.dark ? T().hover : T().surface, lift_t), a), 6_dp);
+            dl->AddRectFilled(ra, rb, col(mix(T().raised, raw(c.dark) ? T().hover : T().surface, lift_t), a), 6_dp);
             stroke_rect(dl, ra, rb, col(T().accent, 0.6f * lift_t * a), 6_dp, 1.f);
         } else if (h_t > 0.f) dl->AddRectFilled(ra, rb, col(T().hover, h_t * 0.5f * a), 6_dp);
         Box row = Box(ra, rb).inset(8_dp, 0.f);
@@ -447,7 +447,7 @@ void draw_preview(Item& it, float w) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     float h = dp(it.height);
     ImVec2 b = p + ImVec2(w, h);
-    dl->AddRectFilled(p, b, col(*ctx().dark ? mix(T().bg, T().sidebar, 0.5f) : T().raised), 8_dp);
+    dl->AddRectFilled(p, b, col(raw(ctx().dark) ? mix(T().bg, T().sidebar, 0.5f) : T().raised), 8_dp);
     const float step = 14_dp;
     for (float y = p.y + step; y < b.y - 2_dp; y += step)
         for (float x = p.x + step; x < b.x - 2_dp; x += step)

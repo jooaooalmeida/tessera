@@ -35,15 +35,17 @@ To add Tessera to an existing ImGui project by dropping in one file, with no bui
 - **Resolution independent placement:** the menu and every overlay remember where they sit as a
   fraction of the free screen space, so after a resolution change a widget on the right edge is
   still on the right edge and a centred one is still centred.
-- **Groups:** right-click a card's header (or its ... button) to reset, copy or paste the whole
-  group. A group's settings copy as a short line of text, like configs.
+- **Groups, subtabs and tabs:** right-click a card's header (or its ... button), a subtab or a
+  sidebar tab to reset, copy or paste all of its settings. They copy as a short line of text, like
+  configs, and pasting only changes the settings the copy covers.
 - **Search** (Ctrl+F) across every tab, by any words in any order. Matches are highlighted,
   results show where they live (Aim > General), arrow keys pick one and Enter jumps to it.
 - **Notifications:** info / success / warning / error toasts that stack, pause on hover, close on click.
 - **Popups** animate in and out, close on an outside click or Esc, and the control that opened one
   closes it again.
 - **Overlays** drawn even when the menu is closed: watermark (user, fps, ping, clock), live graph,
-  keybind list, spectator list, or your own. Drag them while the menu is open; hold Shift to snap.
+  keybind list (only the binds in effect, or every bind while you learn them), spectator list, or
+  your own. Drag them while the menu is open; hold Shift to snap.
 - **Configs** (always present): save / load / delete / rename files, copy and paste as text,
   reset, unsaved-changes indicator. The last config loads again on start. Theme, accent, scale,
   menu key and overlay positions are per-machine and save themselves.
@@ -55,7 +57,8 @@ To add Tessera to an existing ImGui project by dropping in one file, with no bui
 - **Accessibility:** reduce motion (fades instead of slides and zooms) and high contrast.
 - **Translations** from files keyed by setting id (`aim.general.fov = Sichtfeld`), as plain text
   or JSON, picked in Settings > Interface. The embedded font covers Latin, Greek and Cyrillic.
-- **Quality of life:** right-click any setting to reset it, copy its value or paste one; a dot
+- **Quality of life:** right-click any setting to reset it, copy its value or paste one
+  (right-click its colour swatch for the colour); a dot
   marks values changed from their defaults; disabled settings say why on hover; arrow keys nudge
   a hovered slider (Shift = x10); Ctrl+S saves the loaded config; the window resizes from its corner.
 - **Fonts:** Inter (digits remapped to tabular figures, so numbers don't jitter) and 2,400+
@@ -164,7 +167,7 @@ auto bone    = g.combo("bone", "Target bone", {"Head", "Neck", "Chest"});
 auto style   = g.segmented("style", "Box style", {"2D", "Corners", "3D"}).badge("NEW");
 auto curve   = g.curve("curve", "Smoothing curve");
 auto friends = g.list("friends", "Never target", {}, "Add a name");
-g.color("tint", "Tint", ImVec4(1, 1, 1, 1)).enabled_if([=] { return *enabled; }, "Turn on Enabled first");
+g.color("tint", "Tint", ImVec4(1, 1, 1, 1)).enabled_if([=] { return enabled.value(); }, "Turn on Enabled first");
 
 auto& esp = aim.subtab("General").group("ESP");
 auto esp_on = esp.header_toggle("esp_enabled");     // a switch in the card header
@@ -180,15 +183,18 @@ speed.push(current_speed);
 ts::render();
 ImGui::Render();
 
-if (enabled.active())                               // enabled AND its key condition holds
-    aim_at(*bone, *fov, curve->eval(t));          // t in 0..1
-draw_box(ts::live(enabled.color_var(), height01));  // animated colours: the colour right now
+if (enabled.active())                               // on, not greyed out, and its key condition holds
+    aim_at(bone.value(), fov.value(), curve.eval(t));   // t in 0..1
+draw_box(enabled.color_var().live(height01));     // animated colours: the colour right now
 ```
 
-Builders return `ts::Ref<T>`: a stable handle (`*fov`, `fov.set(…)`) with chainable options:
-`tooltip`, `badge`, `visible_if`, `enabled_if(fn, reason)`, `on_change`, `bind(&my_var)`,
-`local()`, `hotkey(key, value)`, and for toggles `color()` / `keybind()` / `active()`. You can
-also look values up by path: `ts::get<float>("aim.general.fov")`.
+Every handle has the same reads: `fov.value()`, `fov.set(…)`, and `fov.active()` for
+whether it's in effect right now (on, not greyed out by a header switch or `enabled_if`, and any
+bound key held or toggled on). Colours add `live()` and keybinds add `pressed()`. Builders
+return `ts::Ref<T>`, which also has chainable options: `tooltip`, `badge`, `visible_if`,
+`enabled_if(fn, reason)`, `on_change`, `bind(&my_var)`, `local()`, `hotkey(key, value)`, and for
+toggles `color()` / `keybind()`. From any file, look values up by path:
+`ts::get<float>("aim.general.fov")` (see the [guide](docs/getting-started.md#from-other-files)).
 
 Other calls: `ts::notify(title, body, ts::Toast::Success)`, `ts::select("Aim")`,
 `ts::undo()` / `ts::redo()`, `ts::set_scale(1.25f)`, `ts::set_dark(false)`, `ts::set_accent(color)`,

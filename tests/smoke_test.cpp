@@ -64,52 +64,52 @@ int main() {
     fov.set(42.f);
     frame(2);
     CHECK(ts::can_undo());
-    CHECK(ts::undo() && *fov == 90.f);
+    CHECK(ts::undo() && fov.value() == 90.f);
     CHECK(ts::ctx().toasts.front().body == "Field of view: 42  \xE2\x86\x92  90");   // what changed, from -> to
-    CHECK(ts::redo() && *fov == 42.f);
+    CHECK(ts::redo() && fov.value() == 42.f);
     CHECK(ts::ctx().toasts.front().body == "Field of view: 90  \xE2\x86\x92  42");
     {   // key widgets show the chord
         auto panic = g.keybind("panic", "Panic");
         frame(2);
         panic.set(ts::Keybind(ImGuiMod_Ctrl | ImGuiKey_K, ts::BindMode::Hold));
         frame(2);
-        CHECK(ts::undo() && panic->key == ImGuiKey_None);
+        CHECK(ts::undo() && panic.value().key == ImGuiKey_None);
         CHECK(ts::ctx().toasts.front().body == "Panic: Ctrl+K  \xE2\x86\x92  None");
     }
     on.set(false);
     frame(2);
-    CHECK(ts::undo() && *on == true);
+    CHECK(ts::undo() && on.value() == true);
     CHECK(ts::ctx().toasts.front().body == "Enabled: Off  \xE2\x86\x92  On");
     // several settings changed in one go (like a config load) undo together
-    *style = 2; *inner = 7; names->push_back("b");
+    ts::raw(style) = 2; ts::raw(inner) = 7; ts::raw(names).push_back("b");
     frame(2);
-    CHECK(ts::undo() && *style == 1 && *inner == 3 && names->size() == 1);
-    CHECK(*fov == 42.f);
+    CHECK(ts::undo() && style.value() == 1 && inner.value() == 3 && names.value().size() == 1);
+    CHECK(fov.value() == 42.f);
 
     // value binds: holding Alt shows 10 but configs and undo keep the real value
     io.AddKeyEvent(ImGuiKey_LeftAlt, true); io.AddKeyEvent(ImGuiMod_Alt, true);
     frame(2);
-    CHECK(*fov == 10.f);
+    CHECK(fov.value() == 10.f);
     CHECK(fov.setting()->stored().f == 42.f);
     io.AddKeyEvent(ImGuiKey_LeftAlt, false); io.AddKeyEvent(ImGuiMod_Alt, false);
     frame(2);
-    CHECK(*fov == 42.f);
-    CHECK(ts::undo() && *fov == 90.f);   // the bind didn't leave history steps behind
+    CHECK(fov.value() == 42.f);
+    CHECK(ts::undo() && fov.value() == 90.f);   // the bind didn't leave history steps behind
 
     // an edit made while a bind holds its value is kept when the key is released
     fov.set(42.f);
     frame(2);
     io.AddKeyEvent(ImGuiKey_LeftAlt, true); io.AddKeyEvent(ImGuiMod_Alt, true);
     frame(2);
-    CHECK(*fov == 10.f);
+    CHECK(fov.value() == 10.f);
     ts::ctx().in_widget = true;   // what dragging the slider does
     fov.set(55.f);
     ts::ctx().in_widget = false;
     frame(2);
-    CHECK(*fov == 55.f);    // the bind doesn't fight the drag
+    CHECK(fov.value() == 55.f);    // the bind doesn't fight the drag
     io.AddKeyEvent(ImGuiKey_LeftAlt, false); io.AddKeyEvent(ImGuiMod_Alt, false);
     frame(2);
-    CHECK(*fov == 55.f && fov.setting()->stored().f == 55.f);
+    CHECK(fov.value() == 55.f && fov.setting()->stored().f == 55.f);
     fov.set(42.f);
     frame(2);
     // the host writing the value (through bind(), Var::set) doesn't cancel the bind or lose the real value
@@ -117,24 +117,24 @@ int main() {
     frame(2);
     fov.set(70.f);
     frame(2);
-    CHECK(*fov == 10.f);
+    CHECK(fov.value() == 10.f);
     io.AddKeyEvent(ImGuiKey_LeftAlt, false); io.AddKeyEvent(ImGuiMod_Alt, false);
     frame(2);
-    CHECK(*fov == 42.f);
+    CHECK(fov.value() == 42.f);
     // two binds: an edit under a latched toggle doesn't switch off the other bind
     {
         auto twin = g.slider("twin", "Twin", 0.f, 100.f, 50.f, "%.0f").hotkey(ImGuiKey_T, 20.f, ts::BindMode::Toggle).hotkey(ImGuiKey_H, 90.f);
         frame(2);
         io.AddKeyEvent(ImGuiKey_T, true); frame(); io.AddKeyEvent(ImGuiKey_T, false); frame(2);
-        CHECK(*twin == 20.f);
+        CHECK(twin.value() == 20.f);
         ts::ctx().in_widget = true; twin.set(33.f); ts::ctx().in_widget = false;
         frame(2);
-        CHECK(*twin == 33.f);
+        CHECK(twin.value() == 33.f);
         io.AddKeyEvent(ImGuiKey_H, true); frame(2);
-        CHECK(*twin == 90.f);     // the hold bind still applies
+        CHECK(twin.value() == 90.f);     // the hold bind still applies
         io.AddKeyEvent(ImGuiKey_H, false); frame(2);
         io.AddKeyEvent(ImGuiKey_T, true); frame(); io.AddKeyEvent(ImGuiKey_T, false); frame(2);
-        CHECK(*twin == 33.f);     // the user's edit is what's left once every bind lets go
+        CHECK(twin.value() == 33.f);     // the user's edit is what's left once every bind lets go
     }
 
     // key chords: Ctrl+K toggles the attached key
@@ -148,7 +148,13 @@ int main() {
     // header toggle switches the whole group off (items still keep their values)
     master.set(false);
     frame(2);
-    CHECK(*inner == 3);
+    CHECK(inner.value() == 3);
+    CHECK(!inner.active());        // greyed out by the header switch: not in effect
+    CHECK(!master.active());
+    master.set(true);
+    CHECK(inner.active() && master.active());
+    master.set(false);
+    frame(2);
 
     // search: results and keyboard selection
     ts::set_search("field");
@@ -166,10 +172,22 @@ int main() {
     // animated colour
     ts::ColorFx fx; fx.mode = 1; fx.speed = 2.f;
     ts::set_color_fx(on.color_var().setting(), fx);
-    ImVec4 a = ts::live(on.color_var());
+    ImVec4 a = on.color_var().live();
     frame(20);
-    ImVec4 b = ts::live(on.color_var());
+    ImVec4 b = on.color_var().live();
     CHECK(a.x != b.x || a.y != b.y || a.z != b.z);   // rainbow moves
+
+    // active() is the same on every handle; attached colour and key follow their toggle
+    auto on_by_path = ts::get<bool>("aim.general.enabled");
+    CHECK(on_by_path.valid() && on_by_path.active() == on.active());
+    CHECK(on.color_var().active() == on.active() && on.keybind_var().active() == on.active());
+    // enabled_if greys a row out, and a greyed-out row is not in effect
+    auto gated = g.toggle("gated", "Gated", true).enabled_if([=] { return style.value() == 2; });
+    CHECK(!gated.active());
+    style.set(2);
+    CHECK(gated.active());
+    style.set(1);
+    CHECK(ts::get<float>("aim.general.fov").active());   // a slider in a usable row is in effect
 
     // scale: everything lays out again at 150%, and back
     ts::set_scale(1.5f);
@@ -202,15 +220,15 @@ int main() {
     {
         ts::select("Aim");
         frame(5);
-        for (int i = 0; i < 20; i++) { names->push_back("n" + std::to_string(i)); frame(); names->pop_back(); frame(); }
+        for (int i = 0; i < 20; i++) { ts::raw(names).push_back("n" + std::to_string(i)); frame(); ts::raw(names).pop_back(); frame(); }
         frame(90);
-        CHECK(names.item()->list_rows.size() == names->size());
+        CHECK(names.item()->list_rows.size() == names.value().size());
     }
 
     // the curve editor: undo sees point edits
     curve.set(ts::Curve{{0.f, 0.f}, {0.5f, 0.7f}, {1.f, 1.f}});
     frame(2);
-    CHECK(ts::undo() && curve->points.size() == 5);
+    CHECK(ts::undo() && curve.value().points.size() == 5);
 
     // reduced motion and high contrast don't break anything
     ts::get<bool>("settings.interface.reduced_motion").set(true);
@@ -220,7 +238,7 @@ int main() {
     // the menu's size is a share of the screen: it keeps its proportions at another resolution
     {
         ts::set_open(true);
-        *ts::ctx().menu_size = ImVec2(6000.f, 7000.f);   // 60% x 70%
+        ts::raw(ts::ctx().menu_size) = ImVec2(6000.f, 7000.f);   // 60% x 70%
         frame(30);
         ImGuiWindow* mw = ImGui::FindWindowByName("##tessera");
         CHECK(mw && mw->Size.x == 768.f && mw->Size.y == 560.f);
@@ -228,7 +246,7 @@ int main() {
         frame(5);
         CHECK(mw->Size.x == 1536.f && mw->Size.y == 1120.f);
         g_display = ImVec2(1280, 800);
-        *ts::ctx().menu_size = ImVec2(100.f, 100.f);     // tiny: the layout's minimum wins
+        ts::raw(ts::ctx().menu_size) = ImVec2(100.f, 100.f);     // tiny: the layout's minimum wins
         frame(5);
         CHECK(mw->Size.x == 620.f && mw->Size.y == 440.f);
         ts::ctx().menu_size.set(ImVec2(-1, -1));
@@ -291,14 +309,14 @@ int main() {
         // a saved interface scale and menu size come back as they were (no rescaling at startup)
         ts::set_scale(1.5f);
         frame(5);
-        *ts::ctx().menu_size = ImVec2(5000.f, 6000.f);
+        ts::raw(ts::ctx().menu_size) = ImVec2(5000.f, 6000.f);
         ts::ctx().menu_size.set(ImVec2(5000.f, 6000.f));
         frame(30);   // the per-machine file saves itself
         ts::shutdown();
         ts::init(o);
         frame(3);
         CHECK(ts::scale() == 1.5f);
-        CHECK(ts::ctx().menu_size->x == 5000.f && ts::ctx().menu_size->y == 6000.f);
+        CHECK(ts::raw(ts::ctx().menu_size).x == 5000.f && ts::raw(ts::ctx().menu_size).y == 6000.f);
         ts::set_scale(1.f);
         ts::ctx().menu_size.set(ImVec2(-1, -1));
         frame(30);

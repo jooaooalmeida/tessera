@@ -56,7 +56,7 @@ void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f + 8.f * s);
     float h = 128.f * s, w = 56.f * s;
     ImVec2 p0(c.x - w * 0.5f, c.y - h * 0.5f), p1(c.x + w * 0.5f, c.y + h * 0.5f);
-    bool on = *g_esp.on;
+    bool on = g_esp.on.active();
     float alpha = on ? 1.f : 0.35f;
     // the figure
     ImU32 body = u32(ImVec4(0.55f, 0.60f, 0.68f, 0.55f));
@@ -64,8 +64,8 @@ void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     dl->AddRectFilled(ImVec2(c.x - 17.f * s, p0.y + 27.f * s), ImVec2(c.x + 17.f * s, c.y + 14.f * s), body, 8.f * s);
     dl->AddRectFilled(ImVec2(c.x - 15.f * s, c.y + 12.f * s), ImVec2(c.x - 3.f * s, p1.y), body, 5.f * s);
     dl->AddRectFilled(ImVec2(c.x + 3.f * s, c.y + 12.f * s), ImVec2(c.x + 15.f * s, p1.y), body, 5.f * s);
-    if (*g_esp.skeleton) {
-        ImU32 sk = u32(ts::live(g_esp.skel_col), alpha);
+    if (g_esp.skeleton.active()) {
+        ImU32 sk = u32(g_esp.skel_col.live(), alpha);
         ImVec2 neck(c.x, p0.y + 26.f * s), hip(c.x, c.y + 10.f * s);
         dl->AddLine(neck, hip, sk, 1.5f * s);
         dl->AddLine(neck, ImVec2(c.x - 24.f * s, c.y - 4.f * s), sk, 1.5f * s);
@@ -73,10 +73,10 @@ void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
         dl->AddLine(hip, ImVec2(c.x - 9.f * s, p1.y - 2.f * s), sk, 1.5f * s);
         dl->AddLine(hip, ImVec2(c.x + 9.f * s, p1.y - 2.f * s), sk, 1.5f * s);
     }
-    if (*g_esp.boxes) {
-        ImVec4 bc = ts::live(g_esp.box_col);
+    if (g_esp.boxes.active()) {
+        ImVec4 bc = g_esp.box_col.live();
         ImU32 col = u32(bc, alpha), shade = u32(ImVec4(0, 0, 0, 0.5f), alpha);
-        int style = *g_esp.style;
+        int style = g_esp.style.value();
         if (style == 0) { outline(dl, p0 - ImVec2(1, 1), p1 + ImVec2(1, 1), shade, 3.f * s); outline(dl, p0, p1, col, 1.5f * s); }
         else if (style == 1) {
             float l = 12.f * s;
@@ -94,7 +94,7 @@ void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
             for (auto& q : cs) dl->AddLine(q, q + d, u32(bc, alpha * 0.55f), 1.25f * s);
         }
     }
-    if (*g_esp.health) {   // health bar, green to red from the top
+    if (g_esp.health.active()) {   // health bar, green to red from the top
         float hp = 0.72f;
         ImVec2 h0(p0.x - 8.f * s, p0.y), h1(p0.x - 5.f * s, p1.y);
         dl->AddRectFilled(h0 - ImVec2(1, 1), h1 + ImVec2(1, 1), u32(ImVec4(0, 0, 0, 0.6f), alpha));
@@ -104,13 +104,13 @@ void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     }
     ImFont* f = ts::font_bold();
     float fs = 12.f * s;
-    if (*g_esp.names) {
+    if (g_esp.names.active()) {
         const char* name = "nova";
         ImVec2 ts_ = f->CalcTextSizeA(fs, 1e9f, 0.f, name);
-        dl->AddText(f, fs, ImVec2(c.x - ts_.x * 0.5f, p0.y - ts_.y - 4.f * s), u32(ts::live(g_esp.name_col), alpha), name);
+        dl->AddText(f, fs, ImVec2(c.x - ts_.x * 0.5f, p0.y - ts_.y - 4.f * s), u32(g_esp.name_col.live(), alpha), name);
     }
     char dist[32];
-    snprintf(dist, sizeof dist, "%d m", std::min(42, *g_esp.dist));
+    snprintf(dist, sizeof dist, "%d m", std::min(42, g_esp.dist.value()));
     ImVec2 ds = ts::font_body()->CalcTextSizeA(fs - 1.f, 1e9f, 0.f, dist);
     dl->AddText(ts::font_body(), fs - 1.f, ImVec2(c.x - ds.x * 0.5f, p1.y + 4.f * s), u32(ImVec4(0.75f, 0.78f, 0.84f, 0.9f), alpha), dist);
 }
@@ -200,7 +200,7 @@ void demo_build(const char* layout_path) {
         g_esp.health = esp.toggle("health", "Health bar", true);
         auto skel = esp.toggle("skeleton", "Skeleton").color(ImVec4(0.96f, 0.82f, 0.30f, 1.f));
         g_esp.skeleton = skel; g_esp.skel_col = skel.color_var();
-        g_esp.style = esp.segmented("box_style", "Box style", {"2D", "Corners", "3D"}, 1).enabled_if([] { return *g_esp.boxes; }, "Turn on Boxes first");
+        g_esp.style = esp.segmented("box_style", "Box style", {"2D", "Corners", "3D"}, 1).enabled_if([] { return g_esp.boxes.value(); }, "Turn on Boxes first");
         g_esp.dist = esp.slider("max_dist", "Max distance", 10, 500, 250, "%d m");
 
         auto& pv = vis.subtab("Players").group("Preview", 1);
@@ -209,9 +209,9 @@ void demo_build(const char* layout_path) {
 
         auto& ch = vis.subtab("Players").group("Chams", 1);
         auto chams = ch.toggle("chams", "Enabled").color(ImVec4(0.36f, 0.56f, 0.98f, 0.8f));
-        ch.combo("material", "Material", {"Flat", "Glow", "Metallic", "Wireframe"}, 1).enabled_if([chams] { return *chams; }, "Turn on Chams first");
-        ch.color("occluded", "Occluded colour", ImVec4(0.95f, 0.42f, 0.42f, 0.6f)).enabled_if([chams] { return *chams; }, "Turn on Chams first");
-        ch.slider("glow", "Glow strength", 0.f, 1.f, 0.6f, "%.2f").enabled_if([chams] { return *chams; }, "Turn on Chams first");
+        ch.combo("material", "Material", {"Flat", "Glow", "Metallic", "Wireframe"}, 1).enabled_if([chams] { return chams.value(); }, "Turn on Chams first");
+        ch.color("occluded", "Occluded colour", ImVec4(0.95f, 0.42f, 0.42f, 0.6f)).enabled_if([chams] { return chams.value(); }, "Turn on Chams first");
+        ch.slider("glow", "Glow strength", 0.f, 1.f, 0.6f, "%.2f").enabled_if([chams] { return chams.value(); }, "Turn on Chams first");
 
         auto& env = vis.subtab("World").group("Environment");
         env.color("sky", "Sky colour", ImVec4(0.13f, 0.16f, 0.24f, 1.f), false);
