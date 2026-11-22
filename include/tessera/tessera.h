@@ -558,7 +558,7 @@ struct Options {
     ImVec4 accent = ImVec4(0.063f, 0.725f, 0.506f, 1.f);   // #10B981 emerald
     std::string config_dir = "configs";
     bool load_last_config = true;      // load the config used last time on start (users can turn it off in Settings)
-    std::string language_dir = "lang"; // *.lang / *.json translation files listed in Settings
+    std::string language_dir = "lang"; // *.lang translation files listed in Settings
     std::string user_name = "Guest";
     std::string user_status = "Free plan";
     ImTextureID avatar = ImTextureID_Invalid;   // optional profile picture (your backend's texture)
@@ -630,7 +630,7 @@ template <class T> Var<T> get(std::string_view path) { return Var<T>(detail::loo
 
 // ---------------------------------------------------------------------------------------------
 // Translations. A language file maps ids to text, one per line ("aim.general.fov = Sichtfeld",
-// '#' comments), or a JSON object (nested objects join with dots). Keys:
+// '#' comments). Keys:
 //   tab "aim", subtab "aim.general", group title "aim.general.targeting.title", setting "aim.general.fov",
 //   its tooltip "aim.general.fov.tooltip", options "aim.general.bone.options = Kopf | Hals | Brust",
 //   buttons and text "<group key>.<slug of the English text>", built-in UI "ui.*".
@@ -774,17 +774,6 @@ bool remove(std::string_view name);
 std::vector<config::Info> list();
 void reset();
 } // namespace theme
-
-// ---------------------------------------------------------------------------------------------
-// JSON layouts. Builds tabs from a description; buttons call actions registered by name.
-// { "tabs": [ { "name": "Aimbot", "icon": "crosshair", "subtabs": [ { "name": "General",
-//   "groups": [ { "name": "Targeting", "items": [
-//     { "type": "toggle", "id": "enabled", "label": "Enabled", "keybind": { "key": "F", "mode": "hold" } },
-//     { "type": "slider", "id": "fov", "label": "Field of view", "min": 1, "max": 180, "default": 90 } ] } ] } ] } ] }
-// ---------------------------------------------------------------------------------------------
-bool load_layout(std::string_view json, std::string* error = nullptr);
-bool load_layout_file(const char* path, std::string* error = nullptr);
-void on_action(std::string_view name, std::function<void()> fn);
 
 // Codepoint of a Lucide icon by name ("crosshair"), as UTF-8. Empty if unknown.
 std::string icon(std::string_view name);

@@ -49,7 +49,7 @@ int main() {
     ts::Options opt;                                   // 1. after the ImGui context and backends
     opt.language_dir = demo_asset("lang");
     ts::init(opt);
-    demo_build(demo_asset("layout.json").c_str());
+    demo_build();
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();

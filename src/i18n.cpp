@@ -362,15 +362,7 @@ static bool parse_lines(std::string_view text, std::unordered_map<std::string, s
 bool load_language_text(std::string_view text, std::string* error) {
     Context& c = ctx();
     std::unordered_map<std::string, std::string> m;
-    // JSON if the first thing after blank lines and // comments is '{'
-    size_t first = 0;
-    while (true) {
-        first = text.find_first_not_of(" \t\r\n\xEF\xBB\xBF", first);
-        if (first == std::string_view::npos || text.compare(first, 2, "//") != 0) break;
-        first = text.find('\n', first);
-    }
-    bool json = first != std::string_view::npos && text[first] == '{';
-    if (!(json ? parse_language_json(text, m, error) : parse_lines(text, m, error))) return false;
+    if (!parse_lines(text, m, error)) return false;
     // drop built-in strings whose printf conversions don't match the English ones
     for (auto it = m.begin(); it != m.end();) {
         const char* en = english(it->first.c_str());

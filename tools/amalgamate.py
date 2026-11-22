@@ -7,8 +7,7 @@ Use it in one .cpp of your project:
     #define TESSERA_IMPLEMENTATION     // before any ImGui header in this file
     #include "tessera.h"
 
-Everywhere else just #include "tessera.h". JSON layouts and JSON language files are compiled in
-only when TESSERA_JSON is defined (and "nlohmann/json.hpp" is on your include path)."""
+Everywhere else just #include "tessera.h"."""
 import os, re
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -40,7 +39,7 @@ internal = strip_pragma(read(os.path.join(src, "internal.h")))
 internal = internal.replace('#include "tessera/tessera.h"\n', "")
 internal = re.sub(r"#ifndef IMGUI_DEFINE_MATH_OPERATORS\n#define IMGUI_DEFINE_MATH_OPERATORS\n#endif\n", "", internal)
 
-files = ["core.cpp", "toolkit.cpp", "widgets.cpp", "widgets_more.cpp", "binds.cpp", "history.cpp", "config.cpp", "overlay.cpp", "i18n.cpp", "layout_json.cpp"]
+files = ["core.cpp", "toolkit.cpp", "widgets.cpp", "widgets_more.cpp", "binds.cpp", "history.cpp", "config.cpp", "overlay.cpp", "i18n.cpp", "icons.cpp"]
 seen_helpers = set()
 parts = []
 for name in files:
@@ -64,7 +63,6 @@ header = f"""// Tessera {version} - a small, modern menu framework for Dear ImGu
 //     #define TESSERA_IMPLEMENTATION
 //     #include "tessera.h"
 // Everywhere else: #include "tessera.h". Add Dear ImGui's folder to your include path.
-// Optional: #define TESSERA_JSON (with nlohmann/json.hpp available) for JSON layouts.
 //
 // Tessera: MIT. Inter: SIL Open Font License 1.1. Lucide: ISC. See the repository for the texts.
 """

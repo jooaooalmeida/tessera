@@ -488,25 +488,11 @@ FreeType gives crisper small text. Compile ImGui's `misc/freetype/imgui_freetype
 FreeType (`brew install freetype`, `apt install libfreetype-dev`, or vcpkg on Windows). Tessera
 picks it up on its own.
 
-### JSON layouts and JSON translation files
-
-These are off by default in the single header. Put
-[`nlohmann/json.hpp`](https://github.com/nlohmann/json) on your include path and define
-`TESSERA_JSON` in `tessera.cpp`:
-
-```cpp
-#define TESSERA_JSON
-#define TESSERA_IMPLEMENTATION
-#include "tessera.h"
-```
-
-The `key = text` translation format always works without it.
-
 ### Building into a single file
 
 Some projects need to ship as a single file, for example a DLL loaded into another process
 or a portable EXE. Tessera adds no DLLs of its own: the single header compiles into your
-module, and ImGui, the JSON support and the fonts end up inside it too. Two things can still
+module, and ImGui and the fonts end up inside it too. Two things can still
 pull in DLLs on Windows:
 
 | dependency | to keep it inside your file |

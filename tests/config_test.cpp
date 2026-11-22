@@ -231,12 +231,6 @@ int main() {
         for (int i = 0; i < 40; i++) many.points.push_back(ImVec2(i / 39.f, 0.5f));
         ts::normalize_curve(many);
         CHECK((int)many.points.size() == ts::Curve::kMaxPoints && many.points.back().x == 1.f);
-        // JSON: points or a bezier
-        CHECK(ts::load_layout(R"({ "tabs": [ { "name": "Aim", "subtabs": [ { "name": "General", "groups": [ { "name": "Curves", "items": [
-            { "type": "curve", "id": "json_points", "default": [[0, 0], [0.5, 0.8], [1, 1]] },
-            { "type": "curve", "id": "json_bezier", "default": [0.42, 0, 0.58, 1] } ] } ] } ] } ] })", &err));
-        CHECK(ts::get<ts::Curve>("aim.general.json_points").value().points.size() == 3);
-        CHECK(ts::get<ts::Curve>("aim.general.json_bezier").value().points.size() == 5);
         ts::config::reset();
     }
 
@@ -342,29 +336,6 @@ int main() {
         CHECK(ts::config::rename("rename a", "rename c"));
         CHECK(ts::config::load("rename c") && fov.value() == 11.f);
         ts::config::remove("rename b"); ts::config::remove("rename c");
-        ts::config::reset();
-    }
-
-    // a layout that fails halfway leaves nothing behind
-    {
-        ts::raw(fov) = 42.f;
-        size_t tabs = ts::ctx().tabs.size(), settings = ts::ctx().settings.size(), items = g.items_.size();
-        std::string lerr;
-        bool ok = ts::load_layout(R"({ "tabs": [
-            { "name": "Aim", "subtabs": [ { "name": "General", "groups": [ { "name": "Targeting", "items": [
-                { "type": "toggle", "id": "from_json", "label": "From JSON" },
-                { "type": "slider", "id": "fov", "label": "Reused", "min": 0, "max": 10, "default": 3 } ] } ] } ] },
-            { "name": "Broken", "groups": [ { "name": "G", "items": [
-                { "type": "slider", "id": "ok", "label": "Ok", "min": 0, "max": 5 },
-                { "type": "no_such_widget", "id": "bad" } ] } ] } ] })", &lerr);
-        CHECK(!ok && !lerr.empty());
-        CHECK(ts::ctx().tabs.size() == tabs);
-        CHECK(ts::ctx().settings.size() == settings);
-        CHECK(g.items_.size() == items);
-        CHECK(!ts::get<bool>("aim.general.from_json").valid());
-        CHECK(!ts::get<float>("broken.ok").valid() && !ts::get<int>("broken.ok").valid());
-        CHECK(fov.setting()->owner == fov.item());
-        CHECK(fov.value() == 42.f && fov.setting()->def.f == 90.f);   // a re-used id gets its value and default back
         ts::config::reset();
     }
 

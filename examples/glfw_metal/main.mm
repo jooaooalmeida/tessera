@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
         if (!args.configs) std::filesystem::remove_all(opt.config_dir, ec);
     }
     ts::init(opt);
-    demo_build(demo_asset("layout.json").c_str());
+    demo_build();
     if (shot) {
         ts::set_dark(!args.light);
         if (args.tab) ts::select(args.tab, args.sub);

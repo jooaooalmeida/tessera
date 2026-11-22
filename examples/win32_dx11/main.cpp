@@ -107,7 +107,7 @@ int main(int, char**) {
     ts::Options opt;
     opt.language_dir = demo_asset("lang");
     ts::init(opt);
-    demo_build(demo_asset("layout.json").c_str());
+    demo_build();
 
     bool done = false, presented = true;
     while (!done) {

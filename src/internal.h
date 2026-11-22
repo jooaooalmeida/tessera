@@ -388,7 +388,6 @@ struct Context {
     std::function<std::vector<std::string>()> watermark_fn;
     std::function<float()> ping_fn;
 
-    std::unordered_map<std::string, std::function<void()>> actions;
 
     // undo
     std::vector<Value> shadow;
@@ -665,8 +664,6 @@ const char* shortcut_mod();
 void apply_language();
 std::string tr_key_for(Group* g, const std::string& text);
 std::string language_display_name(const std::string& path);
-// layout_json.cpp (the one file that includes nlohmann/json): flattened "a.b.c" -> text
-bool parse_language_json(std::string_view text, std::unordered_map<std::string, std::string>& out, std::string* error);
 
 // overlay.cpp
 void overlays_init();

@@ -14,7 +14,6 @@ endif()
 
 option(TESSERA_BUILD_IMGUI    "Build the vendored Dear ImGui (turn off and provide an 'imgui' target to use your own)" ON)
 option(TESSERA_FREETYPE       "Rasterize fonts with FreeType (sharper, recommended)" ON)
-option(TESSERA_JSON           "JSON layouts (pulls in nlohmann/json)" ON)
 option(TESSERA_BUILD_EXAMPLES "Build the demo hosts (GLFW + Metal on macOS, Win32 + DX11 on Windows, GLFW + OpenGL 3 everywhere)" ${_top})
 option(TESSERA_EXAMPLE_SDL3   "Also build the SDL3 + OpenGL 3 demo (downloads SDL3)" OFF)
 option(TESSERA_BUILD_TESTS    "Build the config codec and smoke tests" ${_top})
@@ -58,14 +57,11 @@ add_library(tessera STATIC
     src/config.cpp
     src/overlay.cpp
     src/i18n.cpp
-    src/layout_json.cpp)
+    src/icons.cpp)
 target_include_directories(tessera
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/third_party ${IMGUI_DIR})
 target_link_libraries(tessera PUBLIC imgui)
-if(TESSERA_JSON)
-    target_compile_definitions(tessera PRIVATE TESSERA_JSON)
-endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(tessera PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
@@ -107,8 +103,7 @@ function(tessera_demo name)
     target_link_libraries(${name} PRIVATE tessera)
     # the demo's assets beside the binary, so it runs outside the source tree
     add_custom_command(TARGET ${name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/examples/lang $<TARGET_FILE_DIR:${name}>/lang
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/examples/layout.json $<TARGET_FILE_DIR:${name}>/layout.json)
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/examples/lang $<TARGET_FILE_DIR:${name}>/lang)
 endfunction()
 
 if(TESSERA_BUILD_EXAMPLES)

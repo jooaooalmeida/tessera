@@ -156,7 +156,7 @@ std::string demo_asset(const char* rel) {
 #endif
 }
 
-void demo_build(const char* layout_path) {
+void demo_build() {
     using namespace ts;
 
     // profile: the status is a translatable text, e.g. for a subscription that ends:
@@ -253,12 +253,6 @@ void demo_build(const char* layout_path) {
             ImGui::SliderInt("##rate", &rate, 10, 144);
         });
     }
-
-    // ---- Misc: built from JSON -------------------------------------------------------------------
-    on_action("greet", [] { notify("Hello from JSON", "This button was declared in layout.json", Toast::Success); });
-    on_action("copy_config", [] { config::export_clipboard(); });
-    std::string err;
-    if (layout_path && !load_layout_file(layout_path, &err)) notify("Layout failed to load", err, Toast::Error, 8.f);
 
     // ---- Toolkit: built only from the public UI toolkit (ts::style, ts::draw, ts::ui, ----------
     // Group::control, OverlayOpts). See docs/getting-started.md, "Custom controls and overlays".

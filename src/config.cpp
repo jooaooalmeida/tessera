@@ -884,7 +884,7 @@ static std::vector<std::string> language_files(std::vector<std::string>* names) 
     for (auto& e : fs::directory_iterator(d, ec)) {
         if (!e.is_regular_file()) continue;
         std::string ext = e.path().extension().string();
-        if (ext != ".lang" && ext != ".json") continue;
+        if (ext != ".lang") continue;
         files.push_back(e.path().filename().string());
     }
     std::sort(files.begin(), files.end());

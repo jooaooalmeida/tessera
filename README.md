@@ -67,8 +67,8 @@ To add Tessera to an existing ImGui project by dropping in one file, with no bui
 - **Interface scale** from 75% to 200%. Fonts are re-rasterised at the new size (ImGui 1.92's
   dynamic fonts), so text stays sharp on 1440p and 4K screens.
 - **Accessibility:** reduce motion (fades instead of slides and zooms) and high contrast.
-- **Translations** from files keyed by setting id (`aim.general.fov = Sichtfeld`), as plain text
-  or JSON, picked in Settings > Interface. The embedded font covers Latin, Greek and Cyrillic.
+- **Translations** from plain-text files keyed by setting id (`aim.general.fov = Sichtfeld`),
+  picked in Settings > Interface. The embedded font covers Latin, Greek and Cyrillic.
 - **Quality of life:** right-click any setting to reset it, copy its value or paste one
   (right-click its colour swatch for the colour); a dot
   marks values changed from their defaults; disabled settings say why on hover; arrow keys nudge
@@ -139,7 +139,7 @@ Demo hosts, all sharing `examples/demo.cpp`:
 | SDL3 + OpenGL 3 (`-DTESSERA_EXAMPLE_SDL3=ON`, downloads SDL3) | `examples/sdl3_opengl3` | Windows, Linux, macOS |
 
 CMake options: `TESSERA_BUILD_IMGUI` (use the vendored ImGui, or turn off and provide your
-own `imgui` target), `TESSERA_FREETYPE`, `TESSERA_JSON`, `TESSERA_BUILD_EXAMPLES`,
+own `imgui` target), `TESSERA_FREETYPE`, `TESSERA_BUILD_EXAMPLES`,
 `TESSERA_EXAMPLE_SDL3`, `TESSERA_BUILD_TESTS`.
 
 Requires C++20 and Dear ImGui 1.92 or newer (master or docking). The vendored copy is the
@@ -156,9 +156,8 @@ tagged 1.93.0 release.
 #include "tessera.h"
 ```
 
-Everywhere else just `#include "tessera.h"`. JSON layouts and JSON language files are opt-in
-there: define `TESSERA_JSON` and have `nlohmann/json.hpp` on the include path. The text language
-format works without it. [Getting started](docs/getting-started.md) walks through the whole
+Everywhere else just `#include "tessera.h"`. Tessera depends on nothing but Dear ImGui.
+[Getting started](docs/getting-started.md) walks through the whole
 setup, with compile commands for each platform.
 
 ## Usage
@@ -265,40 +264,13 @@ ts::set_user("nova", ts::text("plan.expires", "Expires {0}", {ts::date(expiry)})
 
 Keys are the ids you already use: tab `aim`, subtab `aim.general`, group title
 `aim.general.targeting.title`, setting `aim.general.fov` (plus `.tooltip` and `.options`), buttons
-and text `<group>.<slug of the English text>`, and `ui.*` for Tessera's own strings. JSON works
-too, with nested objects joined by dots (`"_"` is an object's own text); see `examples/lang`.
+and text `<group>.<slug of the English text>`, and `ui.*` for Tessera's own strings; see
+`examples/lang`.
 `ts::export_language_template("en.lang")` (or `tessera_demo --export-lang en.lang`) writes every
 key with its English text. Files in `Options::language_dir` appear in Settings > Interface >
 Language; `ts::load_language(path)` loads one directly. Missing keys fall back to English, and a
 translated `ui.*` string whose `%d` / `%s` placeholders differ from the English one is ignored, so a
 bad file can't crash the formatter.
-
-## JSON layouts
-
-```jsonc
-{ "tabs": [ { "name": "Misc", "icon": "layout-grid", "badge": "NEW", "subtabs": [ { "name": "General",
-  "groups": [ { "name": "Game", "toggle": { "id": "game_enabled", "default": true }, "items": [
-    { "type": "toggle", "id": "crosshair", "label": "Custom crosshair", "color": "#10B981",
-      "keybind": { "key": "Ctrl+C", "mode": "toggle" } },
-    { "type": "segmented", "id": "style", "label": "Crosshair", "options": ["Dot", "Cross"],
-      "enabled_if": "misc.general.crosshair", "reason": "Turn on Custom crosshair first" },
-    { "type": "slider", "id": "fov", "label": "FOV", "min": 60, "max": 120, "default": 90,
-      "hotkey": { "key": "V", "mode": "toggle", "value": 110 } },
-    { "type": "list", "id": "friends", "label": "Never target", "default": ["kite"] },
-    { "type": "button", "label": "Say hello", "icon": "message-circle", "action": "greet" } ] } ] } ] } ] }
-```
-
-```cpp
-ts::on_action("greet", [] { ts::notify("Hello"); });
-ts::load_layout_file("layout.json");
-auto fov = ts::get<int>("misc.general.fov");
-```
-
-Item types: `toggle checkbox slider range combo multi select segmented color keybind input list
-curve button text separator`. Common fields: `tooltip`, `badge`, `local`, `visible_if` /
-`enabled_if` (a toggle's path, `!` to negate) with `reason`. Icons use Lucide names. A curve's
-`default` is a list of points (`[[0, 0], [0.3, 0.6], [1, 1]]`) or a CSS cubic bezier
-(`[0.25, 0.1, 0.25, 1]`). See `examples/layout.json`.
 
 ## Config format
 
@@ -359,5 +331,5 @@ which on a 2x screen moves glyphs by up to a pixel). Rows are laid out by carvin
 
 ## Licences
 
-Tessera: MIT. Dear ImGui: MIT. nlohmann/json: MIT. Inter: SIL Open Font License 1.1.
+Tessera: MIT. Dear ImGui: MIT. Inter: SIL Open Font License 1.1.
 Lucide: ISC.
