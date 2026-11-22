@@ -15804,10 +15804,27 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
     const float inner = w - pad * 2.f;
     if (!group_on) ImGui::BeginDisabled();
     for (Item* it : card.items) {
-        if (!item_visible(*it)) continue;
+        // rows shown and hidden by visible_if grow / shrink and fade instead of popping; the rows
+        // below (and the card's height) follow, since y advances by the revealed height
+        bool shown = item_visible(*it);
+        ImGuiID reveal_id = it->uid ^ 0x7E7Eu;
+        float reveal = reduced_motion() ? (c.anims[reveal_id] = shown ? 1.f : 0.f) : anim(reveal_id, shown ? 1.f : 0.f, 16.f);
+        if (reveal <= 0.f) continue;
         ImVec2 ip(pos.x + pad, y);
         ImGui::SetCursorScreenPos(ip);
         float h = item_height(*it, inner);
+        if (reveal < 1.f) {
+            float e = reveal;   // anim() already eases out; easing again made rows jump in
+            ImGui::PushClipRect(ImVec2(pos.x, ip.y - 3_dp), ImVec2(pos.x + w, ip.y + (h + 3_dp) * e), true);
+            push_fade(e);
+            if (!shown) ImGui::BeginDisabled();   // a row on its way out can't be clicked
+            draw_item(*it, inner);
+            if (!shown) ImGui::EndDisabled();
+            pop_fade();
+            ImGui::PopClipRect();
+            y += (h + 6_dp) * e;
+            continue;
+        }
         // search: the keyboard-selected result gets a ring; a jumped-to setting pulses
         bool selected = c.search[0] && c.search_sel >= 0 && c.search_sel < (int)c.search_items.size() && c.search_items[c.search_sel] == it;
         float sel = anim(it->uid ^ 0x5E1u, selected ? 1.f : 0.f, 20.f);
