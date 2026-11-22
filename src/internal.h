@@ -302,8 +302,13 @@ struct Context {
     Options opt;
     bool open = true;
     float open_t = 0.f;
-    float dt = 1.f / 60.f;
-    double time = 0.0;
+    float dt = 1.f / 60.f;          // animation delta: io.DeltaTime clamped to kMaxDt
+    double time = 0.0;              // real seconds since init
+    // needs_frame(): the ImGui frame in which something last moved, and the frame of the last render
+    int busy_frame = -1, render_frame = -1;
+    double last_change = -10.0;     // when a setting last changed (configs and per-machine values save shortly after)
+    bool toast_hovered = false;     // wants_mouse(): Tessera-drawn things that aren't ImGui windows
+    bool overlay_hovered = false;
     float scale = 1.f;
 
     std::vector<std::unique_ptr<Tab>> tabs;
@@ -448,6 +453,13 @@ inline bool reduced_motion() { return ctx().reduced_motion.valid() && raw(ctx().
 // motion distance: 0 with reduced motion
 inline float motion_px(float v) { return reduced_motion() ? 0.f : v; }
 float anim_k(float speed);   // per-frame easing factor for a speed (applies anim speed / reduced motion)
+// The longest animation step: hosts that render on demand hand over a delta of seconds after an
+// idle stretch, which would finish every animation in one frame (a toast would just appear).
+constexpr float kMaxDt = 1.f / 30.f;
+// something is still moving: needs_frame() stays true this frame
+inline void keep_animating() { ctx().busy_frame = ImGui::GetFrameCount(); }
+// v += (target - v) * k, snapped to target within eps; keeps needs_frame() true while it moves
+float ease_toward(float& v, float target, float k, float eps = 0.002f);
 
 // animation helpers: frame-rate independent exponential easing keyed by ImGui IDs
 float anim(ImGuiID id, float target, float speed = 14.f, float init = -1.f);

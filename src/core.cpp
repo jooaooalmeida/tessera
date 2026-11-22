@@ -274,6 +274,7 @@ Setting* make_setting(const std::string& path, Kind kind) {
 }
 
 void fire_changed(Setting* s) {
+    if (has_ctx()) ctx().last_change = ctx().time;
     // a widget wrote over the value a bind is holding: the user's edit wins (see value_binds_frame)
     if (s->overridden && !s->user_edit && ctx().in_widget && !same_value(get_value(s), s->applied)) {
         s->user_edit = true;
@@ -691,13 +692,18 @@ float anim_k(float speed) {
     return 1.f - std::exp(-speed * mul * c.dt);
 }
 
+float ease_toward(float& v, float target, float k, float eps) {
+    v += (target - v) * k;
+    if (std::fabs(target - v) < eps) v = target;
+    else keep_animating();
+    return v;
+}
+
 float anim(ImGuiID id, float target, float speed, float init) {
     Context& c = ctx();
     auto it = c.anims.find(id);
     if (it == c.anims.end()) it = c.anims.emplace(id, init < 0.f ? target : init).first;
-    it->second += (target - it->second) * anim_k(speed);
-    if (std::fabs(target - it->second) < 0.0005f) it->second = target;
-    return it->second;
+    return ease_toward(it->second, target, anim_k(speed), 0.0005f);
 }
 float anim(const char* str_id, float target, float speed) { return anim(ImGui::GetID(str_id), target, speed); }
 
@@ -1367,6 +1373,7 @@ void tips_frame() {
     }
     c.tip_t += c.dt;
     float a = ease_out((c.tip_t - 0.4f) / 0.14f);
+    if (a < 1.f) keep_animating();   // the delay and the fade need frames
     if (a <= 0.f) return;
     const Theme& t = c.theme;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
@@ -1832,8 +1839,7 @@ static void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw) {
         float& slide = c.tab_slide;
         Tab* cur = c.active_tab;
         if (cur != to) { from = to ? to : cur; to = cur; slide = reduced_motion() ? 1.f : 0.f; }
-        slide += (1.f - slide) * anim_k(18.f);
-        if (slide > 0.999f) slide = 1.f;
+        ease_toward(slide, 1.f, anim_k(18.f), 0.001f);
         auto fy = row_y.find(from), ty = row_y.find(to);
         float y1 = ty != row_y.end() ? ty->second : active_y - wp.y;
         float y0 = fy != row_y.end() ? fy->second : y1;
@@ -1991,8 +1997,7 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         if (last_tab != tab) { from = to = cur; slide = 1.f; last_tab = tab; }
         if (cur != to) { from = to; to = cur; slide = reduced_motion() ? 1.f : 0.f; }
         from = std::min(from, (int)widths.size() - 1);
-        slide += (1.f - slide) * anim_k(18.f);
-        if (slide > 0.999f) slide = 1.f;
+        ease_toward(slide, 1.f, anim_k(18.f), 0.001f);
         auto seg_x = [&](int i) { float x = pad; for (int j = 0; j < i; j++) x += widths[j]; return x; };
         to = std::min(to, (int)widths.size() - 1);
         float ind_x = seg_x(from) + (seg_x(to) - seg_x(from)) * slide;
@@ -2122,8 +2127,7 @@ static void draw_menu() {
     ImGuiIO& io = ImGui::GetIO();
 
     float target = c.open ? 1.f : 0.f;
-    c.open_t += (target - c.open_t) * anim_k(16.f);
-    if (std::fabs(target - c.open_t) < 0.002f) c.open_t = target;
+    ease_toward(c.open_t, target, anim_k(16.f));
     if (c.open_t <= 0.f) return;
     // while an overlay is being dragged the menu gets out of the way so the grid is visible
     // driven by the grid's own fade (overlays_frame runs first), so one fades out as the other fades in
@@ -2292,8 +2296,9 @@ static void draw_menu() {
 void render() {
     Context& c = ctx();
     ImGuiIO& io = ImGui::GetIO();
-    c.dt = std::max(io.DeltaTime, 1e-5f);
-    c.time += c.dt;
+    c.dt = std::min(std::max(io.DeltaTime, 1e-5f), kMaxDt);
+    c.time += std::max(io.DeltaTime, 0.f);
+    c.render_frame = ImGui::GetFrameCount();
     c.fade = c.panel = 1.f;
     c.fade_stack.clear();
     // scale changes apply once the mouse is released, so a slider doesn't move under the cursor
@@ -2337,6 +2342,13 @@ void render() {
 
     apply_palettes_to_theme();
     c.theme = lerp(c.theme, c.target, anim_k(16.f));
+    {   // settled: snap, so needs_frame() can go quiet (a rainbow accent keeps it moving)
+        const ImVec4* a = &c.theme.bg; const ImVec4* b = &c.target.bg;
+        float d = 0.f;
+        for (size_t i = 0; i < sizeof(Theme) / sizeof(ImVec4); i++) d = std::max(d, std::max(std::max(std::fabs(a[i].x - b[i].x), std::fabs(a[i].y - b[i].y)), std::max(std::fabs(a[i].z - b[i].z), std::fabs(a[i].w - b[i].w))));
+        if (d < 0.002f) c.theme = c.target;
+        else keep_animating();
+    }
 
     if (c.body) ImGui::PushFont(c.body, c.fs);
     // ImGui rasterises a font at the density it was last pushed with. The bold face is drawn

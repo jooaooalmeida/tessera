@@ -12,6 +12,29 @@ namespace ts {
 static ImDrawList* dl_or(ImDrawList* dl) { return dl ? dl : ImGui::GetWindowDrawList(); }
 
 // ---------------------------------------------------------------------------------------------
+// Host integration
+// ---------------------------------------------------------------------------------------------
+bool needs_frame() {
+    Context& c = ctx();
+    if (c.first_frame || c.busy_frame >= c.render_frame) return true;   // something moved in the last frame
+    if (!c.toasts.empty() || c.capture_id || c.flash_t > 0.f) return true;
+    if (ImGui::GetIO().WantTextInput) return true;                      // the text cursor blinks
+    if (c.time - c.last_change < 0.6) return true;                       // per-machine values save after a short pause
+    if (c.open_t > 0.f) {                                                // animated colours in the menu (rainbow, pulse)
+        for (Setting& s : c.settings)
+            if (s.fx && color_fx(&s).mode != 0 && color_fx(&s).mode != 3) return true;
+    }
+    return false;
+}
+bool wants_mouse() {
+    Context& c = ctx();
+    if (ImGui::GetIO().WantCaptureMouse || c.toast_hovered || c.overlay_hovered || c.dragging) return true;
+    for (auto& kv : c.popups) if (kv.second.open) return true;   // a click outside an open popover only closes it
+    return false;
+}
+bool wants_keyboard() { return ImGui::GetIO().WantTextInput || ctx().capture_id != nullptr; }
+
+// ---------------------------------------------------------------------------------------------
 // style
 // ---------------------------------------------------------------------------------------------
 namespace style {
@@ -152,8 +175,9 @@ bool begin_popover(const char* id, const PopoverOpts& o) {
     // the first time it opens its size is unknown: one invisible frame measures the content, so
     // it never shows at a guessed size or on the wrong side
     bool measuring = st.open && !st.measured;
+    if (measuring) keep_animating();
     if (!measuring) {
-        st.t += ((st.open ? 1.f : 0.f) - st.t) * anim_k(22.f);
+        ease_toward(st.t, st.open ? 1.f : 0.f, anim_k(22.f));
         if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
     }
     const float pad = dp(o.padding), gap = dp(o.gap), margin = 4_dp, slide = 8_dp;

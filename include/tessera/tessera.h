@@ -495,6 +495,19 @@ void init(const Options& options = Options());
 void shutdown();
 void render();                         // call between ImGui::NewFrame() and ImGui::Render()
 
+// Host integration (stable API).
+// Whether Tessera still has something moving: an animation, a toast, a tooltip delay, a popover
+// fade, a key capture, a text cursor, or settings that save themselves shortly after a change.
+// Hosts that render on demand keep rendering while it's true (call it after ts::render()). Live
+// data in overlays (graphs, the watermark's clock) is the host's call. Tessera clamps its own
+// animation step to 1/30 s, so the first frame after an idle stretch still animates.
+bool needs_frame();
+// Whether the mouse belongs to the UI rather than the app beneath: an ImGui window (the menu, a
+// popover, an interactive overlay, your own windows), a toast, or an overlay being dragged.
+bool wants_mouse();
+// Whether keys belong to the UI: a text field or a key capture has focus (don't run shortcuts).
+bool wants_keyboard();
+
 bool is_open();
 void set_open(bool open);
 void toggle();

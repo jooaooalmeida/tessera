@@ -28,8 +28,7 @@ int segment_control(const char* id, const char* const* labels, int n, int sel, I
     float target = (float)sel;
     auto it = c.anims.find(ix);
     if (it == c.anims.end() || reduced_motion()) it = c.anims.insert_or_assign(ix, target).first;
-    it->second += (target - it->second) * anim_k(18.f);
-    if (std::fabs(target - it->second) < 0.002f) it->second = target;
+    ease_toward(it->second, target, anim_k(18.f));
     ImVec2 ha(std::round(pos.x + pad + it->second * sw), pos.y + pad), hb(std::round(ha.x + sw), pos.y + size.y - pad);
     bool dark = raw(c.dark);
     if (!dark) dl->AddRectFilled(ha + ImVec2(0, 1_dp), hb + ImVec2(0, 1.5_dp), col(T().shadow, 0.6f), 6_dp);
@@ -298,7 +297,7 @@ void draw_list(Item& it, float w) {
     float k = anim_k(18.f), ky = reduced_motion() ? 1.f : anim_k(22.f);
     // the box is as tall as the rows it shows (in row units, eased)
     float shown = 0.f;
-    for (auto& r : rows) { r.t += ((r.alive ? 1.f : 0.f) - r.t) * k; if (std::fabs((r.alive ? 1.f : 0.f) - r.t) < 0.002f) r.t = r.alive ? 1.f : 0.f; shown += r.t; }
+    for (auto& r : rows) { ease_toward(r.t, r.alive ? 1.f : 0.f, k); shown += r.t; }
     rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Item::ListRow& r) { return !r.alive && r.t <= 0.f; }), rows.end());   // done leaving
     it.list_rows_shown = shown;
     float box_rows = std::max(1.f, shown);
@@ -313,8 +312,7 @@ void draw_list(Item& it, float w) {
     for (auto& r : rows) {
         float target = acc;
         acc += r.t;
-        r.y += (target - r.y) * ky;
-        if (std::fabs(target - r.y) < 0.001f) r.y = target;
+        ease_toward(r.y, target, ky, 0.001f);
     }
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) it.drag_row = -1;
 

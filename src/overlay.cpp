@@ -34,11 +34,11 @@ void RowAnim::update(const std::vector<std::string>& keys) {
     }
     last_frame = frame;
     float k = anim_k(20.f);
-    for (auto& r : rows) r.t += ((r.alive ? 1.f : 0.f) - r.t) * k;
+    for (auto& r : rows) ease_toward(r.t, r.alive ? 1.f : 0.f, k, 0.003f);
     rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Row& r) { return !r.alive && r.t < 0.01f; }), rows.end());
     // live rows keep the caller's order; leaving rows stay where they were
     std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.order < b.order; });
-    empty_t += ((keys.empty() ? 1.f : 0.f) - empty_t) * k;
+    ease_toward(empty_t, keys.empty() ? 1.f : 0.f, k, 0.003f);
 }
 
 // header shared by list overlays: icon, title, count badge, divider
@@ -531,8 +531,7 @@ void overlays_frame() {
 
     if (c.dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { fire_changed(c.dragging->pos.setting()); c.dragging = nullptr; }
     if (!editing) c.dragging = nullptr;
-    c.grid_t += ((c.dragging ? 1.f : 0.f) - c.grid_t) * anim_k(14.f);   // also drives the menu's fade (draw_menu)
-    if (std::fabs((c.dragging ? 1.f : 0.f) - c.grid_t) < 0.001f) c.grid_t = c.dragging ? 1.f : 0.f;
+    ease_toward(c.grid_t, c.dragging ? 1.f : 0.f, anim_k(14.f), 0.001f);   // also drives the menu's fade (draw_menu)
     c.snap_guides = ImVec2(-1, -1);
 
     // positions first (so the grid can show guides), then the grid, then the widgets
@@ -564,10 +563,14 @@ void overlays_frame() {
     float k = 1.f - std::exp(-40.f * c.dt);   // snaps settle quickly; the outline is drawn from the same position
     for (size_t i = 0; i < c.overlays.size(); i++) {
         Overlay& o = *c.overlays[i];
-        o.alpha_ += ((raw(o.enabled) ? 1.f : 0.f) - o.alpha_) * anim_k(20.f);
+        ease_toward(o.alpha_, raw(o.enabled) ? 1.f : 0.f, anim_k(20.f));
         if (o.shown_.x < 0.f) o.shown_ = target[i];
         if ((c.dragging == &o && !io.KeyShift) || reduced_motion()) o.shown_ = target[i];
-        else o.shown_ = o.shown_ + (target[i] - o.shown_) * k;
+        else {
+            o.shown_ = o.shown_ + (target[i] - o.shown_) * k;
+            if (ImLengthSqr(target[i] - o.shown_) < 0.01f) o.shown_ = target[i];
+            else keep_animating();
+        }
         if (o.alpha_ < 0.01f) { o.shown_ = target[i]; continue; }
         ImVec2 p(std::round(o.shown_.x), std::round(o.shown_.y));
         // the lifted widget draws above everything, menu included
@@ -593,6 +596,7 @@ void overlays_frame() {
         c.drag_offset = io.MousePos - hovered->shown_;
     }
     if (hovered || c.dragging) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    c.overlay_hovered = hovered != nullptr;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -619,6 +623,8 @@ void toasts_frame() {
     const float title_fs = c.fs, body_fs = c.fs - 1_dp;
     float bottom = io.DisplaySize.y - 20_dp;
     float k = anim_k(14.f);
+    c.toast_hovered = false;
+    if (!c.toasts.empty()) keep_animating();   // they age, slide and fade
 
     for (size_t i = 0; i < c.toasts.size(); i++) {
         ToastItem& t = c.toasts[i];
@@ -637,6 +643,7 @@ void toasts_frame() {
         float x = io.DisplaySize.x - 20_dp - w + motion_px((1.f - e) * 40_dp);
         ImVec2 a(std::round(x), std::round(t.y)), b(a.x + w, a.y + h);
         bool hov = ImGui::IsMouseHoveringRect(a, b, false);
+        if (hov) c.toast_hovered = true;
         float hv = anim(ImHashStr("tessera_toast") ^ t.id, hov ? 1.f : 0.f, 16.f);
         if (!hov && !t.closing) t.age += c.dt;
         if (hov && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) t.closing = true;

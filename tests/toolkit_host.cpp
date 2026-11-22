@@ -223,6 +223,82 @@ void toolkit_host(const ts::Options& base) {
         frame(5);
     }
 
+    // --- host integration: the delta clamp, needs_frame(), wants_mouse() / wants_keyboard() -----
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        g_host_ui = nullptr;
+        ts::set_open(false);
+        io.AddMousePosEvent(-100.f, -100.f);
+        frame(120);
+        CHECK(!ts::needs_frame());          // idle: a power-saving host can stop rendering
+        CHECK(!ts::wants_mouse() && !ts::wants_keyboard());
+
+        // after a 5 s idle stretch the host hands over a 5 s delta: Tessera steps at most 1/30 s,
+        // so animations started now still animate instead of finishing in one frame
+        static int key;
+        ts::motion::anim(&key, 0.f);
+        frame(1, 5.f);
+        CHECK(near(ts::motion::dt(), 1.f / 30.f, 1e-4f));
+        float v = ts::motion::anim(&key, 1.f);
+        CHECK(v > 0.05f && v < 0.6f);
+        CHECK(ts::needs_frame());           // that animation moved this frame
+        frame(120);
+        CHECK(!ts::needs_frame());
+
+        // a toast keeps the host rendering until it's gone
+        ts::notify("Saved", "", ts::Toast::Success, 0.3f);
+        frame(1, 5.f);                      // the first frame after idle doesn't eat its lifetime
+        CHECK(ts::needs_frame());
+        frame(5);
+        CHECK(ts::needs_frame());
+        frame(120);
+        CHECK(!ts::needs_frame());
+
+        // opening the menu animates, then the menu sits still
+        ts::set_open(true);
+        frame();
+        CHECK(ts::needs_frame());
+        frame(240);
+        CHECK(!ts::needs_frame());
+        // a theme change animates too
+        ts::set_dark(false);
+        frame();
+        CHECK(ts::needs_frame());
+        frame(240);
+        CHECK(!ts::needs_frame());
+        ts::set_dark(true);
+        frame(240);
+
+        // the mouse over the menu belongs to the UI; over the empty screen it's the app's
+        io.AddMousePosEvent(640.f, 400.f);
+        frame(3);
+        CHECK(ts::wants_mouse());
+        ts::set_open(false);
+        frame(60);
+        CHECK(!ts::wants_mouse());
+
+        // a host control animating on hover keeps frames coming while it moves
+        bool hovered = false;
+        g_host_ui = [&] {
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(300, 200));
+            ImGui::Begin("Host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
+            ImGui::SetCursorScreenPos(ImVec2(20, 20));
+            ImGui::InvisibleButton("##hover", ImVec2(100, 30));
+            hovered = ImGui::IsItemHovered();
+            ts::motion::anim(ImGui::GetItemID(), hovered ? 1.f : 0.f, 18.f);
+            ImGui::End();
+        };
+        io.AddMousePosEvent(50.f, 30.f);
+        frame(2);
+        CHECK(hovered && ts::needs_frame() && ts::wants_mouse());
+        frame(120);
+        CHECK(!ts::needs_frame());
+        g_host_ui = nullptr;
+        io.AddMousePosEvent(-100.f, -100.f);
+        frame(30);
+    }
+
     ts::shutdown();
     std::filesystem::remove_all(o.config_dir, ec);
     ts::init(base);

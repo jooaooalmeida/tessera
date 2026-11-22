@@ -2929,6 +2929,19 @@ void init(const Options& options = Options());
 void shutdown();
 void render();                         // call between ImGui::NewFrame() and ImGui::Render()
 
+// Host integration (stable API).
+// Whether Tessera still has something moving: an animation, a toast, a tooltip delay, a popover
+// fade, a key capture, a text cursor, or settings that save themselves shortly after a change.
+// Hosts that render on demand keep rendering while it's true (call it after ts::render()). Live
+// data in overlays (graphs, the watermark's clock) is the host's call. Tessera clamps its own
+// animation step to 1/30 s, so the first frame after an idle stretch still animates.
+bool needs_frame();
+// Whether the mouse belongs to the UI rather than the app beneath: an ImGui window (the menu, a
+// popover, an interactive overlay, your own windows), a toast, or an overlay being dragged.
+bool wants_mouse();
+// Whether keys belong to the UI: a text field or a key capture has focus (don't run shortcuts).
+bool wants_keyboard();
+
 bool is_open();
 void set_open(bool open);
 void toggle();
@@ -3409,8 +3422,13 @@ struct Context {
     Options opt;
     bool open = true;
     float open_t = 0.f;
-    float dt = 1.f / 60.f;
-    double time = 0.0;
+    float dt = 1.f / 60.f;          // animation delta: io.DeltaTime clamped to kMaxDt
+    double time = 0.0;              // real seconds since init
+    // needs_frame(): the ImGui frame in which something last moved, and the frame of the last render
+    int busy_frame = -1, render_frame = -1;
+    double last_change = -10.0;     // when a setting last changed (configs and per-machine values save shortly after)
+    bool toast_hovered = false;     // wants_mouse(): Tessera-drawn things that aren't ImGui windows
+    bool overlay_hovered = false;
     float scale = 1.f;
 
     std::vector<std::unique_ptr<Tab>> tabs;
@@ -3555,6 +3573,13 @@ inline bool reduced_motion() { return ctx().reduced_motion.valid() && raw(ctx().
 // motion distance: 0 with reduced motion
 inline float motion_px(float v) { return reduced_motion() ? 0.f : v; }
 float anim_k(float speed);   // per-frame easing factor for a speed (applies anim speed / reduced motion)
+// The longest animation step: hosts that render on demand hand over a delta of seconds after an
+// idle stretch, which would finish every animation in one frame (a toast would just appear).
+constexpr float kMaxDt = 1.f / 30.f;
+// something is still moving: needs_frame() stays true this frame
+inline void keep_animating() { ctx().busy_frame = ImGui::GetFrameCount(); }
+// v += (target - v) * k, snapped to target within eps; keeps needs_frame() true while it moves
+float ease_toward(float& v, float target, float k, float eps = 0.002f);
 
 // animation helpers: frame-rate independent exponential easing keyed by ImGui IDs
 float anim(ImGuiID id, float target, float speed = 14.f, float init = -1.f);
@@ -14677,6 +14702,7 @@ Setting* make_setting(const std::string& path, Kind kind) {
 }
 
 void fire_changed(Setting* s) {
+    if (has_ctx()) ctx().last_change = ctx().time;
     // a widget wrote over the value a bind is holding: the user's edit wins (see value_binds_frame)
     if (s->overridden && !s->user_edit && ctx().in_widget && !same_value(get_value(s), s->applied)) {
         s->user_edit = true;
@@ -15094,13 +15120,18 @@ float anim_k(float speed) {
     return 1.f - std::exp(-speed * mul * c.dt);
 }
 
+float ease_toward(float& v, float target, float k, float eps) {
+    v += (target - v) * k;
+    if (std::fabs(target - v) < eps) v = target;
+    else keep_animating();
+    return v;
+}
+
 float anim(ImGuiID id, float target, float speed, float init) {
     Context& c = ctx();
     auto it = c.anims.find(id);
     if (it == c.anims.end()) it = c.anims.emplace(id, init < 0.f ? target : init).first;
-    it->second += (target - it->second) * anim_k(speed);
-    if (std::fabs(target - it->second) < 0.0005f) it->second = target;
-    return it->second;
+    return ease_toward(it->second, target, anim_k(speed), 0.0005f);
 }
 float anim(const char* str_id, float target, float speed) { return anim(ImGui::GetID(str_id), target, speed); }
 
@@ -15770,6 +15801,7 @@ void tips_frame() {
     }
     c.tip_t += c.dt;
     float a = ease_out((c.tip_t - 0.4f) / 0.14f);
+    if (a < 1.f) keep_animating();   // the delay and the fade need frames
     if (a <= 0.f) return;
     const Theme& t = c.theme;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
@@ -16235,8 +16267,7 @@ static void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw) {
         float& slide = c.tab_slide;
         Tab* cur = c.active_tab;
         if (cur != to) { from = to ? to : cur; to = cur; slide = reduced_motion() ? 1.f : 0.f; }
-        slide += (1.f - slide) * anim_k(18.f);
-        if (slide > 0.999f) slide = 1.f;
+        ease_toward(slide, 1.f, anim_k(18.f), 0.001f);
         auto fy = row_y.find(from), ty = row_y.find(to);
         float y1 = ty != row_y.end() ? ty->second : active_y - wp.y;
         float y0 = fy != row_y.end() ? fy->second : y1;
@@ -16394,8 +16425,7 @@ static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         if (last_tab != tab) { from = to = cur; slide = 1.f; last_tab = tab; }
         if (cur != to) { from = to; to = cur; slide = reduced_motion() ? 1.f : 0.f; }
         from = std::min(from, (int)widths.size() - 1);
-        slide += (1.f - slide) * anim_k(18.f);
-        if (slide > 0.999f) slide = 1.f;
+        ease_toward(slide, 1.f, anim_k(18.f), 0.001f);
         auto seg_x = [&](int i) { float x = pad; for (int j = 0; j < i; j++) x += widths[j]; return x; };
         to = std::min(to, (int)widths.size() - 1);
         float ind_x = seg_x(from) + (seg_x(to) - seg_x(from)) * slide;
@@ -16525,8 +16555,7 @@ static void draw_menu() {
     ImGuiIO& io = ImGui::GetIO();
 
     float target = c.open ? 1.f : 0.f;
-    c.open_t += (target - c.open_t) * anim_k(16.f);
-    if (std::fabs(target - c.open_t) < 0.002f) c.open_t = target;
+    ease_toward(c.open_t, target, anim_k(16.f));
     if (c.open_t <= 0.f) return;
     // while an overlay is being dragged the menu gets out of the way so the grid is visible
     // driven by the grid's own fade (overlays_frame runs first), so one fades out as the other fades in
@@ -16695,8 +16724,9 @@ static void draw_menu() {
 void render() {
     Context& c = ctx();
     ImGuiIO& io = ImGui::GetIO();
-    c.dt = std::max(io.DeltaTime, 1e-5f);
-    c.time += c.dt;
+    c.dt = std::min(std::max(io.DeltaTime, 1e-5f), kMaxDt);
+    c.time += std::max(io.DeltaTime, 0.f);
+    c.render_frame = ImGui::GetFrameCount();
     c.fade = c.panel = 1.f;
     c.fade_stack.clear();
     // scale changes apply once the mouse is released, so a slider doesn't move under the cursor
@@ -16740,6 +16770,13 @@ void render() {
 
     apply_palettes_to_theme();
     c.theme = lerp(c.theme, c.target, anim_k(16.f));
+    {   // settled: snap, so needs_frame() can go quiet (a rainbow accent keeps it moving)
+        const ImVec4* a = &c.theme.bg; const ImVec4* b = &c.target.bg;
+        float d = 0.f;
+        for (size_t i = 0; i < sizeof(Theme) / sizeof(ImVec4); i++) d = std::max(d, std::max(std::max(std::fabs(a[i].x - b[i].x), std::fabs(a[i].y - b[i].y)), std::max(std::fabs(a[i].z - b[i].z), std::fabs(a[i].w - b[i].w))));
+        if (d < 0.002f) c.theme = c.target;
+        else keep_animating();
+    }
 
     if (c.body) ImGui::PushFont(c.body, c.fs);
     // ImGui rasterises a font at the density it was last pushed with. The bold face is drawn
@@ -16771,6 +16808,29 @@ void render() {
 namespace ts {
 
 static ImDrawList* dl_or(ImDrawList* dl) { return dl ? dl : ImGui::GetWindowDrawList(); }
+
+// ---------------------------------------------------------------------------------------------
+// Host integration
+// ---------------------------------------------------------------------------------------------
+bool needs_frame() {
+    Context& c = ctx();
+    if (c.first_frame || c.busy_frame >= c.render_frame) return true;   // something moved in the last frame
+    if (!c.toasts.empty() || c.capture_id || c.flash_t > 0.f) return true;
+    if (ImGui::GetIO().WantTextInput) return true;                      // the text cursor blinks
+    if (c.time - c.last_change < 0.6) return true;                       // per-machine values save after a short pause
+    if (c.open_t > 0.f) {                                                // animated colours in the menu (rainbow, pulse)
+        for (Setting& s : c.settings)
+            if (s.fx && color_fx(&s).mode != 0 && color_fx(&s).mode != 3) return true;
+    }
+    return false;
+}
+bool wants_mouse() {
+    Context& c = ctx();
+    if (ImGui::GetIO().WantCaptureMouse || c.toast_hovered || c.overlay_hovered || c.dragging) return true;
+    for (auto& kv : c.popups) if (kv.second.open) return true;   // a click outside an open popover only closes it
+    return false;
+}
+bool wants_keyboard() { return ImGui::GetIO().WantTextInput || ctx().capture_id != nullptr; }
 
 // ---------------------------------------------------------------------------------------------
 // style
@@ -16913,8 +16973,9 @@ bool begin_popover(const char* id, const PopoverOpts& o) {
     // the first time it opens its size is unknown: one invisible frame measures the content, so
     // it never shows at a guessed size or on the wrong side
     bool measuring = st.open && !st.measured;
+    if (measuring) keep_animating();
     if (!measuring) {
-        st.t += ((st.open ? 1.f : 0.f) - st.t) * anim_k(22.f);
+        ease_toward(st.t, st.open ? 1.f : 0.f, anim_k(22.f));
         if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
     }
     const float pad = dp(o.padding), gap = dp(o.gap), margin = 4_dp, slide = 8_dp;
@@ -17235,7 +17296,7 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     auto found = c.popups.find(gid);
     if (found == c.popups.end()) return false;
     PopupState& st = found->second;
-    st.t += ((st.open ? 1.f : 0.f) - st.t) * anim_k(22.f);
+    ease_toward(st.t, st.open ? 1.f : 0.f, anim_k(22.f));
     if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
     if (st.h <= 0.f || st.scale != c.scale) { st.h = est_h > 0.f ? est_h + pad * 2.f : 120_dp; st.scale = c.scale; }
     ImVec2 disp = ImGui::GetIO().DisplaySize;
@@ -18351,8 +18412,7 @@ int segment_control(const char* id, const char* const* labels, int n, int sel, I
     float target = (float)sel;
     auto it = c.anims.find(ix);
     if (it == c.anims.end() || reduced_motion()) it = c.anims.insert_or_assign(ix, target).first;
-    it->second += (target - it->second) * anim_k(18.f);
-    if (std::fabs(target - it->second) < 0.002f) it->second = target;
+    ease_toward(it->second, target, anim_k(18.f));
     ImVec2 ha(std::round(pos.x + pad + it->second * sw), pos.y + pad), hb(std::round(ha.x + sw), pos.y + size.y - pad);
     bool dark = raw(c.dark);
     if (!dark) dl->AddRectFilled(ha + ImVec2(0, 1_dp), hb + ImVec2(0, 1.5_dp), col(T().shadow, 0.6f), 6_dp);
@@ -18621,7 +18681,7 @@ void draw_list(Item& it, float w) {
     float k = anim_k(18.f), ky = reduced_motion() ? 1.f : anim_k(22.f);
     // the box is as tall as the rows it shows (in row units, eased)
     float shown = 0.f;
-    for (auto& r : rows) { r.t += ((r.alive ? 1.f : 0.f) - r.t) * k; if (std::fabs((r.alive ? 1.f : 0.f) - r.t) < 0.002f) r.t = r.alive ? 1.f : 0.f; shown += r.t; }
+    for (auto& r : rows) { ease_toward(r.t, r.alive ? 1.f : 0.f, k); shown += r.t; }
     rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Item::ListRow& r) { return !r.alive && r.t <= 0.f; }), rows.end());   // done leaving
     it.list_rows_shown = shown;
     float box_rows = std::max(1.f, shown);
@@ -18636,8 +18696,7 @@ void draw_list(Item& it, float w) {
     for (auto& r : rows) {
         float target = acc;
         acc += r.t;
-        r.y += (target - r.y) * ky;
-        if (std::fabs(target - r.y) < 0.001f) r.y = target;
+        ease_toward(r.y, target, ky, 0.001f);
     }
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) it.drag_row = -1;
 
@@ -20313,11 +20372,11 @@ void RowAnim::update(const std::vector<std::string>& keys) {
     }
     last_frame = frame;
     float k = anim_k(20.f);
-    for (auto& r : rows) r.t += ((r.alive ? 1.f : 0.f) - r.t) * k;
+    for (auto& r : rows) ease_toward(r.t, r.alive ? 1.f : 0.f, k, 0.003f);
     rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Row& r) { return !r.alive && r.t < 0.01f; }), rows.end());
     // live rows keep the caller's order; leaving rows stay where they were
     std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.order < b.order; });
-    empty_t += ((keys.empty() ? 1.f : 0.f) - empty_t) * k;
+    ease_toward(empty_t, keys.empty() ? 1.f : 0.f, k, 0.003f);
 }
 
 // header shared by list overlays: icon, title, count badge, divider
@@ -20810,8 +20869,7 @@ void overlays_frame() {
 
     if (c.dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { fire_changed(c.dragging->pos.setting()); c.dragging = nullptr; }
     if (!editing) c.dragging = nullptr;
-    c.grid_t += ((c.dragging ? 1.f : 0.f) - c.grid_t) * anim_k(14.f);   // also drives the menu's fade (draw_menu)
-    if (std::fabs((c.dragging ? 1.f : 0.f) - c.grid_t) < 0.001f) c.grid_t = c.dragging ? 1.f : 0.f;
+    ease_toward(c.grid_t, c.dragging ? 1.f : 0.f, anim_k(14.f), 0.001f);   // also drives the menu's fade (draw_menu)
     c.snap_guides = ImVec2(-1, -1);
 
     // positions first (so the grid can show guides), then the grid, then the widgets
@@ -20843,10 +20901,14 @@ void overlays_frame() {
     float k = 1.f - std::exp(-40.f * c.dt);   // snaps settle quickly; the outline is drawn from the same position
     for (size_t i = 0; i < c.overlays.size(); i++) {
         Overlay& o = *c.overlays[i];
-        o.alpha_ += ((raw(o.enabled) ? 1.f : 0.f) - o.alpha_) * anim_k(20.f);
+        ease_toward(o.alpha_, raw(o.enabled) ? 1.f : 0.f, anim_k(20.f));
         if (o.shown_.x < 0.f) o.shown_ = target[i];
         if ((c.dragging == &o && !io.KeyShift) || reduced_motion()) o.shown_ = target[i];
-        else o.shown_ = o.shown_ + (target[i] - o.shown_) * k;
+        else {
+            o.shown_ = o.shown_ + (target[i] - o.shown_) * k;
+            if (ImLengthSqr(target[i] - o.shown_) < 0.01f) o.shown_ = target[i];
+            else keep_animating();
+        }
         if (o.alpha_ < 0.01f) { o.shown_ = target[i]; continue; }
         ImVec2 p(std::round(o.shown_.x), std::round(o.shown_.y));
         // the lifted widget draws above everything, menu included
@@ -20872,6 +20934,7 @@ void overlays_frame() {
         c.drag_offset = io.MousePos - hovered->shown_;
     }
     if (hovered || c.dragging) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    c.overlay_hovered = hovered != nullptr;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -20898,6 +20961,8 @@ void toasts_frame() {
     const float title_fs = c.fs, body_fs = c.fs - 1_dp;
     float bottom = io.DisplaySize.y - 20_dp;
     float k = anim_k(14.f);
+    c.toast_hovered = false;
+    if (!c.toasts.empty()) keep_animating();   // they age, slide and fade
 
     for (size_t i = 0; i < c.toasts.size(); i++) {
         ToastItem& t = c.toasts[i];
@@ -20916,6 +20981,7 @@ void toasts_frame() {
         float x = io.DisplaySize.x - 20_dp - w + motion_px((1.f - e) * 40_dp);
         ImVec2 a(std::round(x), std::round(t.y)), b(a.x + w, a.y + h);
         bool hov = ImGui::IsMouseHoveringRect(a, b, false);
+        if (hov) c.toast_hovered = true;
         float hv = anim(ImHashStr("tessera_toast") ^ t.id, hov ? 1.f : 0.f, 16.f);
         if (!hov && !t.closing) t.age += c.dt;
         if (hov && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) t.closing = true;

@@ -202,7 +202,7 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     auto found = c.popups.find(gid);
     if (found == c.popups.end()) return false;
     PopupState& st = found->second;
-    st.t += ((st.open ? 1.f : 0.f) - st.t) * anim_k(22.f);
+    ease_toward(st.t, st.open ? 1.f : 0.f, anim_k(22.f));
     if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
     if (st.h <= 0.f || st.scale != c.scale) { st.h = est_h > 0.f ? est_h + pad * 2.f : 120_dp; st.scale = c.scale; }
     ImVec2 disp = ImGui::GetIO().DisplaySize;
