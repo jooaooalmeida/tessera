@@ -33,6 +33,9 @@ void push_fade(float f);
 // translucent stack of layers never comes apart. Draw the base with panel_col().
 void push_panel_fade(float f);
 void pop_fade();
+// ImGui draws its own text (text fields): push Text and TextDisabled so they fade like col() does.
+// Pop with ImGui::PopStyleColor(2).
+void push_text_colors(ImVec4 text, ImVec4 hint);
 
 // Design pixels (100% scale) to logical pixels: follows the user's Interface scale.
 float dp(float v);

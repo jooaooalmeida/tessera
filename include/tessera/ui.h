@@ -17,6 +17,7 @@ struct ButtonOpts {
     bool primary = false;           // filled with the accent
     bool danger = false;            // destructive: red
     ImVec2 size = ImVec2(0, 0);     // design px; x 0: fit the label, x < 0: fill the row; y 0: a field's height
+    ImVec2 size_px = ImVec2(0, 0);  // the size in pixels instead, for layouts that compute their own (wins when x > 0)
 };
 bool button(const char* label, const ButtonOpts& o = {});
 struct IconButtonOpts {
@@ -54,6 +55,10 @@ void badge(const char* text);                   // a small accent pill ("NEW") a
 void tooltip(const char* text);
 // The same for any target: call every frame while it's hovered. key identifies the target.
 void tooltip(bool hovered, const void* key, const char* text);
+// Take the keyboard focus away from the active control (a text field stops editing).
+void release_focus();
+// The next control is exactly px pixels wide (ImGui::SetNextItemWidth rounds down to whole pixels).
+void set_next_width(float px);
 
 // Popovers: animated panels anchored to the control that opened them. They fade and slide in and
 // out, close on a press outside or Esc, and only one is open at a time (except popovers opened from

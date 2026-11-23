@@ -17,6 +17,7 @@ namespace shell {
 class Subtab;
 class Tab;
 class Group;
+class RowView;
 } // namespace shell
 
 namespace detail {
@@ -97,6 +98,21 @@ public:
     // The name the group was created with (its title before translation).
     const std::string& name() const;
 
+    // --- for drawing a shell (the built-in one uses these) ---
+    const std::string& label() const;   // its title as shown (translated)
+    int column() const;                 // 0 left, 1 right, -1 whichever is shorter
+    Var<bool> header() const;           // its header switch (header_toggle), or an invalid Var
+    Subtab& subtab() const;             // the page it's on
+    std::vector<RowView> rows() const;  // its rows, in order
+    // --- everything in it at once (the scope menus: reset / copy / paste a card, page or tab) ---
+    int modified() const;        // its settings that differ from their defaults
+    void reset();                // all its settings back to their defaults (one undo step each)
+    // Its settings as clipboard-safe text, defaults included, so a paste covers exactly them.
+    std::string copy() const;
+    // Apply text from copy(): only settings both in the text and in here change, so a page's copy
+    // pasted on its tab leaves everything else alone. false: nothing changed; error says why.
+    bool paste(std::string_view text, std::string* error = nullptr);
+
     Group(const Group&) = delete;              // groups live in their subtab; keep references
     Group& operator=(const Group&) = delete;   // not copyable
 
@@ -112,6 +128,19 @@ public:
     Group& group(std::string_view name, int column = -1);
     // The name the subtab was created with.
     const std::string& name() const;
+
+    // --- for drawing a shell ---
+    const std::string& label() const;       // as shown (translated); "" for a tab's implicit page
+    std::vector<Group*> groups() const;     // in order
+    Tab& tab() const;                       // the tab it's in
+    // --- everything in it at once (the scope menus: reset / copy / paste a card, page or tab) ---
+    int modified() const;        // its settings that differ from their defaults
+    void reset();                // all its settings back to their defaults (one undo step each)
+    // Its settings as clipboard-safe text, defaults included, so a paste covers exactly them.
+    std::string copy() const;
+    // Apply text from copy(): only settings both in the text and in here change, so a page's copy
+    // pasted on its tab leaves everything else alone. false: nothing changed; error says why.
+    bool paste(std::string_view text, std::string* error = nullptr);
 
     Subtab(const Subtab&) = delete;              // subtabs live in their tab; keep references
     Subtab& operator=(const Subtab&) = delete;   // not copyable
@@ -133,12 +162,49 @@ public:
     // The name the tab was created with.
     const std::string& name() const;
 
+    // --- for drawing a shell ---
+    const std::string& label() const;        // as shown (translated)
+    const std::string& icon() const;         // TS_ICON_* ("" without one)
+    const std::string& badge_text() const;   // as shown (translated); "" without one
+    std::vector<Subtab*> subtabs() const;    // in order (a tab without subtabs has one, named "")
+    int current() const;                     // the open subtab
+    void set_current(int index);
+    // --- everything in it at once (the scope menus: reset / copy / paste a card, page or tab) ---
+    int modified() const;        // its settings that differ from their defaults
+    void reset();                // all its settings back to their defaults (one undo step each)
+    // Its settings as clipboard-safe text, defaults included, so a paste covers exactly them.
+    std::string copy() const;
+    // Apply text from copy(): only settings both in the text and in here change, so a page's copy
+    // pasted on its tab leaves everything else alone. false: nothing changed; error says why.
+    bool paste(std::string_view text, std::string* error = nullptr);
+
     Tab(const Tab&) = delete;              // tabs live in the Tessera context; keep references
     Tab& operator=(const Tab&) = delete;   // not copyable
 
 protected:
     Tab() = default;    // made by shell::tab()
     ~Tab() = default;   // owned by the Tessera context
+};
+
+// A row of a group as a shell sees it (Group::rows()): Tessera draws it (label, control, tooltip,
+// right-click menu, modified dot) and the shell places it. Cheap to copy.
+class RowView {
+public:
+    explicit RowView(detail::Row* row = nullptr) : row_(row) {}   // made by Group::rows(); default: no row (compare only)
+    bool visible() const;                // visible_if() holds
+    bool has_value() const;              // false for display-only rows (text, buttons...)
+    float height(float width) const;     // pixels, for a row `width` pixels wide
+    void draw(float width) const;        // at the ImGui cursor; greyed out by enabled_if() and the group's switch
+    // The menu's search: every word of query is in its label, tooltip, id, options or page names
+    // (case-insensitive).
+    bool matches(std::string_view query) const;
+    ImGuiID id() const;                  // stable while it exists (animation keys)
+    Group& group() const;                // the group it's in
+    bool operator==(const RowView& o) const { return row_ == o.row_; }
+    bool operator!=(const RowView& o) const { return row_ != o.row_; }
+
+private:
+    detail::Row* row_;   // the row (opaque)
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -178,8 +244,11 @@ struct Options {
 void init(const Options& options = Options());
 // The options init() was given.
 const Options& options();
-// The profile name shown in the sidebar (Options::user_name, or the last set_user()).
+// The profile shown in the sidebar: Options::user_name / user_status / avatar, or the last
+// set_user(). The status is resolved in the current language.
 const std::string& user_name();
+std::string user_status();
+ImTextureID avatar();
 void shutdown();
 void render();                         // call between ImGui::NewFrame() and ImGui::Render()
 
@@ -196,6 +265,13 @@ void toggle();
 // Navigate: open a tab by name (and one of its subtabs). Returns false if there's no such tab.
 bool select(std::string_view tab, int subtab = 0);
 void set_search(std::string_view text);
+const char* search();                  // the menu's search text ("" when not searching)
+// The pages, for drawing a shell: every tab in sidebar order (Tessera's Settings tab last), that
+// Settings tab, and the open one (nullptr before the first tab exists).
+std::vector<Tab*> tabs();
+Tab* settings_tab();
+Tab* current_tab();
+void open(Tab& tab);                   // make it the open tab and clear the search
 // Profile shown at the bottom of the sidebar. Without an avatar texture, initials are shown.
 void set_user(std::string_view name, std::string_view status = {}, ImTextureID avatar = ImTextureID_Invalid);
 void set_user(std::string_view name, const i18n::Text& status, ImTextureID avatar = ImTextureID_Invalid);

@@ -37,18 +37,8 @@ struct ConfigState {
     bool first_frame = true;
     float dirty_timer = 0.f;
     bool config_dirty = false;
-    std::vector<config::Info> config_list;
-    int config_selected = -1;
-    Rescan config_rescan;
-    std::string new_config_name;
-    float delete_armed = 0.f;
-    std::vector<config::Info> theme_list;
-    int theme_selected = -1;
-    Rescan theme_rescan;
     int files_epoch = 0;                    // bumped when the config / theme / language folders may have changed
     bool app_focused = true;
-    std::string new_theme_name;
-    float theme_delete_armed = 0.f;
     std::string config_name_seen;           // config_name as last copied into last_config
 };
 
@@ -88,6 +78,7 @@ struct UiState {
     ImGuiID current_popup = 0;
     Row* next_row = nullptr;         // component::Base::next_control_is_row(): the next ts::ui control's label
     float next_row_width = 0.f;      // and its width (pixels)
+    float next_width = 0.f;          // ui::set_next_width()
     float next_row_reserve = 0.f;    // and the room its attachments take at the label's end (pixels)
     float row_width_now = 0.f;       // the width of the ts::ui control being drawn for a row (0: none)
     bool in_render = false;          // Tessera's style and font are pushed (inside ts::shell::render())
@@ -135,17 +126,7 @@ struct ShellState {
     Tab* active_tab = nullptr;
     bool in_menu = false;           // drawing the menu window
     // search
-    char search[96] = {};
-    std::string last_search;
-    int search_sel = 0;             // keyboard-selected result
-    int search_count = 0;
-    std::vector<Row*> search_items;
-    std::unordered_map<std::string, float> search_heights;
-    bool search_open = false;       // compact topbar: field expanded over the subtabs
-    bool search_focus = false;      // focus the field next frame
-    Row* flash_item = nullptr;     // jumped-to setting: pulses and scrolls into view
-    float flash_t = 0.f;
-    bool flash_scroll = false;
+    char search[96] = {};            // (the shell's own search state is in shell/shell_ui.h)
     // profile
     std::string user_name, user_status;
     Text user_status_text;          // when set (key non-empty), shown instead of user_status
@@ -158,18 +139,8 @@ struct ShellState {
     ImVec2 resize_px;               // menu size in pixels while it's being resized
     float sidebar_t = 0.f;
     const void* last_page = nullptr;
-    Tab* tab_slide_from = nullptr;
-    Tab* tab_slide_to = nullptr;
-    float tab_slide = 1.f;
-    Tab* sub_slide_tab = nullptr;
-    int sub_slide_from = 0, sub_slide_to = 0;
-    float sub_slide = 1.f;
     // right-click menus anchored where they opened
-    ImVec2 ctx_menu_at, vb_menu_at, group_menu_at;
-    Tab* scope_tab = nullptr;       // right-clicked tab or subtab (scope_sub set) for the scope menu
-    Subtab* scope_sub = nullptr;
-    ImVec2 scope_at;
-    bool scope_request = false;     // open the scope menu at the menu window's level this frame
+    ImVec2 ctx_menu_at, vb_menu_at;
     // built-in settings
     Var<bool> dark;
     Var<ImVec4> accent;

@@ -185,13 +185,19 @@ std::string language_display_name(const std::string& path);
 // cross-file helpers of the shell (shell/*.cpp)
 // a component row showing a setting Tessera made itself (no value binds), e.g. an overlay's toggle
 Row* add_row_for(Group* g, std::string_view id, std::string_view label, std::unique_ptr<component::Base> comp, Setting* s);
+// The shell's UI (src/shell/, public API only), called by the menu window
 void draw_content(float w);
-void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw);
+void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw, float collapse);
 void draw_topbar(ImDrawList* dl, ImVec2 a, float w);
-void jump_to(Row* it);
-void group_menu(Group* g, ImVec2 at);
-void request_scope_menu(Tab* tab, Subtab* sub);
 void scope_menu_frame();
+void shell_ui_reset();   // Tessera shut down: the shell forgets its pages
+// the Settings pages' widgets (Group::custom rows built by build_settings_tab)
+void config_list_ui(float w);
+void new_config_ui(float w);
+void actions_ui(float w);
+void presets_ui(float w);
+void accent_presets_ui(float w);
+void theme_files_ui(float w);
 void apply_language_setting();                // load the language picked in Settings > Interface
 std::string lower_utf8(std::string_view s);   // case folding that keeps byte offsets (search)
 // config files (foundation/config.cpp)

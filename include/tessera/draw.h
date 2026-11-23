@@ -26,6 +26,9 @@ ImVec2 text_size(const char* s, const TextOpts& o = {}, float wrap = 0.f);
 // Text starting at x with its baseline at y (pixels): mixed sizes on one line share a baseline.
 void text_on_baseline(float x, float baseline, const char* s, const TextOpts& o = {});
 float cap_height(style::TextSize s = style::TextSize::Body, style::Weight w = style::Weight::Regular);
+// The y of the text's top (pixels) that centres its cap height on center_y, e.g. to place an ImGui
+// text field so its text lines up with Tessera's.
+float text_top(float center_y, const TextOpts& o = {});
 struct IconOpts {
     ImVec4 color = ImVec4(0, 0, 0, -1);   // alpha < 0: the theme's text colour
     float alpha = 1.f;

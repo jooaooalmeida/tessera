@@ -440,6 +440,7 @@ float Curve::eval(float x) const {
 namespace detail {
 void* value(Setting* s) { IM_ASSERT(s && "invalid ts::Var"); return s->ptr(); }
 void changed(Setting* s) { fire_changed(s); }
+const void* default_value(Setting* s) { return s->def.ptr(); }
 Setting* lookup(std::string_view path, Kind kind) {
     auto it = ctx().by_path.find(std::string(path));
     return (it != ctx().by_path.end() && it->second->kind == kind) ? it->second : nullptr;

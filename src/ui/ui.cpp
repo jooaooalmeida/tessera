@@ -64,6 +64,7 @@ template <class F> static bool control(const char* label, F&& body) {
     Context& c = ctx();
     float prev_width = c.row_width_now;
     c.row_width_now = 0.f;   // nested controls (a popover's) size themselves
+    if (c.next_width > 0.f) { c.row_width_now = c.next_width; c.next_width = 0.f; }   // set_next_width()
     if (c.next_row) {   // the control of a component's row: the row's label, tooltip, decorations and width
         r = item_row(*c.next_row);
         r.label_reserve = c.next_row_reserve;
@@ -87,9 +88,9 @@ bool button(const char* label, const ButtonOpts& o) {
     c.next_row = nullptr;
     std::string shown = shown_label(label);
     bool has_icon = o.icon && *o.icon, has_text = !shown.empty();
-    float h = o.size.y > 0.f ? dp(o.size.y) : 32_dp;
+    float h = o.size_px.x > 0.f ? o.size_px.y : o.size.y > 0.f ? dp(o.size.y) : 32_dp;
     float natural = has_text ? (has_icon ? 16_dp + 7_dp : 0.f) + text_w(c.body, c.fs - 0.5_dp, shown.c_str()) + 28_dp : h;
-    float w = o.size.x > 0.f ? dp(o.size.x) : o.size.x < 0.f ? (row_w > 0.f ? row_w : ImGui::GetContentRegionAvail().x) : std::ceil(natural);
+    float w = o.size_px.x > 0.f ? o.size_px.x : o.size.x > 0.f ? dp(o.size.x) : o.size.x < 0.f ? (row_w > 0.f ? row_w : ImGui::GetContentRegionAvail().x) : std::ceil(natural);
     return small_button(label, o.icon, shown.c_str(), ImVec2(std::max(1.f, w), h), o.primary, o.danger);
 }
 
@@ -223,6 +224,8 @@ void tooltip(const char* text) {
     tip(true, (const void*)(uintptr_t)id, text);
 }
 void tooltip(bool hovered, const void* key, const char* text) { tip(hovered, key, text); }
+void release_focus() { ImGui::ClearActiveID(); }
+void set_next_width(float px) { ctx().next_width = px; }
 
 static bool unset(const Box& b) { return b.min.x == 0.f && b.min.y == 0.f && b.max.x == 0.f && b.max.y == 0.f; }
 

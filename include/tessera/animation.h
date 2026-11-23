@@ -11,11 +11,15 @@ namespace animation {
 float anim(ImGuiID id, float target, float speed = 14.f);
 float anim(const void* key, float target, float speed = 14.f);
 float anim(const char* str_id, float target, float speed = 14.f);   // keyed by ImGui::GetID(str_id)
+// Set the value kept by id at once (e.g. with Reduce motion); returns it.
+float snap(ImGuiID id, float value);
 // The per-frame easing factor for a speed, for values you keep yourself: v += (target - v) * factor(14)
 float factor(float speed);
 // Move v toward target by factor (see factor()), snapping when within eps. While it moves,
 // shell::needs_frame() stays true. Returns v.
 float ease_toward(float& v, float target, float factor, float eps = 0.0005f);
+// Something you animate yourself moved this frame: shell::needs_frame() stays true.
+void moving();
 float ease_out(float t);         // cubic, t in 0..1
 float distance(float px);        // px, or 0 with Reduce motion: use for slides and nudges
 bool reduced();

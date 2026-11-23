@@ -190,7 +190,7 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
     float fw = w - bw - 6_dp;
     (void)fh;
     ImGui::SetCursorScreenPos(fa);
-    ImGui::SetNextItemWidth(fw);
+    ui::set_next_width(fw);
     bool enter = ui::input("##add", &st.add_buf, hint_.empty() ? i18n::builtin("ui.list_add_hint") : hint_.c_str(), true);
     ImGui::SetCursorScreenPos(ImVec2(fa.x + fw + 6_dp, fa.y));
     bool add = ui::button("##addb", {.icon = TS_ICON_PLUS, .primary = true, .size = ImVec2(32.f, 32.f)});

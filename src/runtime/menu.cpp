@@ -89,7 +89,7 @@ static void draw_menu() {
     dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), panel_col(t.sidebar), 12_dp, TS_ROUND_LEFT);
     dl->AddLine(ImVec2(wp.x + sw - 0.5f, wp.y), ImVec2(wp.x + sw - 0.5f, wp.y + ws.y), panel_col(t.border));
 
-    draw_sidebar(dl, wp, ws, sw);
+    draw_sidebar(dl, wp, ws, sw, c.sidebar_t);
     ImVec2 ca(wp.x + sw, wp.y);
     float cw = ws.x - sw;
     draw_topbar(dl, ca, cw);
@@ -223,7 +223,6 @@ void shell::render() {
         overlays_poll(true);
     }
     if (!c.active_tab) c.active_tab = c.settings_tab;
-    if (c.flash_t > 0.f) c.flash_t = std::max(0.f, c.flash_t - c.dt);
 
     bool was_open = c.open;
     if (!c.capture_id && detail::key_pressed(c.menu_key.setting())) c.open = !c.open;

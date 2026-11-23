@@ -23,6 +23,7 @@ ImU32 panel_col(const ImVec4& c, float alpha) { return ts::panel_col(c, alpha); 
 void push_fade(float f) { ts::push_fade(f); }
 void push_panel_fade(float f) { ts::push_panel_fade(f); }
 void pop_fade() { ts::pop_fade(); }
+void push_text_colors(ImVec4 text, ImVec4 hint) { ts::push_text_colors(text, hint); }
 
 float dp(float v) { return ts::dp(v); }
 float text_size(TextSize s) {
@@ -58,6 +59,8 @@ float anim(const void* key, float target, float speed) { return ts::anim(ImHashD
 float anim(const char* str_id, float target, float speed) { return ts::anim(str_id, target, speed); }
 float factor(float speed) { return anim_k(speed); }
 float ease_toward(float& v, float target, float k, float eps) { return ts::ease_toward(v, target, k, eps); }
+void moving() { keep_animating(); }
+float snap(ImGuiID id, float value) { return ctx().anims[id] = value; }
 float ease_out(float t) { return ts::ease_out(t); }
 float distance(float px) { return motion_px(px); }
 bool reduced() { return reduced_motion(); }
@@ -94,6 +97,7 @@ void initials(ImVec2 center, float radius, const std::string& name, ImVec4 bg, I
 ImVec2 text_size(const char* s, const TextOpts& o, float wrap) {
     return text_font(o)->CalcTextSizeA(text_px(o), FLT_MAX, wrap, s);
 }
+float text_top(float center_y, const TextOpts& o) { return text_top_for(text_font(o), text_px(o), center_y); }
 float cap_height(style::TextSize s, style::Weight w) { return ts::cap_height(font::get(w), style::text_size(s)); }
 
 void icon_at(ImVec2 center, const char* icon, const IconOpts& o) {

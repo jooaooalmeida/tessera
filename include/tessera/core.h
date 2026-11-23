@@ -81,6 +81,7 @@ namespace shell { class Group; }
 
 namespace detail {
 void* value(Setting* s);
+const void* default_value(Setting* s);   // Var::default_value()
 void changed(Setting* s);
 Setting* lookup(std::string_view path, Kind kind);
 void bind(Setting* s, void* external);
@@ -111,6 +112,8 @@ public:
     explicit Var(Setting* s) : s_(s) {}
     // The stored value. Change it with set(), so listeners hear about it.
     const T& value() const { return *static_cast<const T*>(detail::value(s_)); }
+    // The value it starts with and resets to.
+    const T& default_value() const { return *static_cast<const T*>(detail::default_value(s_)); }
     void set(const T& v) { *static_cast<T*>(detail::value(s_)) = v; detail::changed(s_); }   // fires on_change, marks config dirty
     bool valid() const { return s_ != nullptr; }
     Setting* setting() const { return s_; }

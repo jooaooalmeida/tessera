@@ -57,8 +57,20 @@ files = [f"{m}/{f}" for m in modules for f in sorted(os.listdir(os.path.join(src
 # Every file becomes part of one translation unit, so file-local (static) names must be unique
 # across the library; the smoke test compiles the result and catches clashes.
 parts = []
+local_seen = set()   # a module's own headers (src/shell/shell_ui.h), inlined once where first included
+def inline_local(text, module):
+    def repl(m):
+        path = os.path.join(src, module, m.group(1))
+        if not os.path.exists(path):
+            return m.group(0)
+        if path in local_seen:
+            return ""
+        local_seen.add(path)
+        return strip_pragma(read(path))
+    return re.sub(r'^#include "([a-z_]+\.h)"\s*$', repl, text, flags=re.M)
 for name in files:
     text = read(os.path.join(src, name))
+    text = inline_local(text, name.split("/")[0])
     text = text.replace('#include "internal.h"\n', "")
     # components include only the public header (already above)
     text = text.replace('#ifndef IMGUI_DEFINE_MATH_OPERATORS\n#define IMGUI_DEFINE_MATH_OPERATORS\n#endif\n#include "tessera/tessera.h"\n', "")

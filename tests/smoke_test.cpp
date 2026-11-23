@@ -196,13 +196,13 @@ int main() {
     // search: results and keyboard selection
     ts::shell::set_search("field");
     frame(3);
-    CHECK(ts::ctx().search_count == 1);
+    CHECK(ts::shell_ui::state().search_items.size() == 1);
     ts::shell::set_search("");
     // search ignores case for accented letters too
     auto accent_item = g.toggle("acao", "A\xC3\xA7\xC3\xA3o r\xC3\xA1pida");
     ts::shell::set_search("A\xC3\x87\xC3\x83O R\xC3\x81PIDA");
     frame(3);
-    CHECK(ts::ctx().search_count == 1);
+    CHECK(ts::shell_ui::state().search_items.size() == 1);
     ts::shell::set_search("");
     (void)accent_item;
 
