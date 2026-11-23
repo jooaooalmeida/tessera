@@ -4,7 +4,7 @@ The state of the work in progress, so a new session can pick it up without the h
 one. **Update this file at the end of every task** (see CONTRIBUTING.md, rule 11). Keep it short:
 what's done, what's next, and anything a newcomer would trip over.
 
-Last updated: 2026-11-23, after phase 6.
+Last updated: 2026-11-23, phase 7 done except the merge.
 
 ## Current work: the component library refactor
 
@@ -30,7 +30,7 @@ Last updated: 2026-11-23, after phase 6.
 | 4: attachments | done | `e822d58` (attachments on any row, `attachment_line()`, slider tests) |
 | 5: Overlay API | done | `a0d3086` (Overlay API, built-ins ported, host in `src/shell/`, overlay test) |
 | 6: shell on public layers | done | `431e02f` (runtime moved to `src/runtime/`), `5a4ae7e` (shell UI from public headers only) |
-| 7: reference, docs, demo | **next** | |
+| 7: reference, docs, demo | **merge pending** | `72dd47d` (API docs complete, `api_docs` ctest), `db401fc` (`docs/reference/` generated), `039c37b` (demo: own component and overlay, listed player bar), `d0ec153` (README and guide rewritten). Left: merge into `main` + 0.3.0, on the user's go-ahead |
 | 8: agent skill (with the skill-creator skill) | to do | |
 
 ## Where things are now
@@ -120,25 +120,26 @@ Last updated: 2026-11-23, after phase 6.
   popups). A failed scope paste is now always a warning toast.
 - **Commits per component:** phase 3 grouped related components per commit (sliders, choices,
   colour / key / input, list / curve / header) instead of one commit each.
-- **Docs are stale on purpose:** README.md and docs/getting-started.md still show the pre-namespace
-  API (`ts::init`, `ts::tab`...). Phase 7 rewrites them.
+- **Docs:** README.md and docs/getting-started.md use the namespaced API and describe the three
+  layers. `docs/reference/` is generated: run `python tools/check_api.py --emit` after changing a
+  public header (it isn't checked automatically, so regenerate before committing header changes).
+  `check_api.py` skips `namespace detail`; ctest's `api_docs` test fails on any undocumented public
+  declaration. The screenshots in `docs/screenshots/` predate the refactor (the menu looks the same).
+- **Demo:** the Toolkit tab has a `Stars` component class and the player bar is a `PlayerBar`
+  overlay class, listed in Settings > Overlays with a "Show playback time" option.
 - `TESSERA_VERSION` stays "0.2.0" until the merge, because the sidebar draws it and render-diff would
   flag every page. `TESSERA_API_LEVEL` is 3.
 
-## Next step (phase 7: reference, docs, demo)
+## Next step
 
-From the plan:
-- `docs/reference/`: one page per module, generated from the header comments by
-  `tools/check_api.py --emit` (add the option). Get `check_api.py` to 0 undocumented declarations
-  first (66 now; mostly `ts::detail` declarations in `core.h`, `shell::Options` fields, a few
-  builders): `detail` items may be excluded by the tool rather than documented.
-- Rewrite `docs/getting-started.md` and the README around the three layers and the namespaces
-  (they still show the pre-namespace API: `ts::init`, `ts::tab`...).
-- Demo: the Toolkit tab shows a user component and a user overlay built exactly like the built-ins.
-  The player bar becomes a **listed** overlay (its toggle in Settings > Overlays) instead of a toggle
-  in the Toolkit tab. That changes demo pages on purpose: render-diff will report them.
-- Merge `refactor/components` into `main` and bump `TESSERA_VERSION` to 0.3.0 (the sidebar draws
-  it, so every page differs then: expected). Merging is the user's call: ask first.
+1. **Merge `refactor/components` into `main` (ask the user first).** Bump `TESSERA_VERSION` to
+   "0.3.0" in `include/tessera/core.h` (and `project(... VERSION ...)` in CMakeLists.txt) as the
+   last commit on the branch; the sidebar draws the version, so render-diff shows every page
+   changed by that commit only. Then merge into `main` (a merge commit keeps the phase history) and
+   leave pushing to the user.
+2. **Phase 8: the agent skill** (`.claude/skills/tessera-extend/`), made with the skill-creator
+   skill, from the plan's two authoring guides updated to the final API (component, overlay,
+   verification references and templates). See the plan's phase 8 for the test prompts.
 
 ## Verifying a change
 
@@ -148,7 +149,8 @@ cmake --build build --config Release           # must be warning-free
 sh tools/clang_check.sh                        # must print "clean"
 cd build && ctest -C Release                   # config + smoke tests
 python tools/render_diff/render_diff.py HEAD   # every demo page "same" unless the change means to alter it
-python tools/check_api.py                      # undocumented public declarations (66 now; phase 7 gets it to 0)
+python tools/check_api.py                      # undocumented public declarations: must be 0 (ctest runs --strict)
+python tools/check_api.py --emit               # regenerate docs/reference/ after header changes
 ```
 
 ## Gotchas
