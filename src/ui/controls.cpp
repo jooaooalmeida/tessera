@@ -15,7 +15,6 @@ namespace ts {
 // ---------------------------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------------------------
-static const Theme& T() { return ctx().theme; }
 
 static bool is_enabled(Item& it) { return !it.enabled || it.enabled(); }
 bool item_visible(Item& it) { return !it.visible || it.visible(); }

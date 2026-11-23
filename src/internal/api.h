@@ -1,0 +1,209 @@
+// Tessera internals: the private functions each module offers the others. Not part of the public API.
+#pragma once
+
+namespace ts {
+
+// ImGui version compatibility (>= 1.92). 1.92.8 swapped thickness/flags in AddRect/AddPolyline,
+// 1.93 renamed the rounding flags.
+inline void stroke_rect(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 c, float rounding, float thickness) {
+#if IMGUI_VERSION_NUM >= 19280
+    dl->AddRect(a, b, c, rounding, thickness, 0);
+#else
+    dl->AddRect(a, b, c, rounding, 0, thickness);
+#endif
+}
+inline void polyline(ImDrawList* dl, const ImVec2* pts, int n, ImU32 c, float thickness) {
+#if IMGUI_VERSION_NUM >= 19280
+    dl->AddPolyline(pts, n, c, thickness, 0);
+#else
+    dl->AddPolyline(pts, n, c, 0, thickness);
+#endif
+}
+#if IMGUI_VERSION_NUM >= 19300
+#define TS_ROUND_LEFT ImDrawFlags_RoundLeft
+#define TS_ROUND_RIGHT ImDrawFlags_RoundRight
+#else
+#define TS_ROUND_RIGHT ImDrawFlags_RoundCornersRight
+#define TS_ROUND_LEFT ImDrawFlags_RoundCornersLeft
+#endif
+
+// Layout: ts::Box (public, in tessera.h).
+enum Align { AlignLeft, AlignCenter, AlignRight };
+
+// drawing helpers (core.cpp)
+// Text vertically centred on the font's cap height (optical centre), aligned horizontally,
+// clipped to the box only when it doesn't fit.
+void text_in(ImDrawList* dl, ImFont* f, float size, const Box& b, ImU32 c, const char* s, Align align = AlignLeft);
+float text_w(ImFont* f, float size, const char* s);
+// raw text at a top-left position, snapped to physical pixels (optionally wrapped)
+void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const char* s, const char* e = nullptr, float wrap = 0.f);
+// circular arc from angle a0 to a1 (radians, 0 = right, clockwise on screen)
+void arc(ImDrawList* dl, ImVec2 center, float r, float a0, float a1, ImU32 c, float thickness);
+// mixed sizes on one line: put each on a shared baseline
+void text_on_baseline(ImDrawList* dl, ImFont* f, float size, float x, float baseline, ImU32 c, const char* s);
+float cap_height(ImFont* f, float size);
+// y of the text top so the cap height is centred on cy
+float text_top_for(ImFont* f, float size, float cy);
+ImVec2 text_size(ImFont* f, float size, const char* s, const char* e = nullptr);
+void icon_centered(ImDrawList* dl, ImVec2 center, float size, ImU32 c, const char* icon);
+inline void icon_in(ImDrawList* dl, const Box& b, float size, ImU32 c, const char* icon) { icon_centered(dl, b.center(), size, c, icon); }
+void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha, float spread = 1.f);
+void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding = 10.f);
+// checkerboard clipped to a rounded rect (for translucent colour swatches)
+void checker(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float cell = 5.f);
+// rect r0..r1 cut to a rounded rect (sa..sb): bars that hug a card's edge
+void fill_clipped(ImDrawList* dl, ImVec2 r0, ImVec2 r1, ImVec2 sa, ImVec2 sb, float rounding, ImU32 c);
+// true rounded gradients (no corner masks, so they fade cleanly)
+void shade_verts(ImDrawList* dl, int start, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1);
+void gradient_rect(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1);
+void gradient_pill(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::function<ImVec4(float)>& fn, int columns = 48);
+// animated tick: t 0..1 draws it in
+void draw_check(ImDrawList* dl, ImVec2 a, float size, float t, ImU32 c, float thickness = 2.f);
+// scale every vertex (and clip rect) added since vtx0 / cmd0 about a centre
+void scale_verts(ImDrawList* dl, int vtx0, ImVec2 center, float s, bool clips);
+// unified tooltip: call every frame the target is hovered; shows after a short delay, fades in.
+// It hides while a mouse button is down, unless keep_on_click (clicking the target does nothing,
+// e.g. a disabled row explaining why)
+void tip(bool hovered, const void* key, const char* text, bool keep_on_click = false);
+void tips_frame();
+// initials disc (profile, spectators)
+void initials_disc(ImDrawList* dl, ImVec2 center, float r, const std::string& name, ImVec4 bg, ImVec4 fg, float alpha);
+// small rounded label ("NEW")
+float draw_badge(ImDrawList* dl, ImVec2 left_center, const char* text, float alpha = 1.f);
+// search: does `text` contain any of the current search words; draw highlights behind matches
+bool search_words(std::vector<std::string>& out);
+void highlight_matches(ImDrawList* dl, ImFont* f, float size, const Box& text_box, const char* text);
+
+// widgets.cpp
+float item_height(Item& it, float width);
+void draw_item(Item& it, float width);
+bool item_visible(Item& it);
+bool item_modified(Item& it);
+void key_label(const Keybind& k, char* buf, size_t n);
+void process_keybinds();
+bool key_down(const Keybind& k);
+bool key_pressed_kb(const Keybind& k);
+// key capture: returns 1 when the bind changed, 0 while waiting
+int poll_capture(Keybind& kb, const void* id);
+void begin_capture(const void* id);
+bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad = 6.f, float est_h = 0.f);
+// Tessera's ImGui style (colours, rounding, spacing), pushed by ts::render() and by popovers drawn outside it
+void push_style();
+void pop_style();
+// the window every popup draws in (see begin_popup_anim / ts::ui::begin_popover)
+bool popup_window(ImGuiID gid, PopupState& st, ImVec2 pos, ImVec2 size, float pad, ImVec2 slide, bool measuring);
+// menu row core shared by menu_row() and ts::ui::menu_item(); natural width is reported to the popup
+bool menu_item_ex(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float width, bool checked, bool danger, bool reserve_check);
+void popup_open(const char* id, bool from_item);
+void popup_toggle(const char* id);
+bool popup_is_open(const char* id);
+void popup_close_current();
+void popups_close_all();
+bool popups_visible();   // any popup open or still fading out
+void end_popup_anim();
+bool small_button(const char* id, const char* icon, const char* label, ImVec2 size, bool primary = false, bool danger = false);
+// context-menu row inside a popup; returns true when clicked
+bool menu_row(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float width);
+void label_text(ImDrawList* dl, Item& it, ImVec2 p, float h, float hover, float max_w = 1e9f);
+void field_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover, float active, float rounding = -1.f);
+float key_chip_ex(Keybind& kb, const void* id, ImVec2 right_top, float h, bool compact, bool* changed);
+// value binds
+void value_binds_frame();
+void value_binds_popup(Item& it);
+void open_value_binds(ImVec2 at);
+std::string format_value(Item& it, const Value& v);
+bool bindable(Item& it);
+std::string vb_serialize(const std::vector<ValueBind>& binds);
+void vb_parse(Setting* s, const std::string& text, std::vector<ValueBind>& out);
+void vb_sync(Setting* s);
+// Control cores: built-in items and ts::ui controls draw through these. Each draws at the cursor,
+// w pixels wide, writes the value through its pointer and returns true when it changed it.
+struct RowSpec {
+    const char* label = "";      // "": no label
+    const char* tooltip = "";    // the row's tooltip (and its info icon)
+    const void* key = nullptr;   // tooltip key
+    Item* item = nullptr;        // built-in items: badge, binds icon, search highlight
+    bool lit = false;            // a value bind is holding the value
+};
+void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover, float max_w);
+bool toggle_core(const RowSpec& r, bool* v, float w, bool checkbox, float reserved = 0.f);
+enum { SliderFloat = 0, SliderInt = 1, SliderRange = 2 };
+bool slider_core(const RowSpec& r, int kind, void* v, float mn, float mx, const char* fmt, ControlState& st, float w, bool compact);
+bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<std::string>& options, float w, bool field_only, bool* opened = nullptr);
+bool input_core(const RowSpec& r, std::string* s, const char* hint, float w);
+bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w);
+bool segmented_core(const RowSpec& r, int* v, const std::vector<std::string>& options, float w);
+float segmented_core_height(const RowSpec& r, const std::vector<std::string>& options, float w);
+// what a colour control edits
+struct ColorEdit {
+    enum { Value = 1, Fx = 2 };   // what changed
+    ImVec4* v = nullptr;
+    ColorFx* fx = nullptr;        // animation (rainbow / pulse / gradient); nullptr: a plain colour
+    ImVec4 c2_default;            // second stop when pulse / gradient is first picked
+    ImVec4 show0, show1;          // what the swatch shows (live colours)
+    bool gradient = false;
+    bool alpha = true;
+};
+int color_button_core(ColorEdit& e, ControlState& cs, const void* id, ImVec2 a, ImVec2 size);
+// more widgets (widgets_more.cpp)
+int segment_control(const char* id, const char* const* labels, int n, int sel, ImVec2 pos, ImVec2 size, float font_size);
+void draw_segmented(Item& it, float w);
+float segmented_height(Item& it, float w);
+void draw_curve(Item& it, float w);
+void draw_list(Item& it, float w);
+float list_height(Item& it);
+void draw_preview(Item& it, float w);
+
+// history.cpp
+void history_init();
+void history_frame();
+
+// config.cpp
+void build_settings_tab();
+void config_frame();
+void config_first_frame();
+// settings registered after the first frame (lazy overlays): apply their saved values
+void config_load_late(const std::vector<Setting*>& fresh);
+std::string slugify(std::string_view s);
+using SettingFilter = std::function<bool(Setting&)>;
+// with_defaults: also write settings at their default, so the result lists exactly which settings it
+// covers (group / subtab / tab copies: pasting then touches only those)
+std::vector<uint8_t> encode_filtered(const SettingFilter& f, bool with_defaults = false);
+// apply a blob to the settings f accepts (those absent from it go back to defaults).
+// With dry_entries set nothing is applied: it receives the entry count and matched how many of
+// them f accepts.
+bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const SettingFilter& f, int* matched = nullptr, int* dry_entries = nullptr);
+void apply_palettes_to_theme();
+
+// i18n.cpp
+const char* ui_text(const char* key);   // built-in UI string by key ("ui.search")
+// The key ImGui's Ctrl shortcuts use, by name: Cmd on macOS (ConfigMacOSXBehaviors), Ctrl elsewhere
+bool mac_keys();
+const char* shortcut_mod();
+void apply_language();
+std::string tr_key_for(Group* g, const std::string& text);
+std::string language_display_name(const std::string& path);
+
+// cross-file helpers of the shell (shell/*.cpp)
+void draw_content(float w);
+void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw);
+void draw_topbar(ImDrawList* dl, ImVec2 a, float w);
+void jump_to(Item* it);
+void group_menu(Group* g, ImVec2 at);
+void request_scope_menu(Tab* tab, Subtab* sub);
+void scope_menu_frame();
+void apply_language_setting();                // load the language picked in Settings > Interface
+std::string lower_utf8(std::string_view s);   // case folding that keeps byte offsets (search)
+// config files (foundation/config.cpp)
+bool read_file(const std::filesystem::path& p, std::vector<uint8_t>& out);
+std::filesystem::path local_path();           // the per-machine values file
+namespace detail { Setting* color_companion(Setting* s); }
+
+// overlay.cpp
+void overlays_init();
+// registers the keybind list once the app has binds; late = after saved values were applied
+void overlays_poll(bool late);
+void overlays_frame();
+void toasts_frame();
+
+} // namespace ts

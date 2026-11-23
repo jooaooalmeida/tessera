@@ -8,7 +8,6 @@
 
 namespace ts {
 
-static const Theme& T() { return ctx().theme; }
 
 static void card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) { draw_card(dl, a, b, alpha, rounding); }
 

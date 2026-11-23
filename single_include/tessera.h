@@ -3311,9 +3311,12 @@ void notify(std::string_view title, std::string_view body = {}, Toast type = Toa
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 
+// The pieces, in dependency order.
+// Tessera internals: implementation-side shorthands, raw access to handles, scale units. Not part of the public API.
 namespace ts {
 
 // The implementation refers to these often; the public API keeps them in their modules.
@@ -3350,6 +3353,11 @@ extern float g_dp;
 inline float operator""_dp(long double v) { return (float)v * g_dp; }
 inline float operator""_dp(unsigned long long v) { return (float)v * g_dp; }
 inline float dp(float v) { return v * g_dp; }
+
+} // namespace ts
+
+// Tessera internals: values and the settings store. Not part of the public API.
+namespace ts {
 
 // ---------------------------------------------------------------------------------------------
 // Values
@@ -3434,6 +3442,11 @@ const ColorFx& color_fx(Setting* s);
 void set_color_fx(Setting* s, const ColorFx& fx);
 ImVec4 fx_second_color(Setting* s);   // second stop of a pulse / gradient (derived until the user sets one)
 
+} // namespace ts
+
+// Tessera internals: items (rows in a group) and the control cores they draw with. Not part of the public API.
+namespace ts {
+
 // ---------------------------------------------------------------------------------------------
 // Items
 // ---------------------------------------------------------------------------------------------
@@ -3515,6 +3528,11 @@ struct Item {
     bool ctx_color = false;     // the right-click menu was opened on the swatch: it acts on the colour
 };
 
+} // namespace ts
+
+// Tessera internals: the theme and fades. Not part of the public API.
+namespace ts {
+
 // ---------------------------------------------------------------------------------------------
 // Theme
 // ---------------------------------------------------------------------------------------------
@@ -3556,6 +3574,11 @@ inline ImVec4 with_alpha(ImVec4 c, float a) { c.w = a; return c; }
 inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 inline float saturate(float v) { return clampf(v, 0.f, 1.f); }
 inline float ease_out(float t) { t = saturate(t); return 1.f - (1.f - t) * (1.f - t) * (1.f - t); }
+
+} // namespace ts
+
+// Tessera internals: overlay classes, toasts, popup state. Not part of the public API.
+namespace ts {
 
 // ---------------------------------------------------------------------------------------------
 // Notifications / overlays
@@ -3630,6 +3653,11 @@ struct PopupState {
 // cap-height metrics cache (core.cpp)
 struct CapMetrics { ImFont* f; float size, top, bottom; };
 
+} // namespace ts
+
+// Tessera internals: undo history and the runtime context, grouped by module. Not part of the public API.
+namespace ts {
+
 // ---------------------------------------------------------------------------------------------
 // Undo history
 // ---------------------------------------------------------------------------------------------
@@ -3639,90 +3667,24 @@ struct HistoryEntry { std::vector<Change> changes; double time = 0.0; };
 // ---------------------------------------------------------------------------------------------
 // Context
 // ---------------------------------------------------------------------------------------------
-struct Context {
-    Options opt;
-    bool open = true;
-    float open_t = 0.f;
-    float dt = 1.f / 60.f;          // animation delta: io.DeltaTime clamped to kMaxDt
-    double time = 0.0;              // real seconds since init
-    // needs_frame(): the ImGui frame in which something last moved, and the frame of the last render
-    int busy_frame = -1, render_frame = -1;
-    double last_change = -10.0;     // when a setting last changed (configs and per-machine values save shortly after)
-    bool toast_hovered = false;     // wants_mouse(): Tessera-drawn things that aren't ImGui windows
-    bool overlay_hovered = false;
-    float scale = 1.f;
+// Runtime state, grouped by the module that owns it. Context derives from every group, so the
+// implementation writes ctx().popups; a module's code should only touch its own group.
 
-    std::vector<std::unique_ptr<Tab>> tabs;
-    Tab* settings_tab = nullptr;
-    Tab* active_tab = nullptr;
-
+// foundation/settings.cpp, history.cpp: the settings store and undo
+struct SettingsState {
     std::deque<Setting> settings;   // deque: stable addresses
     std::unordered_map<std::string, Setting*> by_path;
     std::unordered_map<uint32_t, Setting*> by_key;
-
-    std::unordered_map<ImGuiID, float> anims;
-    Theme theme, target;
-    ImFont* body = nullptr;
-    ImFont* bold = nullptr;
-    float fs = 14.f;                // scaled body size
-
-    char search[96] = {};
-    std::string last_search;
-    int search_sel = 0;             // keyboard-selected result
-    int search_count = 0;
-    std::vector<Item*> search_items;
-    Item* flash_item = nullptr;     // jumped-to setting: pulses and scrolls into view
-    float flash_t = 0.f;
-    bool flash_scroll = false;
-    // tooltips
-    const void* tip_key = nullptr;
-    float tip_t = 0.f;
-    int tip_frame = -1;
-    std::string tip_text;
-    bool tip_keep = false;          // this frame's tooltip stays up while a button is held
-    bool tip_late = false;          // set after this frame's tips_frame(): shown next frame
-    int tips_done_frame = -1;
-    int right_consumed_frame = -1;   // a widget used this frame's right click (keybind mode menu)
-    bool in_render = false;          // inside ts::render() (Tessera's style and font are pushed)
-    // profile
-    std::string user_name, user_status;
-    Text user_status_text;          // when set (key non-empty), shown instead of user_status
-    std::unordered_map<std::string, std::string> app_strings;   // keys seen by tr() / text(), for the template
-    ImTextureID avatar = ImTextureID_Invalid;
-    Var<ImVec2> menu_size;         // fraction of the display x10000 per axis, (-1,-1) = Options::size
-    Var<ImVec2> menu_pos;          // fraction of the free space x10000, (-1,-1) = centred
-    bool search_open = false;     // compact topbar: field expanded over the subtabs
-    bool search_focus = false;    // focus the field next frame
-    // key capture (keybind chips, value binds)
-    const void* capture_id = nullptr;
-    int capture_frames = 0;
-    int capture_seen = -1;
-    ImGuiKey capture_mod = ImGuiKey_None;   // a modifier pressed alone: bound on release
-    bool capture_in_menu = false;           // the capturing chip is in the menu (not a host window)
-    bool in_menu = false;                   // drawing the menu window
-
-    std::vector<ToastItem> toasts;
-    std::vector<std::unique_ptr<Overlay>> overlays;
-    int overlays_sub_at = -1;               // where Settings > Overlays goes once an overlay exists
-    bool keybinds_registered = false;       // the built-in keybind list (registered once the app has binds)
-    Overlay* dragging = nullptr;
-    float grid_t = 0.f;
-    ImVec2 snap_guides = ImVec2(-1, -1);   // x / y of a centre guide being snapped to
-    ImVec2 drag_offset;
-    std::function<std::vector<std::string>()> watermark_fn;
-    std::function<float()> ping_fn;
-
-
+    bool in_widget = false;         // inside draw_item: value changes there are the user's edits
+    double last_change = -10.0;     // when a setting last changed (configs and per-machine values save shortly after)
     // undo
     std::vector<Value> shadow;
     std::vector<HistoryEntry> undo, redo;
     bool history_ready = false;
+};
 
-    // translations
-    std::unordered_map<std::string, std::string> lang;
-    int lang_gen = 0;
-
-    // config state
+// foundation/config.cpp, shell/settings_tab.cpp: config and theme files
+struct ConfigState {
     std::string config_name;
     std::vector<uint8_t> config_snapshot;   // encoded state at last save/load
     std::vector<uint8_t> local_snapshot;
@@ -3742,37 +3704,123 @@ struct Context {
     bool app_focused = true;
     std::string new_theme_name;
     float theme_delete_armed = 0.f;
+    std::string config_name_seen;           // config_name as last copied into last_config
+};
 
-    // per-context UI state (kept here, not in statics, so shutdown() + init() starts clean)
+// foundation/i18n.cpp: translations
+struct I18nState {
+    std::unordered_map<std::string, std::string> lang;
+    int lang_gen = 0;
+    std::unordered_map<std::string, std::string> app_strings;   // keys seen by tr() / text(), for the template
+    std::unordered_map<const char*, const char*> ui_cache;      // ui_text(): by key address
+    int ui_cache_gen = -1;
+};
+
+// style/*: theme, fonts, fades, scale, animation
+struct StyleState {
+    Theme theme, target;
+    ImFont* body = nullptr;
+    ImFont* bold = nullptr;
+    bool fonts_loaded = false;
+    float fs = 14.f;                // scaled body size
+    float scale = 1.f;
+    std::vector<CapMetrics> cap_cache;
+    float fade = 1.f;               // product of the active fade factors (content)
+    float panel = 1.f;              // alpha of the innermost panel's base
+    std::vector<ImVec2> fade_stack; // (fade, panel) to restore
+    // animation
+    std::unordered_map<ImGuiID, float> anims;
+    float dt = 1.f / 60.f;          // animation delta: io.DeltaTime clamped to kMaxDt
+    double time = 0.0;              // real seconds since init
+    // needs_frame(): the ImGui frame in which something last moved, and the frame of the last render
+    int busy_frame = -1, render_frame = -1;
+};
+
+// ui/*: popups, tooltips, control state, key capture
+struct UiState {
     std::unordered_map<ImGuiID, PopupState> popups;
     std::unordered_map<ImGuiID, ControlState> control_states;   // ts::ui controls, by id
     ImGuiID current_popup = 0;
-    ImVec2 ctx_menu_at, vb_menu_at, group_menu_at;
-    Tab* scope_tab = nullptr;      // right-clicked tab or subtab (scope_sub set) for the scope menu
-    Subtab* scope_sub = nullptr;
-    ImVec2 scope_at;
-    bool scope_request = false;    // open the scope menu at the menu window's level this frame
+    bool in_render = false;          // Tessera's style and font are pushed (inside ts::shell::render())
+    int right_consumed_frame = -1;   // a widget used this frame's right click (keybind mode menu)
+    // tooltips
+    const void* tip_key = nullptr;
+    float tip_t = 0.f;
+    int tip_frame = -1;
+    std::string tip_text;
+    bool tip_keep = false;          // this frame's tooltip stays up while a button is held
+    bool tip_late = false;          // set after this frame's tips_frame(): shown next frame
+    int tips_done_frame = -1;
+    // key capture (keybind chips, value binds)
+    const void* capture_id = nullptr;
+    int capture_frames = 0;
+    int capture_seen = -1;
+    ImGuiKey capture_mod = ImGuiKey_None;   // a modifier pressed alone: bound on release
+    bool capture_in_menu = false;           // the capturing chip is in the menu (not a host window)
+};
+
+// overlays/*: overlays and toasts
+struct OverlayState {
+    std::vector<ToastItem> toasts;
+    ImGuiID toast_counter = 0;
+    bool toast_hovered = false;     // wants_mouse(): Tessera-drawn things that aren't ImGui windows
+    std::vector<std::unique_ptr<Overlay>> overlays;
+    int overlays_sub_at = -1;               // where Settings > Overlays goes once an overlay exists
+    bool keybinds_registered = false;       // the built-in keybind list (registered once the app has binds)
+    Overlay* dragging = nullptr;
+    bool overlay_hovered = false;
+    float grid_t = 0.f;
+    ImVec2 snap_guides = ImVec2(-1, -1);   // x / y of a centre guide being snapped to
+    ImVec2 drag_offset;
+    std::function<std::vector<std::string>()> watermark_fn;
+    std::function<float()> ping_fn;
+};
+
+// shell/*: the menu window, tabs, search, profile and the built-in settings
+struct ShellState {
+    Options opt;
+    bool open = true;
+    float open_t = 0.f;
+    std::vector<std::unique_ptr<Tab>> tabs;
+    Tab* settings_tab = nullptr;
+    Tab* active_tab = nullptr;
+    bool in_menu = false;           // drawing the menu window
+    // search
+    char search[96] = {};
+    std::string last_search;
+    int search_sel = 0;             // keyboard-selected result
+    int search_count = 0;
+    std::vector<Item*> search_items;
     std::unordered_map<std::string, float> search_heights;
-    std::vector<CapMetrics> cap_cache;
+    bool search_open = false;       // compact topbar: field expanded over the subtabs
+    bool search_focus = false;      // focus the field next frame
+    Item* flash_item = nullptr;     // jumped-to setting: pulses and scrolls into view
+    float flash_t = 0.f;
+    bool flash_scroll = false;
+    // profile
+    std::string user_name, user_status;
+    Text user_status_text;          // when set (key non-empty), shown instead of user_status
+    ImTextureID avatar = ImTextureID_Invalid;
+    // window
+    Var<ImVec2> menu_size;          // fraction of the display x10000 per axis, (-1,-1) = Options::size
+    Var<ImVec2> menu_pos;           // fraction of the free space x10000, (-1,-1) = centred
+    bool menu_moving = false;
+    int resize_axes = 0;
+    ImVec2 resize_px;               // menu size in pixels while it's being resized
+    float sidebar_t = 0.f;
+    const void* last_page = nullptr;
     Tab* tab_slide_from = nullptr;
     Tab* tab_slide_to = nullptr;
     float tab_slide = 1.f;
     Tab* sub_slide_tab = nullptr;
     int sub_slide_from = 0, sub_slide_to = 0;
     float sub_slide = 1.f;
-    bool menu_moving = false;
-    int resize_axes = 0;
-    ImVec2 resize_px;              // menu size in pixels while it's being resized
-    const void* last_page = nullptr;
-    std::unordered_map<const char*, const char*> ui_cache;   // ui_text(): by key address
-    int ui_cache_gen = -1;
-    ImGuiID toast_counter = 0;
-    bool fonts_loaded = false;
-    bool in_widget = false;    // inside draw_item: value changes there are the user's edits
-    float fade = 1.f;          // product of the active fade factors (content)
-    float panel = 1.f;         // alpha of the innermost panel's base
-    std::vector<ImVec2> fade_stack;   // (fade, panel) to restore
-
+    // right-click menus anchored where they opened
+    ImVec2 ctx_menu_at, vb_menu_at, group_menu_at;
+    Tab* scope_tab = nullptr;       // right-clicked tab or subtab (scope_sub set) for the scope menu
+    Subtab* scope_sub = nullptr;
+    ImVec2 scope_at;
+    bool scope_request = false;     // open the scope menu at the menu window's level this frame
     // built-in settings
     Var<bool> dark;
     Var<ImVec4> accent;
@@ -3783,14 +3831,17 @@ struct Context {
     Var<bool> reduced_motion;
     Var<bool> high_contrast;
     Var<std::string> language;
-    Var<std::string> last_config;           // name of the config loaded or saved last (per machine)
-    Var<bool> load_last;                    // load it on start
-    std::string config_name_seen;           // config_name as last copied into last_config
-    Setting* pal[2][PAL_Count] = {};        // [light, dark] palettes
-    float sidebar_t = 0.f;
+    Var<std::string> last_config;   // name of the config loaded or saved last (per machine)
+    Var<bool> load_last;            // load it on start
+    Setting* pal[2][PAL_Count] = {}; // [light, dark] palettes
 };
 
+struct Context : SettingsState, ConfigState, I18nState, StyleState, UiState, OverlayState, ShellState {};
+
+
+extern Context* g_ctx;   // null outside init() .. shutdown()
 Context& ctx();
+inline const Theme& T() { return ctx().theme; }   // the current theme, everywhere in the implementation
 bool has_ctx();
 inline bool reduced_motion() { return ctx().reduced_motion.valid() && raw(ctx().reduced_motion); }
 // motion distance: 0 with reduced motion
@@ -3807,6 +3858,11 @@ float ease_toward(float& v, float target, float k, float eps = 0.002f);
 // animation helpers: frame-rate independent exponential easing keyed by ImGui IDs
 float anim(ImGuiID id, float target, float speed = 14.f, float init = -1.f);
 float anim(const char* str_id, float target, float speed = 14.f);
+
+} // namespace ts
+
+// Tessera internals: the private functions each module offers the others. Not part of the public API.
+namespace ts {
 
 // ImGui version compatibility (>= 1.92). 1.92.8 swapped thickness/flags in AddRect/AddPolyline,
 // 1.93 renamed the rounding flags.
@@ -3989,6 +4045,21 @@ void apply_language();
 std::string tr_key_for(Group* g, const std::string& text);
 std::string language_display_name(const std::string& path);
 
+// cross-file helpers of the shell (shell/*.cpp)
+void draw_content(float w);
+void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw);
+void draw_topbar(ImDrawList* dl, ImVec2 a, float w);
+void jump_to(Item* it);
+void group_menu(Group* g, ImVec2 at);
+void request_scope_menu(Tab* tab, Subtab* sub);
+void scope_menu_frame();
+void apply_language_setting();                // load the language picked in Settings > Interface
+std::string lower_utf8(std::string_view s);   // case folding that keeps byte offsets (search)
+// config files (foundation/config.cpp)
+bool read_file(const std::filesystem::path& p, std::vector<uint8_t>& out);
+std::filesystem::path local_path();           // the per-machine values file
+namespace detail { Setting* color_companion(Setting* s); }
+
 // overlay.cpp
 void overlays_init();
 // registers the keybind list once the app has binds; late = after saved values were applied
@@ -3998,8 +4069,8518 @@ void toasts_frame();
 
 } // namespace ts
 
-// ---- core.cpp ----------------------------------------------------------------------------------
-// Tessera core: context, settings store, theme, fonts, layout tree and the menu window.
+// ---- foundation/config.cpp ---------------------------------------------------------------------
+// Tessera configs.
+//
+// Binary format (version 1), smallest-first by design:
+//   varint  version
+//   u8      crc8 of everything after this byte (catches truncated or mangled pastes)
+//   entry*  only settings that differ from their defaults
+// entry:
+//   u24 LE  (hash21(path) << 3) | type
+//   payload by type:
+//     0 false, 1 true            (no payload)
+//     2 number                   varint(zigzag(q) << 2 | d), value = q / 10^d, d in 0..3
+//     3 f32                      4 bytes LE (numbers that don't fit the decimal form)
+//     4 colour                   RGBA8, 4 bytes
+//     5 keybind                  varint((key | mods << 16) << 2 | mode), mods = Ctrl 1, Shift 2, Alt 4, Super 8
+//     6 vec2                     two numbers (type 2 payloads)
+//     7 bytes                    varint length + UTF-8 (lists: entries joined by '\n')
+// Types are self-describing, so unknown keys (settings removed in a later build) are skipped.
+// Text form (clipboard) is base85 (Z85 alphabet) of the same bytes.
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+
+namespace fs = std::filesystem;
+
+namespace ts {
+
+static const uint32_t kFormatVersion = 1;
+static bool g_only_new = false;   // first-frame pass: only touch settings registered after init()
+static const char* kExt = ".tcfg";
+static const char* kThemeExt = ".ttheme";
+
+// ---------------------------------------------------------------------------------------------
+// Codec
+// ---------------------------------------------------------------------------------------------
+static uint8_t crc8(const uint8_t* d, size_t n) {
+    uint8_t c = 0;
+    for (size_t i = 0; i < n; i++) {
+        c ^= d[i];
+        for (int b = 0; b < 8; b++) c = (c & 0x80) ? (uint8_t)((c << 1) ^ 0x07) : (uint8_t)(c << 1);
+    }
+    return c;
+}
+
+static void put_varint(std::vector<uint8_t>& o, uint64_t v) {
+    while (v >= 0x80) { o.push_back((uint8_t)(v | 0x80)); v >>= 7; }
+    o.push_back((uint8_t)v);
+}
+static uint64_t zigzag(int64_t v) { return ((uint64_t)v << 1) ^ (uint64_t)(v >> 63); }
+static int64_t unzigzag(uint64_t v) { return (int64_t)(v >> 1) ^ -(int64_t)(v & 1); }
+static size_t varint_len(uint64_t v) { size_t n = 1; while (v >= 0x80) { v >>= 7; n++; } return n; }
+
+// Smallest exact decimal form of a float, or false if it needs raw f32.
+static bool decimal_form(float f, uint64_t& out) {
+    if (!std::isfinite(f)) return false;
+    double m = 1.0;
+    for (int d = 0; d <= 3; d++, m *= 10.0) {
+        double q = std::round((double)f * m);
+        if (std::fabs(q) > 1e15) return false;
+        if ((float)(q / m) == f) { out = (zigzag((int64_t)q) << 2) | (uint64_t)d; return true; }
+    }
+    return false;
+}
+
+static void put_number(std::vector<uint8_t>& o, float f) {
+    uint64_t v;
+    if (decimal_form(f, v)) put_varint(o, v);
+    else put_varint(o, 0);   // unreachable for vec2 in practice; keeps the stream valid
+}
+
+static uint32_t mods_bits(int mods) {
+    return ((mods & ImGuiMod_Ctrl) ? 1u : 0u) | ((mods & ImGuiMod_Shift) ? 2u : 0u) | ((mods & ImGuiMod_Alt) ? 4u : 0u) | ((mods & ImGuiMod_Super) ? 8u : 0u);
+}
+static int mods_from_bits(uint32_t b) {
+    return ((b & 1) ? ImGuiMod_Ctrl : 0) | ((b & 2) ? ImGuiMod_Shift : 0) | ((b & 4) ? ImGuiMod_Alt : 0) | ((b & 8) ? ImGuiMod_Super : 0);
+}
+
+static void put_bytes(std::vector<uint8_t>& o, const std::string& t) { put_varint(o, t.size()); o.insert(o.end(), t.begin(), t.end()); }
+
+static void put_entry(std::vector<uint8_t>& o, Setting& s, const Value& v) {
+    auto head = [&](uint32_t type) {
+        uint32_t k = (s.key << 3) | type;
+        o.push_back((uint8_t)k); o.push_back((uint8_t)(k >> 8)); o.push_back((uint8_t)(k >> 16));
+    };
+    switch (s.kind) {
+    case Kind::Bool: head(v.b ? 1 : 0); break;
+    case Kind::Int: head(2); put_varint(o, zigzag(v.i) << 2); break;
+    case Kind::Mask: head(2); put_varint(o, zigzag((int64_t)v.m) << 2); break;
+    case Kind::Float: {
+        uint64_t d;
+        if (decimal_form(v.f, d) && varint_len(d) < 4) { head(2); put_varint(o, d); }
+        else { head(3); uint32_t u; memcpy(&u, &v.f, 4); for (int i = 0; i < 4; i++) o.push_back((uint8_t)(u >> (8 * i))); }
+        break;
+    }
+    case Kind::Color: {
+        head(4);
+        ImU32 u = ImGui::ColorConvertFloat4ToU32(v.c);   // ABGR in memory order RGBA
+        for (int i = 0; i < 4; i++) o.push_back((uint8_t)(u >> (8 * i)));
+        break;
+    }
+    case Kind::Key: {
+        head(5);
+        uint64_t code = ((uint64_t)v.k.key & 0xFFFF) | ((uint64_t)mods_bits(v.k.mods) << 16);
+        put_varint(o, (code << 2) | (uint64_t)v.k.mode);
+        break;
+    }
+    case Kind::Vec2: {
+        ImVec2 p(std::round(v.v.x * 10.f) / 10.f, std::round(v.v.y * 10.f) / 10.f);
+        head(6); put_number(o, p.x); put_number(o, p.y);
+        break;
+    }
+    case Kind::Text: head(7); put_bytes(o, v.s); break;
+    case Kind::List: head(7); put_bytes(o, value_to_text(v)); break;
+    case Kind::Curve: {   // bytes: varint(x * 1000), varint(y * 1000) per point
+        std::vector<uint8_t> b;
+        for (const ImVec2& p : v.cv.points) { put_varint(b, (uint64_t)std::lround(saturate(p.x) * 1000.f)); put_varint(b, (uint64_t)std::lround(saturate(p.y) * 1000.f)); }
+        head(7); put_bytes(o, std::string(b.begin(), b.end()));
+        break;
+    }
+    }
+}
+
+std::vector<uint8_t> encode_filtered(const SettingFilter& f, bool with_defaults) {
+    std::vector<uint8_t> o;
+    put_varint(o, kFormatVersion);
+    o.push_back(0);   // crc placeholder
+    size_t crc_at = o.size() - 1;
+    for (Setting& s : ctx().settings) {
+        if (s.transient || !f(s) || (!with_defaults && s.is_default())) continue;
+        put_entry(o, s, s.stored());   // a value bind's temporary value is never saved
+    }
+    o[crc_at] = crc8(o.data() + crc_at + 1, o.size() - crc_at - 1);
+    return o;
+}
+
+std::vector<uint8_t> config::encode(bool local) {
+    return encode_filtered([local](Setting& s) { return s.local == local; });
+}
+
+struct Reader {
+    const uint8_t* p; const uint8_t* e; bool ok = true;
+    uint8_t u8() { if (p >= e) { ok = false; return 0; } return *p++; }
+    uint64_t varint() {
+        uint64_t v = 0; int shift = 0;
+        while (ok) {
+            uint8_t b = u8();
+            v |= (uint64_t)(b & 0x7F) << shift;
+            if (!(b & 0x80)) break;
+            shift += 7;
+            if (shift > 63) ok = false;
+        }
+        return v;
+    }
+    double number() { return number_of(varint()); }
+    static double number_of(uint64_t v) {
+        static const double pow10[] = {1, 10, 100, 1000};
+        return (double)unzigzag(v >> 2) / pow10[v & 3];
+    }
+};
+
+bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const SettingFilter& f, int* matched, int* dry_entries) {
+    auto fail = [&](const char* m) { if (error) *error = m; return false; };
+    Reader r{data, data + size};
+    uint64_t version = r.varint();
+    if (!r.ok || size < 2) return fail(ui_text("ui.err_not_config"));
+    if (version > kFormatVersion) return fail(ui_text("ui.err_newer"));
+    if (version < 1) return fail(ui_text("ui.err_not_config"));
+    uint8_t crc = r.u8();
+    if (crc8(r.p, (size_t)(r.e - r.p)) != crc) return fail(ui_text("ui.err_damaged"));
+
+    // parse fully before touching any value, so a bad config never half-applies
+    struct Val { Setting* s; uint32_t type; double num = 0; uint64_t raw = 0; uint32_t u = 0; uint64_t key = 0; float f = 0; ImVec2 v; std::string t; };
+    std::vector<Val> vals;
+    int entries = 0, hits = 0;
+    while (r.ok && r.p < r.e) {
+        uint32_t k = r.u8(); k |= (uint32_t)r.u8() << 8; k |= (uint32_t)r.u8() << 16;
+        Val v;
+        v.type = k & 7;
+        auto it = ctx().by_key.find(k >> 3);
+        v.s = it != ctx().by_key.end() ? it->second : nullptr;
+        switch (v.type) {
+        case 0: case 1: break;
+        case 2: v.raw = r.varint(); v.num = Reader::number_of(v.raw); break;
+        case 3: case 4: for (int i = 0; i < 4; i++) v.u |= (uint32_t)r.u8() << (8 * i); memcpy(&v.f, &v.u, 4); break;
+        case 5: v.key = r.varint(); break;
+        case 6: v.v.x = (float)r.number(); v.v.y = (float)r.number(); break;
+        case 7: {
+            uint64_t n = r.varint();
+            if (n > (uint64_t)(r.e - r.p)) { r.ok = false; break; }
+            v.t.assign((const char*)r.p, (size_t)n); r.p += n;
+            break;
+        }
+        }
+        if (!r.ok) return fail(ui_text("ui.err_damaged"));
+        entries++;
+        if (v.s && !v.s->transient && f(*v.s)) { hits++; vals.push_back(std::move(v)); }
+    }
+    if (matched) *matched = hits;
+    if (dry_entries) { *dry_entries = entries; return true; }
+
+    std::vector<Setting*> touched;
+    for (Setting& s : ctx().settings) if (!s.transient && f(s)) { s.reset(); touched.push_back(&s); }
+    // which stored types each kind reads (see the format at the top)
+    auto readable = [](Kind k, uint32_t t) {
+        switch (k) {
+        case Kind::Bool: case Kind::Int: case Kind::Float: return t <= 3;
+        case Kind::Mask: return t <= 2;
+        case Kind::Color: return t == 4;
+        case Kind::Key: return t == 5;
+        case Kind::Vec2: return t == 6;
+        case Kind::Text: case Kind::List: case Kind::Curve: return t == 7;
+        }
+        return false;
+    };
+    for (Val& v : vals) {
+        Setting& s = *v.s;
+        if (!readable(s.kind, v.type)) {
+            // the setting changed type since this was saved: it keeps its default. Give a setting
+            // a new id when its type changes, so old values are skipped instead of misread
+            fprintf(stderr, "[tessera] config: '%s' was saved as another type; using its default\n", s.path.c_str());
+            continue;
+        }
+        Value nv = s.stored();
+        double num = v.type == 0 ? 0.0 : v.type == 1 ? 1.0 : v.type == 3 ? (double)v.f : v.num;
+        bool numeric = v.type <= 3;
+        switch (s.kind) {
+        case Kind::Bool: if (numeric) nv.b = num != 0.0; break;
+        case Kind::Int:
+            if (v.type == 2 && (v.raw & 3) == 0) nv.i = (int)unzigzag(v.raw >> 2);   // exact, no float rounding
+            else if (numeric) nv.i = (int)std::lround(num);
+            break;
+        case Kind::Float: if (numeric) nv.f = (float)num; break;
+        case Kind::Mask:   // exact: a double only holds 53 bits, masks use up to 60
+            if (v.type == 2 && (v.raw & 3) == 0) nv.m = (uint64_t)unzigzag(v.raw >> 2);
+            else if (v.type <= 1) nv.m = v.type;
+            break;
+        case Kind::Color: if (v.type == 4) nv.c = ImGui::ColorConvertU32ToFloat4(v.u); break;
+        case Kind::Key:
+            if (v.type == 5) {
+                uint64_t code = v.key >> 2;
+                ImGuiKey key = (ImGuiKey)(code & 0xFFFF);
+                // a crafted config could name any 16-bit code; ImGui indexes its key tables with it
+                if (key != ImGuiKey_None && !ImGui::IsNamedKey(key)) key = ImGuiKey_None;
+                nv.k = Keybind(key, (BindMode)std::min<uint64_t>(v.key & 3u, 2u), key == ImGuiKey_None ? 0 : mods_from_bits((uint32_t)(code >> 16) & 0xF));
+            }
+            break;
+        case Kind::Vec2: if (v.type == 6) nv.v = v.v; break;
+        case Kind::Text: if (v.type == 7) nv.s = v.t; break;
+        case Kind::List: if (v.type == 7) value_from_text(Kind::List, v.t.c_str(), nv); break;
+        case Kind::Curve:
+            if (v.type == 7) {
+                Reader cr{(const uint8_t*)v.t.data(), (const uint8_t*)v.t.data() + v.t.size()};
+                Curve c;
+                c.points.clear();
+                while (cr.ok && cr.p < cr.e && (int)c.points.size() < Curve::kMaxPoints * 2) {
+                    float x = (float)cr.varint() / 1000.f, y = (float)cr.varint() / 1000.f;
+                    if (cr.ok) c.points.push_back(ImVec2(x, y));
+                }
+                if (cr.ok && c.points.size() >= 2) nv.cv = c;   // sanitize() below normalises it
+            }
+            break;
+        }
+        store_value(&s, nv);
+        // shared configs come from other people: keep what they set inside what the widget allows.
+        // Only these: settings left at their default keep it, even one outside the range on purpose
+        // (a combo at -1 for "nothing chosen")
+        sanitize(&s);
+    }
+    for (Setting* s : touched) fire_changed(s);
+    return true;
+}
+
+bool config::decode(const uint8_t* data, size_t size, std::string* error, bool local) {
+    bool only_new = g_only_new;
+    bool ok = decode_filtered(data, size, error, [local, only_new](Setting& s) { return s.local == local && !(only_new && s.loaded); });
+    if (ok && local) for (Setting& s : ctx().settings) if (s.local) s.loaded = true;
+    return ok;
+}
+
+// Z85 alphabet: no quotes, backslashes or spaces, so it survives chat apps and JSON.
+static const char kB85[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#";
+
+std::string config::to_text(const std::vector<uint8_t>& b) {
+    std::string out;
+    out.reserve(b.size() * 5 / 4 + 5);
+    for (size_t i = 0; i < b.size(); i += 4) {
+        size_t n = std::min<size_t>(4, b.size() - i);
+        uint32_t v = 0;
+        for (size_t j = 0; j < 4; j++) v = (v << 8) | (j < n ? b[i + j] : 0);
+        char chunk[5];
+        for (int j = 4; j >= 0; j--) { chunk[j] = kB85[v % 85]; v /= 85; }
+        out.append(chunk, n + 1);   // a partial group of n bytes needs n+1 characters
+    }
+    return out;
+}
+
+bool config::from_text(std::string_view text, std::vector<uint8_t>& out) {
+    int8_t map[256];
+    memset(map, -1, sizeof map);
+    for (int i = 0; i < 85; i++) map[(uint8_t)kB85[i]] = (int8_t)i;
+    std::string clean;
+    for (char ch : text) {
+        if (ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t') continue;
+        if (map[(uint8_t)ch] < 0) return false;
+        clean += ch;
+    }
+    if (clean.size() % 5 == 1) return false;
+    out.clear();
+    for (size_t i = 0; i < clean.size(); i += 5) {
+        size_t n = std::min<size_t>(5, clean.size() - i);
+        uint64_t v = 0;
+        for (size_t j = 0; j < 5; j++) v = v * 85 + (uint64_t)(j < n ? map[(uint8_t)clean[i + j]] : 84);
+        if (v > 0xFFFFFFFFull) return false;
+        for (size_t j = 0; j < n - 1; j++) out.push_back((uint8_t)(v >> (24 - 8 * j)));
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Files, clipboard
+// ---------------------------------------------------------------------------------------------
+static fs::path dir() { return fs::path(ctx().opt.config_dir); }
+static fs::path theme_dir() { return dir() / "themes"; }
+
+static std::string clean_name(std::string_view n) {
+    std::string r;
+    for (char ch : n) {
+        unsigned char u = (unsigned char)ch;
+        if (std::isalnum(u) || ch == ' ' || ch == '-' || ch == '_' || ch == '.' || u >= 0x80) r += ch;
+    }
+    while (!r.empty() && (r.back() == ' ' || r.back() == '.')) r.pop_back();
+    while (!r.empty() && (r.front() == ' ' || r.front() == '.')) r.erase(r.begin());
+    return r.substr(0, 48);
+}
+
+static bool write_file(const fs::path& p, const std::vector<uint8_t>& b) {
+    std::error_code ec;
+    fs::create_directories(p.parent_path(), ec);
+    fs::path tmp = p; tmp += ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f.write((const char*)b.data(), (std::streamsize)b.size());
+        if (!f) return false;
+    }
+    fs::rename(tmp, p, ec);   // atomic replace: a crash never leaves half a config
+    return !ec;
+}
+
+bool read_file(const std::filesystem::path& p, std::vector<uint8_t>& out) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return true;
+}
+
+static std::vector<config::Info> list_dir(const fs::path& d, const char* ext) {
+    std::vector<config::Info> r;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(d, ec)) {
+        if (!e.is_regular_file() || e.path().extension() != ext) continue;
+        config::Info i;
+        i.name = e.path().stem().string();
+        i.bytes = (size_t)e.file_size(ec);
+        auto t = e.last_write_time(ec);
+        i.modified = std::chrono::duration_cast<std::chrono::seconds>(t.time_since_epoch()).count();
+        r.push_back(i);
+    }
+    std::sort(r.begin(), r.end(), [](const config::Info& a, const config::Info& b) { return a.modified > b.modified; });
+    return r;
+}
+
+static void snapshot() {
+    Context& c = ctx();
+    c.config_snapshot = config::encode(false);
+    c.config_dirty = false;
+    c.files_epoch++;
+}
+
+std::string config::export_text() { return to_text(encode(false)); }
+
+bool config::import_text(std::string_view text, std::string* error) {
+    std::vector<uint8_t> b;
+    if (!from_text(text, b)) { if (error) *error = ui_text("ui.clipboard_no_config"); return false; }
+    return decode(b.data(), b.size(), error, false);
+}
+
+void config::export_clipboard() {
+    std::string t = export_text();
+    ImGui::SetClipboardText(t.c_str());
+    char body[96];
+    snprintf(body, sizeof body, ui_text("ui.config_copied_body"), t.size());
+    notify(ui_text("ui.config_copied"), body, Toast::Success);
+}
+
+bool config::import_clipboard() {
+    const char* clip = ImGui::GetClipboardText();
+    std::string err;
+    if (!clip || !import_text(clip, &err)) {
+        notify(ui_text("ui.import_failed"), err.empty() ? ui_text("ui.clipboard_empty") : err, Toast::Error);
+        return false;
+    }
+    ctx().config_dirty = true;
+    notify(ui_text("ui.config_imported"), ui_text("ui.config_imported_body"), Toast::Success);
+    return true;
+}
+
+bool config::save(std::string_view name) {
+    std::string n = clean_name(name);
+    if (n.empty()) { notify(ui_text("ui.cant_save"), ui_text("ui.cant_save_body"), Toast::Warning); return false; }
+    if (!write_file(dir() / (n + kExt), encode(false))) { notify(ui_text("ui.save_failed"), dir().string(), Toast::Error); return false; }
+    ctx().config_name = n;
+    snapshot();
+    notify(ui_text("ui.config_saved"), n, Toast::Success, 2.5f);
+    return true;
+}
+
+static bool load_config(std::string_view name, bool quiet) {
+    std::string n = clean_name(name);
+    std::vector<uint8_t> b;
+    std::string err;
+    if (!read_file(dir() / (n + kExt), b)) { notify(ui_text("ui.load_failed"), n, Toast::Error); return false; }
+    if (!config::decode(b.data(), b.size(), &err, false)) { notify(ui_text("ui.load_failed"), err.empty() ? n : err, Toast::Error); return false; }
+    ctx().config_name = n;
+    snapshot();
+    if (!quiet) notify(ui_text("ui.config_loaded"), n, Toast::Success, 2.5f);
+    return true;
+}
+
+bool config::load(std::string_view name) { return load_config(name, false); }
+
+bool config::remove(std::string_view name) {
+    std::error_code ec;
+    std::string n = clean_name(name);
+    bool ok = fs::remove(dir() / (n + kExt), ec);
+    if (ok && ctx().config_name == n) ctx().config_name.clear();
+    ctx().files_epoch++;
+    if (ok) notify(ui_text("ui.config_deleted"), n, Toast::Info, 2.5f);
+    return ok;
+}
+
+bool config::rename(std::string_view from, std::string_view to) {
+    std::error_code ec;
+    std::string a = clean_name(from), b = clean_name(to);
+    if (b.empty()) return false;
+    fs::path src = dir() / (a + kExt), dst = dir() / (b + kExt);
+    // never replace another config (a case-only rename of the same file is fine)
+    if (fs::exists(dst, ec) && !fs::equivalent(src, dst, ec)) return false;
+    fs::rename(src, dst, ec);
+    if (!ec && ctx().config_name == a) ctx().config_name = b;
+    ctx().files_epoch++;
+    return !ec;
+}
+
+std::vector<config::Info> config::list() { return list_dir(dir(), kExt); }
+
+void config::reset() {
+    for (Setting& s : ctx().settings) if (!s.local && !s.transient && !s.is_default()) { s.reset(); fire_changed(&s); }
+}
+
+const std::string& config::current() { return ctx().config_name; }
+bool config::dirty() { return ctx().config_dirty; }
+
+// ---------------------------------------------------------------------------------------------
+// Themes
+// ---------------------------------------------------------------------------------------------
+static bool is_theme(Setting& s) { return s.theme; }
+
+std::string theme::export_text() { return config::to_text(encode_filtered(is_theme)); }
+
+bool theme::import_text(std::string_view text, std::string* error) {
+    std::vector<uint8_t> b;
+    if (!config::from_text(text, b)) { if (error) *error = ui_text("ui.clipboard_no_theme"); return false; }
+    int matched = 0, entries = 0;
+    if (!decode_filtered(b.data(), b.size(), error, is_theme, &matched, &entries)) return false;
+    if (entries > 0 && matched == 0) { if (error) *error = ui_text("ui.clipboard_no_theme"); return false; }
+    return decode_filtered(b.data(), b.size(), error, is_theme);
+}
+
+bool theme::save(std::string_view name) {
+    std::string n = clean_name(name);
+    if (n.empty()) { notify(ui_text("ui.cant_save"), ui_text("ui.cant_save_body"), Toast::Warning); return false; }
+    if (!write_file(theme_dir() / (n + kThemeExt), encode_filtered(is_theme))) { notify(ui_text("ui.save_failed"), theme_dir().string(), Toast::Error); return false; }
+    ctx().files_epoch++;
+    notify(ui_text("ui.theme_saved"), n, Toast::Success, 2.5f);
+    return true;
+}
+
+bool theme::load(std::string_view name) {
+    std::string n = clean_name(name);
+    std::vector<uint8_t> b;
+    std::string err;
+    if (!read_file(theme_dir() / (n + kThemeExt), b) || !decode_filtered(b.data(), b.size(), &err, is_theme)) {
+        notify(ui_text("ui.load_failed"), err.empty() ? n : err, Toast::Error);
+        return false;
+    }
+    notify(ui_text("ui.theme_loaded"), n, Toast::Success, 2.5f);
+    return true;
+}
+
+bool theme::remove(std::string_view name) {
+    std::error_code ec;
+    std::string n = clean_name(name);
+    bool ok = fs::remove(theme_dir() / (n + kThemeExt), ec);
+    ctx().files_epoch++;
+    if (ok) notify(ui_text("ui.theme_deleted"), n, Toast::Info, 2.5f);
+    return ok;
+}
+
+std::vector<config::Info> theme::list() { return list_dir(theme_dir(), kThemeExt); }
+
+void theme::reset() {
+    for (Setting& s : ctx().settings) if (s.theme && !s.is_default()) { s.reset(); fire_changed(&s); }
+}
+
+void apply_palettes_to_theme() {
+    Context& c = ctx();
+    bool dark = raw(c.dark);
+    Palette p = palette_default(dark);
+    for (int i = 0; i < PAL_Count; i++) if (Setting* s = c.pal[dark ? 1 : 0][i]) p.c[i] = *(ImVec4*)s->ptr();
+    c.target = make_theme(p, dark, detail::live_color(c.accent.setting(), 0.f), raw(c.high_contrast));
+}
+
+// Per-machine values (theme, accent, menu key, overlay positions) save themselves.
+std::filesystem::path local_path() { return dir() / ".interface"; }
+
+void config_frame() {
+    Context& c = ctx();
+    c.dirty_timer += c.dt;
+    // files may have been added or edited outside the app: rescan the lists when it comes back
+    bool focused = !ImGui::GetIO().AppFocusLost;
+    if (focused && !c.app_focused) c.files_epoch++;
+    c.app_focused = focused;
+    // remember the config as it changes (load, save, rename, delete), so it is kept while the
+    // option is off and nothing has been loaded yet
+    if (c.config_name != c.config_name_seen) { raw(c.last_config) = c.config_name; c.config_name_seen = c.config_name; }
+    if (c.dirty_timer < 0.25f) return;
+    c.dirty_timer = 0.f;
+    c.config_dirty = config::encode(false) != c.config_snapshot;
+    std::vector<uint8_t> local = config::encode(true);
+    if (local != c.local_snapshot && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        write_file(local_path(), local);
+        c.local_snapshot = local;
+    }
+}
+
+// First frame: everything the app registers after init() exists now (overlay positions, its own
+// local values), so apply per-machine values again and take the "unsaved changes" baseline.
+void config_first_frame() {
+    Context& c = ctx();
+    g_only_new = true;   // values the app set between init() and now win over the file
+    if (!c.local_blob.empty()) config::decode(c.local_blob.data(), c.local_blob.size(), nullptr, true);
+    g_only_new = false;
+    if (!raw(c.language).empty()) apply_language_setting();   // the app's own tabs exist now
+    // the config used last time, now that the app's own settings exist. A missing or damaged file
+    // shows the usual warning and is forgotten, so it isn't tried again on every start
+    if (raw(c.load_last) && !raw(c.last_config).empty() && !load_config(raw(c.last_config), true)) raw(c.last_config).clear();
+    c.local_snapshot = config::encode(true);
+    c.config_snapshot = config::encode(false);
+}
+
+// Settings that only appear later (the keybind list, once the app has binds) missed the loads
+// above: give them their per-machine value and the one from the config in use. A config that had
+// no unsaved changes still has none afterwards.
+void config_load_late(const std::vector<Setting*>& fresh) {
+    Context& c = ctx();
+    if (fresh.empty()) return;
+    bool was_clean = !c.config_dirty;
+    auto in = [&fresh](Setting& s) { return std::find(fresh.begin(), fresh.end(), &s) != fresh.end(); };
+    if (!c.local_blob.empty())
+        decode_filtered(c.local_blob.data(), c.local_blob.size(), nullptr, [&](Setting& s) { return s.local && in(s); });
+    std::vector<uint8_t> b;
+    if (!c.config_name.empty() && read_file(dir() / (c.config_name + kExt), b))
+        decode_filtered(b.data(), b.size(), nullptr, [&](Setting& s) { return !s.local && in(s); });
+    for (Setting* s : fresh) if (s->local) s->loaded = true;
+    if (was_clean) c.config_snapshot = config::encode(false);
+}
+
+} // namespace ts
+// ---- foundation/context.cpp --------------------------------------------------------------------
+// Tessera context: the one instance of all runtime state.
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+float g_dp = 1.f;
+Context* g_ctx = nullptr;
+Context& ctx() { IM_ASSERT(g_ctx && "call ts::init() first"); return *g_ctx; }
+bool has_ctx() { return g_ctx != nullptr; }
+
+} // namespace ts
+// ---- foundation/history.cpp --------------------------------------------------------------------
+// Tessera undo / redo. Instead of hooking every widget, the history compares each setting with a
+// shadow copy once nothing is being dragged, typed or clicked: whatever changed since the last
+// quiet frame is one step. A slider drag, a config load or a group paste therefore undo at once.
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+static const size_t kMaxSteps = 256;
+
+void history_init() {
+    Context& c = ctx();
+    c.shadow.clear();
+    for (Setting& s : c.settings) c.shadow.push_back(s.stored());
+    c.history_ready = true;
+}
+
+void history_frame() {
+    Context& c = ctx();
+    if (!c.history_ready) return;
+    while (c.shadow.size() < c.settings.size()) c.shadow.push_back(c.settings[c.shadow.size()].stored());
+    // wait for the gesture to finish
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsAnyItemActive() || c.capture_id) return;
+    HistoryEntry e;
+    for (Setting& s : c.settings) {
+        Value& sh = c.shadow[s.index];
+        if (stored_equals(&s, sh)) continue;   // compared in place: no copies on quiet frames
+        Value v = s.stored();
+        if (s.history) e.changes.push_back({s.index, sh, v});
+        sh = std::move(v);
+    }
+    if (e.changes.empty()) return;
+    e.time = c.time;
+    c.redo.clear();
+    // repeated nudges of one setting (arrow keys, typing) merge into one step
+    if (!c.undo.empty() && e.changes.size() == 1) {
+        HistoryEntry& last = c.undo.back();
+        if (last.changes.size() == 1 && last.changes[0].index == e.changes[0].index && c.time - last.time < 1.0) {
+            last.changes[0].after = e.changes[0].after;
+            last.time = c.time;
+            return;
+        }
+    }
+    c.undo.push_back(std::move(e));
+    if (c.undo.size() > kMaxSteps) c.undo.erase(c.undo.begin());
+}
+
+static void apply(Setting& s, const Value& v) {
+    store_value(&s, v);
+    fire_changed(&s);
+}
+
+// A value as its widget shows it: On / Off, an option's name, the slider's format, a key chord...
+static std::string describe(Setting* s, const Value& v) {
+    std::string r;
+    if (s->owner && s->owner->s == s && s->kind != Kind::Curve && s->kind != Kind::List && s->kind != Kind::Key) r = format_value(*s->owner, v);
+    else switch (s->kind) {
+    case Kind::Key: { char b[64]; key_label(v.k, b, sizeof b); r = b; break; }
+    case Kind::Curve: r = std::to_string(v.cv.points.size()) + " pts"; break;
+    case Kind::List:
+        for (size_t i = 0; i < v.l.size(); i++) r += (i ? ", " : "") + v.l[i];
+        if (v.l.empty()) r = ui_text("ui.none");
+        break;
+    case Kind::Text:
+        if (s->role && !strcmp(s->role, "animation")) {   // colour animation: its mode
+            static const char* modes[] = {"ui.fx_static", "ui.fx_rainbow", "ui.fx_pulse", "ui.fx_gradient"};
+            int m = v.s.empty() ? 0 : std::min(std::max(atoi(v.s.c_str()), 0), 3);
+            r = ui_text(modes[m]);
+        } else if (s->role && !strcmp(s->role, "key binds")) {   // value binds: how many
+            r = v.s.empty() ? "0" : std::to_string(1 + std::count(v.s.begin(), v.s.end(), ';'));
+        } else r = v.s.empty() ? ui_text("ui.none") : v.s;
+        break;
+    default: r = value_to_text(v); break;
+    }
+    for (char& ch : r) if (ch == '\n') ch = ' ';
+    // keep the toast short: cut on a UTF-8 boundary
+    const size_t max_len = 28;
+    if (r.size() > max_len) {
+        size_t cut = max_len;
+        while (cut > 0 && ((unsigned char)r[cut] & 0xC0) == 0x80) cut--;
+        r = r.substr(0, cut) + "\xE2\x80\xA6";
+    }
+    return r;
+}
+
+// "Enabled: On -> Off" for one setting (the values it had and now has), "3 settings" for more
+static void announce(const char* verb, const HistoryEntry& e, bool backwards) {
+    Context& c = ctx();
+    std::string body;
+    if (e.changes.size() == 1) {
+        const Change& ch = e.changes[0];
+        Setting* s = &c.settings[ch.index];
+        const Value& from = backwards ? ch.after : ch.before;
+        const Value& to = backwards ? ch.before : ch.after;
+        body = setting_label(s) + ": " + describe(s, from) + "  \xE2\x86\x92  " + describe(s, to);
+    } else { char b[48]; snprintf(b, sizeof b, ui_text("ui.n_settings"), (int)e.changes.size()); body = b; }
+    notify(verb, body, Toast::Info, 1.6f);
+}
+
+static bool step(std::vector<HistoryEntry>& from, std::vector<HistoryEntry>& to, bool backwards) {
+    Context& c = ctx();
+    if (from.empty()) return false;
+    history_frame();   // record anything pending first, so it isn't lost
+    if (from.empty()) return false;
+    HistoryEntry e = std::move(from.back());
+    from.pop_back();
+    if (backwards) for (auto it = e.changes.rbegin(); it != e.changes.rend(); ++it) { apply(c.settings[it->index], it->before); c.shadow[it->index] = it->before; }
+    else for (auto& ch : e.changes) { apply(c.settings[ch.index], ch.after); c.shadow[ch.index] = ch.after; }
+    announce(backwards ? ui_text("ui.undone") : ui_text("ui.redone"), e, backwards);
+    e.time = -1.0;   // never merge into a step that came back from the other stack
+    to.push_back(std::move(e));
+    return true;
+}
+
+bool settings::undo() { return step(ctx().undo, ctx().redo, true); }
+bool settings::redo() { return step(ctx().redo, ctx().undo, false); }
+bool settings::can_undo() { return !ctx().undo.empty(); }
+bool settings::can_redo() { return !ctx().redo.empty(); }
+
+} // namespace ts
+// ---- foundation/i18n.cpp -----------------------------------------------------------------------
+// Tessera translations.
+//
+// A language is a flat map id -> text. Files are either lines of "key = text" ('#' comments,
+// "\n" for a line break) or a JSON object whose nested objects join with dots ("_" is the
+// object's own text). Settings are
+// keyed by their path, so the same ids you use in code ("aim.general.fov") translate them.
+// Built-in strings use "ui.*" keys; i18n::export_template() writes every key in use.
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <sstream>
+
+namespace ts {
+
+// Built-in strings and their English text.
+struct UiString { const char* key; const char* en; };
+static const UiString kUi[] = {
+    {"ui.search_title", "Search"},
+    {"ui.search_placeholder", "Search settings"},
+    {"ui.search_hint", "Search (%s+F)"},
+    {"ui.key_ctrl", "Ctrl"},
+    {"ui.key_cmd", "Cmd"},
+    {"ui.result", "%d result"},
+    {"ui.results", "%d results"},
+    {"ui.no_results", "Nothing matches \"%s\""},
+    {"ui.no_results_hint", "Try a shorter word, or the name of a tab"},
+    {"ui.open_page", "Open this page"},
+    {"ui.undone", "Undone"},
+    {"ui.redone", "Redone"},
+    {"ui.n_settings", "%d settings"},
+    {"ui.to_light", "Switch to light theme"},
+    {"ui.to_dark", "Switch to dark theme"},
+    {"ui.expand_sidebar", "Expand sidebar"},
+    {"ui.collapse_sidebar", "Collapse sidebar"},
+    {"ui.unsaved_changes", "Unsaved config changes"},
+    {"ui.no_config_to_save", "No config to save to"},
+    {"ui.no_config_to_save_body", "Name one in Settings > Configs"},
+    // groups
+    {"ui.group_menu", "Group actions"},
+    {"ui.group_reset", "Reset group"},
+    {"ui.group_copy", "Copy group"},
+    {"ui.group_paste", "Paste group"},
+    {"ui.group_copied", "Group copied"},
+    {"ui.group_copied_body", "%d changed, %d characters"},
+    {"ui.group_pasted", "Group pasted"},
+    {"ui.group_turn_on", "Turn this group on"},
+    {"ui.group_turn_off", "Turn this group off"},
+    {"ui.group_off", "This group is turned off"},
+    {"ui.paste_failed", "Can't paste that"},
+    {"ui.paste_other_group", "Those settings belong to another group"},
+    {"ui.subtab_reset", "Reset subtab"},
+    {"ui.subtab_copy", "Copy subtab"},
+    {"ui.subtab_paste", "Paste subtab"},
+    {"ui.subtab_copied", "Subtab copied"},
+    {"ui.subtab_pasted", "Subtab pasted"},
+    {"ui.paste_other_subtab", "Those settings belong to another subtab"},
+    {"ui.tab_reset", "Reset tab"},
+    {"ui.tab_copy", "Copy tab"},
+    {"ui.tab_paste", "Paste tab"},
+    {"ui.tab_copied", "Tab copied"},
+    {"ui.tab_pasted", "Tab pasted"},
+    {"ui.paste_other_tab", "Those settings belong to another tab"},
+    {"ui.clipboard_no_settings", "The clipboard doesn't hold copied settings"},
+    // settings rows
+    {"ui.reset_default", "Reset to default"},
+    {"ui.copy_value", "Copy value"},
+    {"ui.paste_value", "Paste value"},
+    {"ui.copy_color", "Copy colour"},
+    {"ui.paste_color", "Paste colour"},
+    {"ui.cant_paste", "Can't paste that here"},
+    {"ui.cant_paste_kind", "The clipboard holds a different kind of value"},
+    {"ui.clipboard_empty", "The clipboard is empty"},
+    {"ui.type_value", "Click to type a value"},
+    {"ui.none", "None"},
+    {"ui.on", "On"},
+    {"ui.off", "Off"},
+    {"ui.curve_hint", "Click to add a point and drag to move it. Double-click a point to remove it."},
+    {"ui.list_empty", "No entries yet"},
+    {"ui.list_add", "Add"},
+    {"ui.list_add_hint", "Add an entry"},
+    // keys
+    {"ui.key_none", "None"},
+    {"ui.key_always", "Always"},
+    {"ui.press_key", "Press a key"},
+    {"ui.mode_hold", "Hold"},
+    {"ui.mode_toggle", "Toggle"},
+    {"ui.mode_always", "Always"},
+    {"ui.key_hint", "Click to bind (hold modifier keys for a combination). Right-click for hold / toggle / always. Esc cancels, Backspace clears."},
+    {"ui.key_hint_short", "Click to bind. Esc cancels, Backspace clears."},
+    {"ui.key_binds", "Key binds"},
+    {"ui.vb_none", "No key binds yet"},
+    {"ui.vb_add", "Add key bind"},
+    {"ui.vb_hold", "Hold"},
+    {"ui.vb_toggle", "Toggle"},
+    {"ui.vb_flip", "Flip"},
+    {"ui.vb_next", "Next"},
+    {"ui.vb_action_hint", "Click to change what the key does"},
+    {"ui.vb_mode_hint", "Hold: on while the key is down. Toggle: each press switches it. Always: ignores the key."},
+    {"ui.vb_activates", "Turns it on"},
+    {"ui.vb_value_hint", "Click to change the value"},
+    {"ui.vb_value_hint_number", "Click to use the slider's current value"},
+    {"ui.vb_help", "Hold: the value applies while the key is down. Toggle: press to switch it on and off. Flip / Next: each press changes the setting itself. Right-click any setting to open this."},
+    // colours
+    {"ui.fx_static", "Static"},
+    {"ui.fx_rainbow", "Rainbow"},
+    {"ui.fx_pulse", "Pulse"},
+    {"ui.fx_gradient", "Gradient"},
+    {"ui.fx_from", "From"},
+    {"ui.fx_to", "To"},
+    {"ui.fx_speed", "Speed"},
+    // overlays
+    {"ui.keybinds", "Keybinds"},
+    {"ui.nothing_bound", "Nothing bound"},
+    {"ui.no_active_binds", "None active"},
+    {"ui.spectators", "Spectators"},
+    {"ui.nobody_watching", "Nobody is watching"},
+    {"ui.drag_to_move", "Drag to move"},
+    {"ui.hold_shift", "Hold Shift to snap to the grid"},
+    {"ui.snapping", "Snapping to the grid"},
+    // configs
+    {"ui.no_configs", "No configs yet. Name one below."},
+    {"ui.new_config_hint", "New config name"},
+    {"ui.create", "Create"},
+    {"ui.selected", "Selected"},
+    {"ui.select_config", "Select a config"},
+    {"ui.load", "Load"},
+    {"ui.save", "Save"},
+    {"ui.delete", "Delete"},
+    {"ui.confirm_delete", "Click to confirm"},
+    {"ui.copy", "Copy"},
+    {"ui.paste", "Paste"},
+    {"ui.reset", "Reset"},
+    {"ui.reset_all", "Reset to defaults"},
+    {"ui.copy_config_hint", "Copy every changed setting as one line of text"},
+    {"ui.paste_config_hint", "Apply settings someone copied as text"},
+    {"ui.settings_reset", "Settings reset"},
+    {"ui.settings_reset_body", "Every value is back to its default"},
+    {"ui.file_meta", "%s  -  %zu bytes"},
+    {"ui.just_now", "just now"},
+    {"ui.minutes_ago", "%lldm ago"},
+    {"ui.hours_ago", "%lldh ago"},
+    {"ui.days_ago", "%lldd ago"},
+    {"ui.config_copied", "Config copied"},
+    {"ui.config_copied_body", "%zu characters, ready to paste"},
+    {"ui.config_imported", "Config imported"},
+    {"ui.config_imported_body", "Save it to keep it"},
+    {"ui.config_saved", "Config saved"},
+    {"ui.config_loaded", "Config loaded"},
+    {"ui.config_deleted", "Config deleted"},
+    {"ui.import_failed", "Import failed"},
+    {"ui.load_failed", "Load failed"},
+    {"ui.save_failed", "Save failed"},
+    {"ui.cant_save", "Can't save"},
+    {"ui.cant_save_body", "Give it a name"},
+    {"ui.clipboard_no_config", "The clipboard doesn't hold a config"},
+    {"ui.err_not_config", "Not a Tessera config"},
+    {"ui.err_newer", "Made by a newer version"},
+    {"ui.err_damaged", "Damaged or incomplete"},
+    // themes
+    {"ui.preset_graphite", "Graphite"},
+    {"ui.preset_midnight", "Midnight"},
+    {"ui.preset_carbon", "Carbon"},
+    {"ui.preset_paper", "Paper"},
+    {"ui.preset_sand", "Sand"},
+    {"ui.preset_mist", "Mist"},
+    {"ui.accent_emerald", "Emerald"},
+    {"ui.accent_teal", "Teal"},
+    {"ui.accent_sky", "Sky"},
+    {"ui.accent_blue", "Blue"},
+    {"ui.accent_amber", "Amber"},
+    {"ui.accent_orange", "Orange"},
+    {"ui.accent_rose", "Rose"},
+    {"ui.accent_lime", "Lime"},
+    {"ui.no_themes", "No saved themes"},
+    {"ui.new_theme_hint", "Theme name"},
+    {"ui.reset_theme_hint", "Default colours and accent"},
+    {"ui.theme_saved", "Theme saved"},
+    {"ui.theme_loaded", "Theme loaded"},
+    {"ui.theme_deleted", "Theme deleted"},
+    {"ui.theme_copied", "Theme copied"},
+    {"ui.theme_copied_body", "Paste it in Settings > Theme on another machine"},
+    {"ui.theme_applied", "Theme applied"},
+    {"ui.clipboard_no_theme", "The clipboard doesn't hold a theme"},
+    {"ui.language_failed", "Language failed to load"},
+    {"ui.language_loaded", "Language changed"},
+    {"ui.date_format", "%d/%m/%Y"},
+};
+
+// ---------------------------------------------------------------------------------------------
+// Lookup
+// ---------------------------------------------------------------------------------------------
+static const char* english(const char* key) {
+    for (auto& s : kUi) if (!strcmp(s.key, key)) return s.en;
+    return nullptr;
+}
+
+const char* ui_text(const char* key) {
+    // cached by the key's address (keys are literals), rebuilt when the language changes
+    Context& c = ctx();
+    auto& cache = c.ui_cache;
+    if (c.ui_cache_gen != c.lang_gen) { cache.clear(); c.ui_cache_gen = c.lang_gen; }
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+    const char* r = nullptr;
+    auto t = c.lang.find(key);
+    if (t != c.lang.end()) r = t->second.c_str();
+    if (!r) r = english(key);
+    if (!r) { IM_ASSERT(false && "unknown ui string"); r = key; }
+    cache[key] = r;
+    return r;
+}
+
+bool mac_keys() { return ImGui::GetIO().ConfigMacOSXBehaviors; }
+const char* shortcut_mod() { return mac_keys() ? ui_text("ui.key_cmd") : ui_text("ui.key_ctrl"); }
+
+const char* i18n::tr(const char* key, const char* fallback) {
+    Context& c = ctx();
+    if (c.app_strings.find(key) == c.app_strings.end()) c.app_strings[key] = fallback ? fallback : "";
+    auto t = c.lang.find(key);
+    return t != c.lang.end() ? t->second.c_str() : fallback;
+}
+
+Text i18n::text(std::string_view key, std::string_view fallback, std::vector<std::string> args) {
+    Text t{std::string(key), std::string(fallback), std::move(args)};
+    if (has_ctx()) ctx().app_strings.emplace(t.key, t.fallback);
+    return t;
+}
+
+std::string i18n::Text::str() const {
+    std::string pattern = key.empty() ? fallback : tr(key.c_str(), fallback.c_str());
+    std::string out;
+    for (size_t i = 0; i < pattern.size(); i++) {
+        if (pattern[i] == '{' && i + 2 < pattern.size() && std::isdigit((unsigned char)pattern[i + 1]) && pattern[i + 2] == '}') {
+            size_t n = (size_t)(pattern[i + 1] - '0');
+            if (n < args.size()) out += args[n];
+            i += 2;
+        } else out += pattern[i];
+    }
+    return out;
+}
+
+std::string i18n::date(int64_t unix_seconds) {
+    std::time_t t = (std::time_t)unix_seconds;
+    std::tm tmv = *std::localtime(&t);
+    char b[64];
+    if (!std::strftime(b, sizeof b, ui_text("ui.date_format"), &tmv)) std::strftime(b, sizeof b, "%d/%m/%Y", &tmv);
+    return b;
+}
+
+std::string tr_key_for(Group* g, const std::string& text) { return g->key() + "." + slugify(text).substr(0, 40); }
+
+static std::string lookup(const std::string& key, const std::string& fallback) {
+    auto& m = ctx().lang;
+    auto t = m.find(key);
+    return t != m.end() ? t->second : fallback;
+}
+
+// printf conversions in order ("%d", "%zu", "%s"...): a translation must use the same ones,
+// otherwise a bad file could crash the formatter.
+static std::string conversions(const std::string& s) {
+    std::string r;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] != '%') continue;
+        if (i + 1 < s.size() && s[i + 1] == '%') { i++; continue; }
+        size_t j = i + 1;
+        while (j < s.size() && strchr("-+ #0123456789.", s[j])) j++;
+        std::string len;
+        while (j < s.size() && strchr("hlLzjt", s[j])) len += s[j++];
+        if (j < s.size()) r += len + s[j] + ",";
+        i = j;
+    }
+    return r;
+}
+
+void apply_language() {
+    Context& c = ctx();
+    // overlay graphs: title by the same key as their toggle in Settings > Overlays
+    for (auto& o : c.overlays)
+        if (Graph* g = dynamic_cast<Graph*>(o.get())) {
+            std::string key = "settings.overlays." + o->id;
+            g->title = lookup(key, g->title_src);
+            g->unit = lookup(key + ".unit", g->unit_src);
+        }
+    for (auto& tab : c.tabs) {
+        tab->label_ = lookup(tab->slug_, tab->name_);
+        if (!tab->badge_src_.empty()) tab->badge_ = lookup(tab->slug_ + ".badge", tab->badge_src_);
+        for (auto& sub : tab->subs_) {
+            if (!sub->slug_.empty()) sub->label_ = lookup(tab->slug_ + "." + sub->slug_, sub->name_);
+            for (auto& g : sub->groups_) {
+                if (!g->name_.empty()) g->label_ = lookup(g->key() + ".title", g->name_);
+                for (auto& it : g->items_) {
+                    std::string key = it->id.empty() ? (it->label_src.empty() ? std::string() : tr_key_for(g.get(), it->label_src)) : g->path(it->id);
+                    if (key.empty()) continue;
+                    it->label = lookup(key, it->label_src);
+                    it->tooltip = lookup(key + ".tooltip", it->tooltip_src);
+                    if (!it->badge_src.empty()) it->badge = lookup(key + ".badge", it->badge_src);
+                    if (!it->options_src.empty()) {
+                        std::string opts = lookup(key + ".options", "");
+                        std::vector<std::string> parts;
+                        size_t start = 0;
+                        while (!opts.empty() && start <= opts.size()) {
+                            size_t bar = opts.find('|', start);
+                            std::string part = opts.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
+                            while (!part.empty() && part.front() == ' ') part.erase(part.begin());
+                            while (!part.empty() && part.back() == ' ') part.pop_back();
+                            parts.push_back(part);
+                            if (bar == std::string::npos) break;
+                            start = bar + 1;
+                        }
+                        it->options = parts.size() == it->options_src.size() ? parts : it->options_src;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------------------------
+static void unescape(std::string& s) {
+    std::string r;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '\\' && i + 1 < s.size()) {
+            char n = s[++i];
+            r += n == 'n' ? '\n' : n == 't' ? '\t' : n;
+        } else r += s[i];
+    }
+    s.swap(r);
+}
+
+static bool parse_lines(std::string_view text, std::unordered_map<std::string, std::string>& out, std::string* error) {
+    std::istringstream in{std::string(text)};
+    std::string line;
+    int n = 0;
+    while (std::getline(in, line)) {
+        n++;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        size_t a = line.find_first_not_of(" \t");
+        if (a == std::string::npos || line[a] == '#') continue;
+        if (n == 1 && line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);   // UTF-8 BOM
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) {
+            if (error) *error = "line " + std::to_string(n) + ": expected key = text";
+            return false;
+        }
+        std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+        k.erase(0, k.find_first_not_of(" \t"));
+        k.erase(k.find_last_not_of(" \t") + 1);
+        v.erase(0, v.find_first_not_of(" \t") == std::string::npos ? v.size() : v.find_first_not_of(" \t"));
+        v.erase(v.find_last_not_of(" \t") + 1);
+        unescape(v);
+        if (!k.empty()) out[k] = v;
+    }
+    return true;
+}
+
+bool i18n::load_text(std::string_view text, std::string* error) {
+    Context& c = ctx();
+    std::unordered_map<std::string, std::string> m;
+    if (!parse_lines(text, m, error)) return false;
+    // drop built-in strings whose printf conversions don't match the English ones
+    for (auto it = m.begin(); it != m.end();) {
+        const char* en = english(it->first.c_str());
+        if (en && conversions(en) != conversions(it->second)) {
+            fprintf(stderr, "[tessera] language: '%s' ignored (its %% placeholders differ from the English text)\n", it->first.c_str());
+            it = m.erase(it);
+        } else ++it;
+    }
+    c.lang = std::move(m);
+    c.lang_gen++;
+    apply_language();
+    return true;
+}
+
+bool i18n::load(const char* path, std::string* error) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) { if (error) *error = std::string("can't open ") + path; return false; }
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return i18n::load_text(ss.str(), error);
+}
+
+void i18n::reset() {
+    Context& c = ctx();
+    c.lang.clear();
+    c.lang_gen++;
+    apply_language();
+}
+
+std::string language_display_name(const std::string& path) {
+    std::ifstream f(path);
+    std::string line;
+    for (int i = 0; i < 40 && std::getline(f, line); i++) {
+        size_t k = line.find("_name");
+        if (k == std::string::npos) continue;
+        size_t sep = line.find_first_of("=:", k);
+        if (sep == std::string::npos) continue;
+        std::string v = line.substr(sep + 1);
+        v.erase(std::remove(v.begin(), v.end(), '"'), v.end());
+        v.erase(std::remove(v.begin(), v.end(), ','), v.end());
+        v.erase(0, v.find_first_not_of(" \t"));
+        v.erase(v.find_last_not_of(" \t\r") + 1);
+        if (!v.empty()) return v;
+    }
+    size_t slash = path.find_last_of("/\\");
+    std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
+    return file.substr(0, file.find('.'));
+}
+
+bool i18n::export_template(const char* path) {
+    Context& c = ctx();
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return false;
+    auto esc = [](const std::string& s) { std::string r; for (char ch : s) { if (ch == '\n') r += "\\n"; else r += ch; } return r; };
+    auto line = [&](const std::string& k, const std::string& v) { f << k << " = " << esc(v) << "\n"; };
+    f << "# Tessera language file. Translate the text after each '='. Keep %d / %s placeholders as they are.\n";
+    f << "_name = English\n\n# Built-in interface\n";
+    for (auto& s : kUi) line(s.key, s.en);
+    for (auto& tab : c.tabs) {
+        f << "\n# " << tab->name_ << "\n";
+        line(tab->slug_, tab->name_);
+        if (!tab->badge_src_.empty()) line(tab->slug_ + ".badge", tab->badge_src_);
+        for (auto& sub : tab->subs_) {
+            if (!sub->slug_.empty()) line(tab->slug_ + "." + sub->slug_, sub->name_);
+            for (auto& g : sub->groups_) {
+                if (!g->name_.empty()) line(g->key() + ".title", g->name_);
+                for (auto& it : g->items_) {
+                    if (it->label_src.empty()) continue;
+                    std::string key = it->id.empty() ? tr_key_for(g.get(), it->label_src) : g->path(it->id);
+                    if (it->visible && it->type == IT_Custom) continue;   // header toggles reuse the group name
+                    line(key, it->label_src);
+                    if (!it->tooltip_src.empty()) line(key + ".tooltip", it->tooltip_src);
+                    if (!it->badge_src.empty()) line(key + ".badge", it->badge_src);
+                    if (!it->options_src.empty()) {
+                        std::string o;
+                        for (size_t i = 0; i < it->options_src.size(); i++) o += (i ? " | " : "") + it->options_src[i];
+                        line(key + ".options", o);
+                    }
+                }
+            }
+        }
+    }
+    for (auto& o : c.overlays)
+        if (Graph* g = dynamic_cast<Graph*>(o.get()))
+            if (!g->unit_src.empty()) line("settings.overlays." + o->id + ".unit", g->unit_src);
+    if (!c.app_strings.empty()) {
+        f << "\n# App strings (ts::tr / ts::text)\n";
+        std::vector<std::pair<std::string, std::string>> app(c.app_strings.begin(), c.app_strings.end());
+        std::sort(app.begin(), app.end());
+        for (auto& kv : app) line(kv.first, kv.second);
+    }
+    return (bool)f;
+}
+
+} // namespace ts
+// ---- foundation/settings.cpp -------------------------------------------------------------------
+// Tessera settings store: values, settings, value text form, curves, handle internals.
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+// ---------------------------------------------------------------------------------------------
+// Values
+// ---------------------------------------------------------------------------------------------
+void* Value::ptr() {
+    switch (kind) {
+    case Kind::Bool: return &b;
+    case Kind::Int: return &i;
+    case Kind::Float: return &f;
+    case Kind::Color: return &c;
+    case Kind::Key: return &k;
+    case Kind::Mask: return &m;
+    case Kind::Text: return &s;
+    case Kind::Vec2: return &v;
+    case Kind::List: return &l;
+    case Kind::Curve: return &cv;
+    }
+    return nullptr;
+}
+
+static ImU32 rgba8(const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c); }
+
+// the value of `kind` stored at p (a Value field or a setting's storage) equals v
+static bool equal_at(Kind kind, const void* p, const Value& v) {
+    switch (kind) {
+    case Kind::Bool: return *(const bool*)p == v.b;
+    case Kind::Int: return *(const int*)p == v.i;
+    case Kind::Float: return *(const float*)p == v.f;
+    case Kind::Color: { const ImVec4& c = *(const ImVec4*)p; return c.x == v.c.x && c.y == v.c.y && c.z == v.c.z && c.w == v.c.w; }
+    case Kind::Key: return *(const Keybind*)p == v.k;
+    case Kind::Mask: return *(const uint64_t*)p == v.m;
+    case Kind::Text: return *(const std::string*)p == v.s;
+    case Kind::Vec2: { const ImVec2& q = *(const ImVec2*)p; return q.x == v.v.x && q.y == v.v.y; }
+    case Kind::List: return *(const std::vector<std::string>*)p == v.l;
+    case Kind::Curve: return *(const Curve*)p == v.cv;
+    }
+    return true;
+}
+
+bool same_value(const Value& a, const Value& b) {
+    return a.kind == b.kind && equal_at(a.kind, const_cast<Value&>(a).ptr(), b);
+}
+
+static std::string key_text(const Keybind& k) {
+    std::string r;
+    if (k.mods & ImGuiMod_Ctrl) r += "Ctrl+";
+    if (k.mods & ImGuiMod_Shift) r += "Shift+";
+    if (k.mods & ImGuiMod_Alt) r += "Alt+";
+    if (k.mods & ImGuiMod_Super) r += "Super+";
+    r += k.key != ImGuiKey_None ? ImGui::GetKeyName(k.key) : "None";
+    return r;
+}
+
+static bool parse_key_text(const std::string& str, Keybind& out) {
+    Keybind k;
+    size_t start = 0;
+    while (true) {
+        size_t plus = str.find('+', start);
+        std::string tok = str.substr(start, plus == std::string::npos ? std::string::npos : plus - start);
+        if (plus == std::string::npos) {
+            if (tok != "None" && !tok.empty()) {
+                for (int i = ImGuiKey_NamedKey_BEGIN; i < ImGuiKey_NamedKey_END; i++)
+                    if (tok == ImGui::GetKeyName((ImGuiKey)i)) { k.key = (ImGuiKey)i; break; }
+                if (k.key == ImGuiKey_None) return false;
+            }
+            break;
+        }
+        if (tok == "Ctrl") k.mods |= ImGuiMod_Ctrl;
+        else if (tok == "Shift") k.mods |= ImGuiMod_Shift;
+        else if (tok == "Alt") k.mods |= ImGuiMod_Alt;
+        else if (tok == "Super" || tok == "Cmd") k.mods |= ImGuiMod_Super;
+        else return false;
+        start = plus + 1;
+    }
+    out.key = k.key; out.mods = k.mods;
+    return true;
+}
+
+std::string value_to_text(const Value& v) {
+    char b[128];
+    switch (v.kind) {
+    case Kind::Bool: return v.b ? "true" : "false";
+    case Kind::Int: snprintf(b, sizeof b, "%d", v.i); return b;
+    case Kind::Float: snprintf(b, sizeof b, "%g", v.f); return b;
+    case Kind::Mask: snprintf(b, sizeof b, "%llu", (unsigned long long)v.m); return b;
+    case Kind::Color: { ImU32 u = rgba8(v.c); snprintf(b, sizeof b, "#%02X%02X%02X%02X", u & 0xFF, (u >> 8) & 0xFF, (u >> 16) & 0xFF, u >> 24); return b; }
+    case Kind::Key: return key_text(v.k) + ":" + std::to_string((int)v.k.mode);
+    case Kind::Text: return v.s;
+    case Kind::Vec2: snprintf(b, sizeof b, "%g,%g", v.v.x, v.v.y); return b;
+    case Kind::List: { std::string r; for (size_t i = 0; i < v.l.size(); i++) { if (i) r += '\n'; r += v.l[i]; } return r; }
+    case Kind::Curve: {   // "0,0; 0.3,0.6; 1,1"
+        std::string r;
+        for (const ImVec2& p : v.cv.points) { snprintf(b, sizeof b, "%s%g,%g", r.empty() ? "" : "; ", p.x, p.y); r += b; }
+        return r;
+    }
+    }
+    return {};
+}
+
+bool value_from_text(Kind kind, const char* t, Value& out) {
+    out.kind = kind;
+    switch (kind) {
+    case Kind::Bool: if (!strcmp(t, "true") || !strcmp(t, "1")) out.b = true; else if (!strcmp(t, "false") || !strcmp(t, "0")) out.b = false; else return false; return true;
+    case Kind::Int: { char* e; long v = strtol(t, &e, 10); if (e == t) return false; out.i = (int)v; return true; }
+    case Kind::Float: { char* e; float v = strtof(t, &e); if (e == t) return false; out.f = v; return true; }
+    case Kind::Mask: { char* e; unsigned long long v = strtoull(t, &e, 10); if (e == t) return false; out.m = v; return true; }
+    case Kind::Color: {
+        const char* h = t[0] == '#' ? t + 1 : t;
+        size_t n = strlen(h);
+        unsigned int r, g, bb, a = 255;
+        if ((n != 6 && n != 8) || sscanf(h, "%02x%02x%02x", &r, &g, &bb) != 3) return false;
+        if (n == 8) sscanf(h + 6, "%02x", &a);
+        out.c = ImVec4(r / 255.f, g / 255.f, bb / 255.f, a / 255.f);
+        return true;
+    }
+    case Kind::Key: {
+        std::string str(t);
+        size_t colon = str.rfind(':');
+        int mode = colon == std::string::npos ? 0 : atoi(str.c_str() + colon + 1);
+        if (!parse_key_text(str.substr(0, colon), out.k)) return false;
+        out.k.mode = (BindMode)std::min(std::max(mode, 0), 2);
+        return true;
+    }
+    case Kind::Text: out.s = t; return true;
+    case Kind::Vec2: return sscanf(t, "%f,%f", &out.v.x, &out.v.y) == 2;
+    case Kind::Curve: {
+        Curve c;
+        c.points.clear();
+        for (const char* p = t; *p;) {
+            float x, y;
+            int n = 0;
+            if (sscanf(p, " %f , %f%n", &x, &y, &n) != 2) return false;
+            c.points.push_back(ImVec2(x, y));
+            p += n;
+            while (*p == ' ' || *p == ';' || *p == '\n') p++;
+        }
+        if (c.points.size() < 2) return false;
+        normalize_curve(c);
+        out.cv = c;
+        return true;
+    }
+    case Kind::List: {
+        out.l.clear();
+        std::string cur;
+        for (const char* p = t;; p++) {
+            if (*p == '\n' || !*p) { if (!cur.empty()) out.l.push_back(cur); cur.clear(); if (!*p) break; }
+            else if (*p != '\r') cur += *p;
+        }
+        return true;
+    }
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settings store
+// ---------------------------------------------------------------------------------------------
+uint32_t path_key(std::string_view p) {
+    uint32_t h = 2166136261u;
+    for (char c : p) { h ^= (uint8_t)c; h *= 16777619u; }
+    return ((h >> 21) ^ h) & 0x1FFFFFu;
+}
+
+void* Setting::ptr() { return external ? external : cur.ptr(); }
+
+Value get_value(Setting* s) {
+    Value v;
+    v.kind = s->kind;
+    void* p = s->ptr();
+    switch (s->kind) {
+    case Kind::Bool: v.b = *(bool*)p; break;
+    case Kind::Int: v.i = *(int*)p; break;
+    case Kind::Float: v.f = *(float*)p; break;
+    case Kind::Color: v.c = *(ImVec4*)p; break;
+    case Kind::Key: v.k = *(Keybind*)p; break;
+    case Kind::Mask: v.m = *(uint64_t*)p; break;
+    case Kind::Text: v.s = *(std::string*)p; break;
+    case Kind::Vec2: v.v = *(ImVec2*)p; break;
+    case Kind::List: v.l = *(std::vector<std::string>*)p; break;
+    case Kind::Curve: v.cv = *(Curve*)p; break;
+    }
+    return v;
+}
+
+void set_value(Setting* s, const Value& v) {
+    if (v.kind != s->kind) return;
+    void* p = s->ptr();
+    switch (s->kind) {
+    case Kind::Bool: *(bool*)p = v.b; break;
+    case Kind::Int: *(int*)p = v.i; break;
+    case Kind::Float: *(float*)p = v.f; break;
+    case Kind::Color: *(ImVec4*)p = v.c; break;
+    case Kind::Key: *(Keybind*)p = v.k; break;
+    case Kind::Mask: *(uint64_t*)p = v.m; break;
+    case Kind::Text: *(std::string*)p = v.s; break;
+    case Kind::Vec2: *(ImVec2*)p = v.v; break;
+    case Kind::List: *(std::vector<std::string>*)p = v.l; break;
+    case Kind::Curve: *(Curve*)p = v.cv; break;
+    }
+}
+
+Value Setting::stored() { return overridden && !user_edit ? saved : get_value(this); }
+
+void store_value(Setting* s, const Value& v) {
+    if (s->overridden && !s->user_edit) { s->saved = v; return; }
+    set_value(s, v);
+    if (s->overridden) s->saved = v;   // the user's edit stays the live value
+}
+
+bool stored_equals(Setting* s, const Value& v) {
+    if (s->overridden && !s->user_edit) return same_value(s->saved, v);
+    return v.kind == s->kind && equal_at(s->kind, s->ptr(), v);
+}
+
+bool Setting::is_default() {
+    Value v = stored();
+    if (kind == Kind::Color) return rgba8(v.c) == rgba8(def.c);
+    return same_value(v, def);
+}
+
+void Setting::reset() {
+    store_value(this, def);
+    latch = false;
+}
+
+Setting* make_setting(const std::string& path, Kind kind) {
+    Context& c = ctx();
+    auto it = c.by_path.find(path);
+    if (it != c.by_path.end()) {
+        IM_ASSERT(it->second->kind == kind && "setting re-registered with another type");
+        return it->second;
+    }
+    uint32_t key = path_key(path);
+    auto clash = c.by_key.find(key);
+    if (clash != c.by_key.end()) {
+        fprintf(stderr, "[tessera] config key collision: '%s' and '%s' - rename one of them\n", path.c_str(), clash->second->path.c_str());
+        IM_ASSERT(false && "config key collision, see stderr");
+    }
+    c.settings.emplace_back();
+    Setting* s = &c.settings.back();
+    s->path = path;
+    s->key = key;
+    s->kind = kind;
+    s->cur.kind = s->def.kind = kind;
+    s->index = (int)c.settings.size() - 1;
+    c.by_path[path] = s;
+    c.by_key[key] = s;
+    return s;
+}
+
+void fire_changed(Setting* s) {
+    if (has_ctx()) ctx().last_change = ctx().time;
+    // a widget wrote over the value a bind is holding: the user's edit wins (see value_binds_frame)
+    if (s->overridden && !s->user_edit && ctx().in_widget && !same_value(get_value(s), s->applied)) {
+        s->user_edit = true;
+        s->saved = get_value(s);
+    }
+    for (auto& fn : s->on_change) fn();
+}
+
+std::string setting_label(Setting* s) {
+    std::string base;
+    if (s->owner && !s->owner->label.empty()) base = s->owner->label;
+    else {
+        size_t dot = s->path.rfind('.');
+        base = dot == std::string::npos ? s->path : s->path.substr(dot + 1);
+    }
+    if (s->role) base += std::string(" (") + s->role + ")";
+    return base;
+}
+
+// colour animation: "mode,speed,RRGGBBAA" (empty = static)
+const ColorFx& color_fx(Setting* s) {
+    static ColorFx none;
+    if (!s || !s->fx) return none;
+    const std::string& t = *(std::string*)s->fx->ptr();
+    if (t != s->fx_cache) {
+        s->fx_cache = t;
+        ColorFx fx;
+        unsigned int u = 0;
+        char hexs[16] = {};
+        int n = sscanf(t.c_str(), "%d,%f,%15s", &fx.mode, &fx.speed, hexs);
+        if (n >= 1) fx.mode = std::min(std::max(fx.mode, 0), 3);
+        if (n >= 2) fx.speed = clampf(fx.speed, 0.1f, 5.f);
+        if (n >= 3 && sscanf(hexs, "%08x", &u) == 1) {
+            fx.c2 = ImVec4(((u >> 24) & 0xFF) / 255.f, ((u >> 16) & 0xFF) / 255.f, ((u >> 8) & 0xFF) / 255.f, (u & 0xFF) / 255.f);
+            fx.has_c2 = true;
+        }
+        s->fxp = fx;
+    }
+    return s->fxp;
+}
+
+void set_color_fx(Setting* s, const ColorFx& fx) {
+    if (!s || !s->fx) return;
+    std::string t;
+    if (fx.mode != 0 || fx.has_c2) {
+        char b[48];
+        ImU32 u = rgba8(fx.c2);
+        unsigned int rgba = ((u & 0xFF) << 24) | (((u >> 8) & 0xFF) << 16) | (((u >> 16) & 0xFF) << 8) | (u >> 24);
+        if (fx.has_c2) snprintf(b, sizeof b, "%d,%g,%08X", fx.mode, std::round(fx.speed * 100.f) / 100.f, rgba);
+        else snprintf(b, sizeof b, "%d,%g", fx.mode, std::round(fx.speed * 100.f) / 100.f);
+        t = b;
+    }
+    std::string& cur = *(std::string*)s->fx->ptr();
+    if (cur != t) { cur = t; fire_changed(s->fx); }
+}
+
+static ImVec4 second_color(const ImVec4& c, const ColorFx& fx) {
+    if (fx.has_c2) return fx.c2;
+    float h, s, v;
+    ImGui::ColorConvertRGBtoHSV(c.x, c.y, c.z, h, s, v);
+    ImVec4 r(0, 0, 0, c.w);
+    ImGui::ColorConvertHSVtoRGB(std::fmod(h + 0.14f, 1.f), std::max(s, 0.5f), std::max(v, 0.5f), r.x, r.y, r.z);
+    return r;
+}
+
+ImVec4 fx_second_color(Setting* s) { return second_color(*(ImVec4*)s->ptr(), color_fx(s)); }
+
+namespace detail {
+ImVec4 live_color(Setting* s, float along) {
+    if (!s) return ImVec4(1, 1, 1, 1);
+    ImVec4 c = *(ImVec4*)s->ptr();
+    const ColorFx& fx = color_fx(s);
+    float t = (float)ctx().time;
+    switch (fx.mode) {
+    case 1: {   // rainbow: keep the user's alpha, sweep the hue (gradients spread it along their length)
+        float h, sat, v;
+        ImGui::ColorConvertRGBtoHSV(c.x, c.y, c.z, h, sat, v);
+        h = std::fmod(h + t * fx.speed * 0.2f + along * 0.35f, 1.f);
+        ImVec4 r(0, 0, 0, c.w);
+        ImGui::ColorConvertHSVtoRGB(h, std::max(sat, 0.6f), std::max(v, 0.7f), r.x, r.y, r.z);
+        return r;
+    }
+    case 2: { float k = 0.5f - 0.5f * std::cos(t * fx.speed * IM_PI); return mix(c, second_color(c, fx), k); }
+    case 3: return mix(c, second_color(c, fx), saturate(along));
+    default: return c;
+    }
+}
+} // namespace detail
+
+float animation::bezier(ImVec4 cv, float x) {
+    x = saturate(x);
+    auto bx = [&](float t) { float u = 1.f - t; return 3.f * u * u * t * cv.x + 3.f * u * t * t * cv.z + t * t * t; };
+    auto by = [&](float t) { float u = 1.f - t; return 3.f * u * u * t * cv.y + 3.f * u * t * t * cv.w + t * t * t; };
+    float lo = 0.f, hi = 1.f, t = x;
+    for (int i = 0; i < 24; i++) {   // bisection: x(t) is monotonic for x1, x2 in 0..1
+        float v = bx(t);
+        if (std::fabs(v - x) < 1e-5f) break;
+        if (v < x) lo = t; else hi = t;
+        t = (lo + hi) * 0.5f;
+    }
+    return by(t);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Curves
+// ---------------------------------------------------------------------------------------------
+void normalize_curve(Curve& c) {
+    std::vector<ImVec2>& p = c.points;
+    p.erase(std::remove_if(p.begin(), p.end(), [](const ImVec2& q) { return !std::isfinite(q.x) || !std::isfinite(q.y); }), p.end());
+    for (ImVec2& q : p) q = ImVec2(saturate(q.x), saturate(q.y));
+    std::stable_sort(p.begin(), p.end(), [](const ImVec2& a, const ImVec2& b) { return a.x < b.x; });
+    if (p.size() < 2) { c = Curve(); return; }
+    p.front().x = 0.f;
+    p.back().x = 1.f;
+    // keep points apart (the ends always stay)
+    const float gap = 0.01f - 1e-4f;   // the editor keeps points 0.01 apart; float rounding lands just under
+    for (size_t i = 1; i + 1 < p.size();) {
+        if (p[i].x - p[i - 1].x < gap || p.back().x - p[i].x < gap) p.erase(p.begin() + (long)i);
+        else i++;
+    }
+    while ((int)p.size() > Curve::kMaxPoints) p.erase(p.end() - 2);
+}
+
+Curve Curve::from_bezier(ImVec4 cv, int inner) {
+    Curve c;
+    c.points.clear();
+    int n = std::max(0, std::min(inner, kMaxPoints - 2));
+    for (int i = 0; i <= n + 1; i++) {
+        float x = (float)i / (float)(n + 1);
+        c.points.push_back(ImVec2(std::round(x * 100.f) / 100.f, std::round(bezier(cv, x) * 100.f) / 100.f));
+    }
+    normalize_curve(c);
+    return c;
+}
+
+// Monotone cubic Hermite interpolation (Fritsch-Carlson): smooth, passes through every point, and
+// never overshoots them, so a curve between 0 and 1 stays between 0 and 1.
+float Curve::eval(float x) const {
+    const std::vector<ImVec2>& p = points;
+    if (p.empty()) return saturate(x);
+    if (p.size() == 1) return p[0].y;
+    x = saturate(x);
+    if (x <= p.front().x) return p.front().y;
+    if (x >= p.back().x) return p.back().y;
+    size_t n = p.size();
+    size_t k = 0;
+    while (k + 2 < n && x > p[k + 1].x) k++;
+    auto secant = [&](size_t i) { float dx = p[i + 1].x - p[i].x; return dx > 1e-6f ? (p[i + 1].y - p[i].y) / dx : 0.f; };
+    auto tangent = [&](size_t i) {
+        if (i == 0) return secant(0);
+        if (i == n - 1) return secant(n - 2);
+        float a = secant(i - 1), b = secant(i);
+        if (a * b <= 0.f) return 0.f;   // a peak or a flat: level out, no overshoot
+        // harmonic mean of the neighbouring slopes (weighted by spacing): stays monotone
+        float h0 = p[i].x - p[i - 1].x, h1 = p[i + 1].x - p[i].x;
+        float w1 = 2.f * h1 + h0, w2 = h1 + 2.f * h0;
+        return (w1 + w2) / (w1 / a + w2 / b);
+    };
+    float h = p[k + 1].x - p[k].x;
+    if (h <= 1e-6f) return p[k + 1].y;
+    float d = secant(k), m0 = tangent(k), m1 = tangent(k + 1);
+    if (d == 0.f) { m0 = m1 = 0.f; }
+    else {   // keep each segment inside its endpoints
+        float a = m0 / d, b = m1 / d;
+        if (a < 0.f) m0 = 0.f;
+        if (b < 0.f) m1 = 0.f;
+        float s = a * a + b * b;
+        if (s > 9.f) { float t = 3.f / std::sqrt(s); m0 = t * a * d; m1 = t * b * d; }
+    }
+    float t = (x - p[k].x) / h, t2 = t * t, t3 = t2 * t;
+    float y = (2.f * t3 - 3.f * t2 + 1.f) * p[k].y + (t3 - 2.f * t2 + t) * h * m0 + (-2.f * t3 + 3.f * t2) * p[k + 1].y + (t3 - t2) * h * m1;
+    float lo = std::min(p[k].y, p[k + 1].y), hi = std::max(p[k].y, p[k + 1].y);
+    return clampf(y, lo, hi);
+}
+
+namespace detail {
+void* value(Setting* s) { IM_ASSERT(s && "invalid ts::Var"); return s->ptr(); }
+void changed(Setting* s) { fire_changed(s); }
+Setting* lookup(std::string_view path, Kind kind) {
+    auto it = ctx().by_path.find(std::string(path));
+    return (it != ctx().by_path.end() && it->second->kind == kind) ? it->second : nullptr;
+}
+void bind(Setting* s, void* ext) {
+    s->external = ext;
+    s->def = get_value(s);   // the bound variable's value becomes the default
+}
+void set_local(Setting* s) {
+    s->local = true;
+    if (s->fx) s->fx->local = true;
+    if (s->vb) s->vb->local = true;
+}
+void item_tooltip(Item* it, std::string_view t) { it->tooltip = it->tooltip_src = std::string(t); }
+void item_badge(Item* it, std::string_view t) { it->badge = it->badge_src = std::string(t); }
+void item_visible(Item* it, std::function<bool()> fn) { it->visible = std::move(fn); }
+void item_enabled(Item* it, std::function<bool()> fn, std::string_view reason) { it->enabled = std::move(fn); it->reason = std::string(reason); }
+void item_on_change(Item* it, std::function<void()> fn) { if (it->s) it->s->on_change.push_back(std::move(fn)); }
+Setting* color_companion(Setting* s) {
+    s->fx = make_setting(s->path + ".fx", Kind::Text);
+    s->fx->owner = s->owner;
+    s->fx->role = "animation";
+    s->fx->local = s->local;
+    return s->fx;
+}
+Setting* item_color(Item* it, ImVec4 def, bool alpha) {
+    it->color = make_setting(it->s->path + ".color", Kind::Color);
+    it->color->cur.c = it->color->def.c = def;
+    it->color->owner = it;
+    it->color->role = "colour";
+    it->color_alpha = alpha;
+    color_companion(it->color);
+    return it->color;
+}
+Setting* item_keybind(Item* it, Keybind k) {
+    it->bind = make_setting(it->s->path + ".key", Kind::Key);
+    it->bind->cur.k = it->bind->def.k = k;
+    it->bind->owner = it;
+    it->bind->role = "key";
+    return it->bind;
+}
+Setting* item_color_setting(Item* it) { return it->color; }
+Setting* item_keybind_setting(Item* it) { return it->bind; }
+// Var::active(): in effect right now, i.e. what the menu shows as on and usable.
+bool active(Setting* s) {
+    IM_ASSERT(s && "invalid ts::Var");
+    Item* it = s->owner;
+    if (!it) return s->kind == Kind::Bool ? *(bool*)s->ptr() : s->kind == Kind::Key ? key_active(s) : true;
+    Group* g = it->group;
+    if (g && g->header_ == s) return *(bool*)s->ptr();   // a group's header switch is never greyed out itself
+    if (it->s != s) return active(it->s);                // attached colour, key, hotkey: follow the row
+    // greyed out (or hidden) rows are not in effect
+    if (g && g->header_ && !*(bool*)g->header_->ptr()) return false;
+    if (it->visible && !it->visible()) return false;
+    if (it->enabled && !it->enabled()) return false;
+    switch (s->kind) {
+    case Kind::Bool: return *(bool*)s->ptr() && (!it->bind || key_active(it->bind));
+    case Kind::Key: return key_active(s);
+    default: return true;
+    }
+}
+bool key_active(Setting* s) {
+    if (!s) return false;
+    const Keybind& k = *(Keybind*)s->ptr();
+    if (k.mode == BindMode::Always) return true;
+    if (k.key == ImGuiKey_None) return k.mode != BindMode::Toggle || s->latch;
+    if (ctx().capture_id == s) return false;
+    return k.mode == BindMode::Hold ? key_down(k) : s->latch;
+}
+bool key_pressed(Setting* s) {
+    if (!s) return false;
+    const Keybind& k = *(Keybind*)s->ptr();
+    return ctx().capture_id != s && key_pressed_kb(k);
+}
+} // namespace detail
+
+} // namespace ts
+// ---- foundation/value_binds.cpp ----------------------------------------------------------------
+// Tessera value binds: "hold Alt: FOV = 10", "press K: next option".
+// Stored per setting in a text companion ("<path>.vb"), so they travel with configs:
+//   bind;bind;...   bind = <key text>|<action>|<value text>
+
+#include <algorithm>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+
+bool bindable(Item& it) {
+    switch (it.type) {
+    case IT_Toggle: case IT_Checkbox: case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Combo: case IT_Multi:
+    case IT_Select: case IT_Segmented: case IT_Color: return true;
+    case IT_Control: return it.s && (it.s->kind == Kind::Bool || it.s->kind == Kind::Int || it.s->kind == Kind::Float);
+    default: return false;
+    }
+}
+
+static bool has_options(Item& it) { return it.type == IT_Combo || it.type == IT_Select || it.type == IT_Segmented; }
+static bool is_bool(Item& it) { return it.type == IT_Toggle || it.type == IT_Checkbox || (it.type == IT_Control && it.s && it.s->kind == Kind::Bool); }
+
+std::string vb_serialize(const std::vector<ValueBind>& binds) {
+    std::string r;
+    for (auto& b : binds) {
+        if (!r.empty()) r += ';';
+        Value k; k.kind = Kind::Key; k.k = b.key;
+        r += value_to_text(k) + "|" + std::to_string((int)b.action) + "|" + value_to_text(b.value);
+    }
+    return r;
+}
+
+void vb_parse(Setting* s, const std::string& text, std::vector<ValueBind>& out) {
+    out.clear();
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = text.find(';', start);
+        std::string part = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        start = end == std::string::npos ? text.size() : end + 1;
+        size_t a = part.find('|'), b = a == std::string::npos ? a : part.find('|', a + 1);
+        if (b == std::string::npos) continue;
+        ValueBind vb;
+        Value k;
+        if (!value_from_text(Kind::Key, part.substr(0, a).c_str(), k)) continue;
+        vb.key = k.k;
+        vb.action = (uint8_t)std::min(std::max(atoi(part.substr(a + 1, b - a - 1).c_str()), 0), 2);
+        if (!value_from_text(s->kind, part.substr(b + 1).c_str(), vb.value)) continue;
+        clamp_value(s, vb.value);
+        out.push_back(vb);
+    }
+}
+
+void vb_sync(Setting* s) {
+    if (!s->vb) return;
+    const std::string& t = *(std::string*)s->vb->ptr();
+    if (t == s->vb_cache) return;
+    s->vb_cache = t;
+    std::vector<ValueBind> fresh;
+    vb_parse(s, t, fresh);
+    // keep toggle states of binds that survived the edit
+    for (auto& f : fresh)
+        for (auto& old : s->vbinds)
+            if (old.key == f.key && old.action == f.action) { f.latched = old.latched; break; }
+    s->vbinds = std::move(fresh);
+}
+
+static void vb_store(Setting* s, const std::vector<ValueBind>& binds) {
+    std::string t = vb_serialize(binds);
+    s->vbinds = binds;
+    s->vb_cache = t;
+    std::string& cur = *(std::string*)s->vb->ptr();
+    if (cur != t) { cur = t; fire_changed(s->vb); }
+}
+
+namespace detail {
+void item_hotkey(Item* it, Keybind k, const void* value) {
+    Setting* s = it->s;
+    if (!s || !s->vb) return;
+    ValueBind b;
+    b.key = k;
+    b.action = k.mode == BindMode::Toggle ? VB_Toggle : VB_Hold;
+    b.value.kind = s->kind;
+    switch (s->kind) {
+    case Kind::Bool: b.value.b = *(const bool*)value; break;
+    case Kind::Int: b.value.i = *(const int*)value; break;
+    case Kind::Float: b.value.f = *(const float*)value; break;
+    default: return;
+    }
+    vb_sync(s);
+    std::vector<ValueBind> binds = s->vbinds;
+    binds.push_back(b);
+    vb_store(s, binds);
+    s->vb->def.s = s->vb->cur.s;   // a bind declared in code is part of the defaults
+}
+} // namespace detail
+
+// Every frame: work out which binds hold a value and apply it as a temporary override. The real
+// value is kept aside (configs and undo keep seeing it) and comes back when the key is released.
+void value_binds_frame() {
+    Context& c = ctx();
+    bool typing = ImGui::GetIO().WantTextInput;
+    for (Setting& s : c.settings) {
+        if (!s.vb) continue;
+        vb_sync(&s);
+        if (s.vbinds.empty() && !s.overridden) continue;
+        const Value* want = nullptr;
+        for (size_t i = 0; i < s.vbinds.size(); i++) {
+            ValueBind& b = s.vbinds[i];
+            b.active = false;
+            const void* cid = (const void*)((uintptr_t)&s ^ (0x9E3779B1u * (uintptr_t)(i + 1)));
+            if (c.capture_id == cid || b.key.key == ImGuiKey_None) continue;
+            bool pressed = !typing && key_pressed_kb(b.key);
+            switch (b.action) {
+            case VB_Hold: if (key_down(b.key)) { want = &b.value; b.active = true; } break;
+            case VB_Toggle:
+                if (pressed) b.latched = !b.latched;
+                if (b.latched) { want = &b.value; b.active = true; }
+                break;
+            case VB_Cycle:
+                if (pressed && s.owner) {   // a real change: next option / flip
+                    Value v = s.stored();
+                    if (s.kind == Kind::Bool) v.b = !v.b;
+                    else if (s.kind == Kind::Int && !s.owner->options.empty()) v.i = (v.i + 1) % (int)s.owner->options.size();
+                    store_value(&s, v);
+                    fire_changed(&s);
+                }
+                break;
+            }
+        }
+        if (want) {
+            if (!s.overridden) { s.saved = get_value(&s); s.overridden = true; s.user_edit = false; s.applied = *want; }
+            // another bind took over: it applies again, over an earlier edit on the widget
+            if (!same_value(s.applied, *want)) { s.applied = *want; s.user_edit = false; }
+            // the user edited the widget while held (fire_changed flags it): that edit is the value
+            // now and is kept on release. Anything else that writes the value (the host through
+            // bind(), Var::set) is overridden again, like before.
+            if (s.user_edit) s.saved = get_value(&s);
+            else if (!same_value(get_value(&s), *want)) { set_value(&s, *want); fire_changed(&s); }
+        } else if (s.overridden) {
+            s.overridden = false;
+            if (!s.user_edit) { set_value(&s, s.saved); fire_changed(&s); }
+            s.user_edit = false;
+        }
+    }
+}
+
+std::string format_value(Item& it, const Value& v) {
+    char b[64];
+    switch (v.kind) {
+    case Kind::Bool: return v.b ? ui_text("ui.on") : ui_text("ui.off");
+    case Kind::Int:
+        if (has_options(it)) return v.i >= 0 && v.i < (int)it.options.size() ? it.options[v.i] : "-";
+        snprintf(b, sizeof b, it.fmt.empty() ? "%d" : it.fmt.c_str(), v.i);
+        return b;
+    case Kind::Float: snprintf(b, sizeof b, it.fmt.empty() ? "%.2f" : it.fmt.c_str(), v.f); return b;
+    case Kind::Vec2: {
+        char lo[24], hi[24];
+        snprintf(lo, sizeof lo, it.fmt.empty() ? "%.0f" : it.fmt.c_str(), v.v.x);
+        snprintf(hi, sizeof hi, it.fmt.empty() ? "%.0f" : it.fmt.c_str(), v.v.y);
+        return std::string(lo) + " - " + hi;
+    }
+    case Kind::Mask: {
+        std::string r;
+        for (size_t i = 0; i < it.options.size(); i++) if (v.m & (1ull << i)) r += (r.empty() ? "" : ", ") + it.options[i];
+        return r.empty() ? ui_text("ui.none") : r;
+    }
+    default: return value_to_text(v);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Editor popup (from the right-click menu)
+// ---------------------------------------------------------------------------------------------
+void open_value_binds(ImVec2 at) {
+    ctx().vb_menu_at = at;
+    popup_open("##vbinds", false);
+}
+
+static const char* action_name(Item& it, int a) {
+    if (a == VB_Hold) return ui_text("ui.vb_hold");
+    if (a == VB_Toggle) return ui_text("ui.vb_toggle");
+    return is_bool(it) ? ui_text("ui.vb_flip") : ui_text("ui.vb_next");
+}
+
+void value_binds_popup(Item& it) {
+    Context& c = ctx();
+    Setting* s = it.s;
+    if (!s || !s->vb) return;
+    const float pw = 320_dp, pad = 10_dp, iw = pw - pad * 2.f;
+    int n = (int)s->vbinds.size();
+    float est = 30_dp + std::max(n, 1) * 34_dp + 40_dp + 60_dp + (it.bind ? 41_dp : 0.f);
+    if (!begin_popup_anim("##vbinds", c.vb_menu_at + ImVec2(2_dp, 2_dp), pw, pad, est)) return;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    vb_sync(s);
+    std::vector<ValueBind> binds = s->vbinds;
+    bool changed = false;
+    int remove = -1;
+
+    // header
+    ImVec2 hp = ImGui::GetCursorScreenPos();
+    Box head = Box::at(hp, ImVec2(iw, 24_dp));
+    icon_in(dl, head.take_left(16_dp, 8_dp), 15_dp, col(T().accent_text), TS_ICON_KEYBOARD);
+    float tw = text_w(c.bold, c.fs - 0.5_dp, ui_text("ui.key_binds"));
+    text_in(dl, c.bold, c.fs - 0.5_dp, head.take_left(tw, 8_dp), col(T().text), ui_text("ui.key_binds"));
+    text_in(dl, c.body, c.fs - 1_dp, head, col(T().faint), it.label.c_str());
+    ImGui::Dummy(ImVec2(iw, 24_dp));
+    ImGui::Dummy(ImVec2(1, 6_dp));
+
+    // the key column is as wide as the widest chip, so the rows line up without a gap
+    auto chip_w = [&](const Keybind& k, const void* id) {
+        char kl[64];
+        if (c.capture_id == id) snprintf(kl, sizeof kl, "%s", ui_text("ui.press_key")); else key_label(k, kl, sizeof kl);
+        return std::min(120_dp, std::round(std::max(64_dp, text_w(c.body, c.fs - 1_dp, kl) + 22_dp)));
+    };
+    float key_col = 64_dp;
+    if (it.bind) key_col = std::max(key_col, chip_w(*(Keybind*)it.bind->ptr(), it.bind));
+    for (int i = 0; i < (int)binds.size(); i++) key_col = std::max(key_col, chip_w(binds[i].key, (const void*)((uintptr_t)s ^ (0x9E3779B1u * (uintptr_t)(i + 1)))));
+
+    // the key that switches the setting on (toggles with .keybind()): same row layout as value binds
+    if (it.bind) {
+        Keybind& ak = *(Keybind*)it.bind->ptr();
+        ImGui::PushID("##activation");
+        ImVec2 rp = ImGui::GetCursorScreenPos();
+        const float rh = 30_dp;
+        float cw = chip_w(ak, it.bind);
+        Keybind kb = ak;
+        key_chip_ex(kb, it.bind, ImVec2(rp.x + cw, rp.y + 2_dp), rh - 4_dp, false, nullptr);
+        if (!(kb == ak)) { kb.mode = ak.mode; ak = kb; it.bind->latch = false; fire_changed(it.bind); }
+        ImVec2 ap(rp.x + key_col + 8_dp, rp.y + 4_dp);
+        const float aw = 64_dp, ah = rh - 8_dp;
+        ImGui::SetCursorScreenPos(ap);
+        if (ImGui::InvisibleButton("##mode", ImVec2(aw, ah))) { ak.mode = (BindMode)(((int)ak.mode + 1) % 3); it.bind->latch = false; fire_changed(it.bind); }
+        bool mhov = ImGui::IsItemHovered();
+        float mh = anim(ImGui::GetID("mh"), mhov ? 1.f : 0.f, 18.f);
+        tip(mhov, &ak, ui_text("ui.vb_mode_hint"));
+        const char* mode = ak.mode == BindMode::Hold ? ui_text("ui.mode_hold") : ak.mode == BindMode::Toggle ? ui_text("ui.mode_toggle") : ui_text("ui.mode_always");
+        dl->AddRectFilled(ap, ap + ImVec2(aw, ah), col(mix(T().raised, T().hover, mh)), 6_dp);
+        text_in(dl, c.body, c.fs - 1.5_dp, Box::at(ap, ImVec2(aw, ah)), col(mix(T().muted, T().text, mh)), mode, AlignCenter);
+        Box vb = Box::at(ImVec2(ap.x + aw + 8_dp, rp.y), ImVec2(iw - (ap.x - rp.x + aw + 8_dp) - 28_dp, rh));
+        icon_in(dl, vb.take_left(12_dp, 6_dp), 12_dp, col(T().faint), TS_ICON_ARROW_RIGHT);
+        bool on = detail::key_active(it.bind) && ak.key != ImGuiKey_None;
+        text_in(dl, c.body, c.fs - 0.5_dp, vb, col(on ? T().accent_text : T().text), ui_text("ui.vb_activates"));
+        if (ak.key != ImGuiKey_None) {
+            ImVec2 xp(rp.x + iw - 24_dp, rp.y + (rh - 24_dp) * 0.5f);
+            ImGui::SetCursorScreenPos(xp);
+            if (ImGui::InvisibleButton("##clear", ImVec2(24_dp, 24_dp))) { ak.key = ImGuiKey_None; ak.mods = 0; fire_changed(it.bind); }
+            float xh = anim(ImGui::GetID("xh"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
+            if (xh > 0.f) dl->AddRectFilled(xp, xp + ImVec2(24_dp, 24_dp), col(with_alpha(T().danger, 0.14f), xh), 6_dp);
+            icon_centered(dl, xp + ImVec2(12_dp, 12_dp), 13_dp, col(mix(T().faint, T().danger, xh)), TS_ICON_X);
+        }
+        ImGui::SetCursorScreenPos(rp);
+        ImGui::Dummy(ImVec2(iw, rh));
+        ImGui::PopID();
+        ImVec2 sp = ImGui::GetCursorScreenPos();
+        dl->AddLine(ImVec2(sp.x, sp.y + 4_dp), ImVec2(sp.x + iw, sp.y + 4_dp), col(T().border));
+        ImGui::Dummy(ImVec2(iw, 9_dp));
+    }
+    if (binds.empty() && !it.bind) {
+        ImVec2 ep = ImGui::GetCursorScreenPos();
+        text_in(dl, c.body, c.fs - 1_dp, Box::at(ep, ImVec2(iw, 28_dp)), col(T().faint), ui_text("ui.vb_none"), AlignCenter);
+        ImGui::Dummy(ImVec2(iw, 28_dp));
+    }
+    for (int i = 0; i < (int)binds.size(); i++) {
+        ValueBind& b = binds[i];
+        ImGui::PushID(i);
+        ImVec2 rp = ImGui::GetCursorScreenPos();
+        const float rh = 30_dp;
+        const void* cid = (const void*)((uintptr_t)s ^ (0x9E3779B1u * (uintptr_t)(i + 1)));
+        // [key chip] [action] [= value] [x]
+        bool kch = false;
+        Keybind kb = b.key;
+        // chips sit left-aligned in a 96dp column (the width key_chip_ex will use)
+        float cw = chip_w(kb, cid);
+        key_chip_ex(kb, cid, ImVec2(rp.x + cw, rp.y + 2_dp), rh - 4_dp, false, nullptr);
+        if (!(kb == b.key)) { b.key = kb; b.key.mode = BindMode::Hold; kch = true; }
+        if (kch) changed = true;
+        // action pill: click to cycle
+        int na = has_options(it) || is_bool(it) ? 3 : 2;
+        ImVec2 ap(rp.x + key_col + 8_dp, rp.y + 4_dp);
+        const float aw = 64_dp, ah = rh - 8_dp;
+        ImGui::SetCursorScreenPos(ap);
+        if (ImGui::InvisibleButton("##act", ImVec2(aw, ah))) { b.action = (uint8_t)((b.action + 1) % na); b.latched = false; changed = true; }
+        bool ahov = ImGui::IsItemHovered();
+        float ah_t = anim(ImGui::GetID("ah"), ahov ? 1.f : 0.f, 18.f);
+        tip(ahov, &b, ui_text("ui.vb_action_hint"));
+        dl->AddRectFilled(ap, ap + ImVec2(aw, ah), col(mix(T().raised, T().hover, ah_t)), 6_dp);
+        text_in(dl, c.body, c.fs - 1.5_dp, Box::at(ap, ImVec2(aw, ah)), col(mix(T().muted, T().text, ah_t)), action_name(it, b.action), AlignCenter);
+        // value: bools flip, options step, numbers take the slider's current value
+        ImVec2 vp(ap.x + aw + 8_dp, rp.y);
+        float vw = iw - (vp.x - rp.x) - 28_dp;
+        if (b.action != VB_Cycle) {
+            ImGui::SetCursorScreenPos(vp);
+            if (ImGui::InvisibleButton("##val", ImVec2(vw, rh))) {
+                Value cur = s->stored();
+                if (s->kind == Kind::Bool) b.value.b = !b.value.b;
+                else if (has_options(it)) b.value.i = (b.value.i + 1) % std::max(1, (int)it.options.size());
+                else b.value = cur;
+                changed = true;
+            }
+            bool vhov = ImGui::IsItemHovered();
+            float vh = anim(ImGui::GetID("vh"), vhov ? 1.f : 0.f, 18.f);
+            tip(vhov, &b.value, s->kind == Kind::Float || (s->kind == Kind::Int && !has_options(it)) ? ui_text("ui.vb_value_hint_number") : ui_text("ui.vb_value_hint"));
+            Box vb = Box::at(vp, ImVec2(vw, rh));
+            icon_in(dl, vb.take_left(12_dp, 6_dp), 12_dp, col(T().faint), TS_ICON_ARROW_RIGHT);
+            std::string vt = format_value(it, b.value);
+            text_in(dl, c.body, c.fs - 0.5_dp, vb, col(mix(b.active ? T().accent_text : T().text, T().accent_text, vh)), vt.c_str());
+        }
+        // remove
+        ImVec2 xp(rp.x + iw - 24_dp, rp.y + (rh - 24_dp) * 0.5f);
+        ImGui::SetCursorScreenPos(xp);
+        if (ImGui::InvisibleButton("##rm", ImVec2(24_dp, 24_dp))) remove = i;
+        float xh = anim(ImGui::GetID("xh"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
+        if (xh > 0.f) dl->AddRectFilled(xp, xp + ImVec2(24_dp, 24_dp), col(with_alpha(T().danger, 0.14f), xh), 6_dp);
+        icon_centered(dl, xp + ImVec2(12_dp, 12_dp), 13_dp, col(mix(T().faint, T().danger, xh)), TS_ICON_X);
+        ImGui::SetCursorScreenPos(rp);
+        ImGui::Dummy(ImVec2(iw, rh));
+        ImGui::Dummy(ImVec2(1, 4_dp));
+        ImGui::PopID();
+    }
+    if (remove >= 0) { binds.erase(binds.begin() + remove); changed = true; }
+
+    ImGui::Dummy(ImVec2(1, 2_dp));
+    if (small_button("##vbadd", TS_ICON_PLUS, ui_text("ui.vb_add"), ImVec2(iw, 32_dp))) {
+        ValueBind b;
+        b.value = s->stored();
+        if (s->kind == Kind::Bool) b.value.b = !b.value.b;   // a bind that does what the switch doesn't
+        binds.push_back(b);
+        changed = true;
+        begin_capture((const void*)((uintptr_t)s ^ (0x9E3779B1u * (uintptr_t)binds.size())));
+    }
+    ImGui::Dummy(ImVec2(1, 6_dp));
+    ImVec2 tp = ImGui::GetCursorScreenPos();
+    const char* help = ui_text("ui.vb_help");
+    float th = c.body->CalcTextSizeA(c.fs - 2_dp, FLT_MAX, iw, help).y;
+    add_text(dl, c.body, c.fs - 2_dp, tp, col(T().faint), help, nullptr, iw);
+    ImGui::Dummy(ImVec2(iw, th));
+    if (changed) vb_store(s, binds);
+    end_popup_anim();
+}
+
+} // namespace ts
+// ---- style/animation.cpp -----------------------------------------------------------------------
+// Tessera animation: eased values.
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+// ---------------------------------------------------------------------------------------------
+// Animation
+// ---------------------------------------------------------------------------------------------
+float anim_k(float speed) {
+    Context& c = ctx();
+    float mul = c.anim_speed.valid() ? raw(c.anim_speed) : 1.f;
+    if (reduced_motion()) mul *= 2.5f;   // fewer moving parts and quicker fades
+    return 1.f - std::exp(-speed * mul * c.dt);
+}
+
+float ease_toward(float& v, float target, float k, float eps) {
+    v += (target - v) * k;
+    if (std::fabs(target - v) < eps) v = target;
+    else keep_animating();
+    return v;
+}
+
+float anim(ImGuiID id, float target, float speed, float init) {
+    Context& c = ctx();
+    auto it = c.anims.find(id);
+    if (it == c.anims.end()) it = c.anims.emplace(id, init < 0.f ? target : init).first;
+    return ease_toward(it->second, target, anim_k(speed), 0.0005f);
+}
+float anim(const char* str_id, float target, float speed) { return anim(ImGui::GetID(str_id), target, speed); }
+
+} // namespace ts
+// ---- style/api.cpp -----------------------------------------------------------------------------
+// Tessera public style, animation and draw modules (wrapping the private helpers).
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+static ImDrawList* dl_or(ImDrawList* dl) { return dl ? dl : ImGui::GetWindowDrawList(); }
+
+// ---------------------------------------------------------------------------------------------
+// style
+// ---------------------------------------------------------------------------------------------
+namespace style {
+const Colors& colors() { return ctx().theme; }
+ImVec4 accent(float along) { return detail::live_color(ctx().accent.setting(), along); }
+bool dark() { return raw(ctx().dark); }
+ImU32 col(const ImVec4& c, float alpha) { return ts::col(c, alpha); }
+ImU32 panel_col(const ImVec4& c, float alpha) { return ts::panel_col(c, alpha); }
+void push_fade(float f) { ts::push_fade(f); }
+void push_panel_fade(float f) { ts::push_panel_fade(f); }
+void pop_fade() { ts::pop_fade(); }
+
+float dp(float v) { return ts::dp(v); }
+float text_size(TextSize s) {
+    float fs = ctx().fs;
+    switch (s) {
+    case TextSize::Body: return fs;
+    case TextSize::Control: return fs - 0.5_dp;
+    case TextSize::Small: return fs - 1_dp;
+    case TextSize::Hint: return fs - 2_dp;
+    case TextSize::Tiny: return fs - 2.5_dp;
+    case TextSize::Title: return fs + 2_dp;
+    }
+    return fs;
+}
+float rounding(Shape s) {
+    switch (s) {
+    case Shape::Small: return 6_dp;
+    case Shape::Control: return 8_dp;
+    case Shape::Card: return 10_dp;
+    case Shape::Window: return 12_dp;
+    }
+    return 8_dp;
+}
+Metrics metrics() { return Metrics{30_dp, 32_dp, 44_dp, 34_dp, 6_dp, 14_dp}; }
+} // namespace style
+
+// ---------------------------------------------------------------------------------------------
+// motion
+// ---------------------------------------------------------------------------------------------
+namespace animation {
+float anim(ImGuiID id, float target, float speed) { return ts::anim(id, target, speed); }
+float anim(const void* key, float target, float speed) { return ts::anim(ImHashData(&key, sizeof key, 0x70A4u), target, speed); }
+float anim(const char* str_id, float target, float speed) { return ts::anim(str_id, target, speed); }
+float factor(float speed) { return anim_k(speed); }
+float ease_out(float t) { return ts::ease_out(t); }
+float distance(float px) { return motion_px(px); }
+bool reduced() { return reduced_motion(); }
+float dt() { return ctx().dt; }
+double time() { return ctx().time; }
+} // namespace animation
+
+// ---------------------------------------------------------------------------------------------
+// draw
+// ---------------------------------------------------------------------------------------------
+namespace draw {
+static ImVec4 text_color(const ImVec4& c) { return c.w < 0.f ? ctx().theme.text : c; }
+static ImFont* text_font(const TextOpts& o) { return font::get(o.weight); }
+static float text_px(const TextOpts& o) { return o.px > 0.f ? o.px : style::text_size(o.size); }
+
+void text_in(const Box& b, const char* s, const TextOpts& o) {
+    ts::text_in(dl_or(o.dl), text_font(o), text_px(o), b, col(text_color(o.color), o.alpha), s, (ts::Align)o.align);
+}
+void text(ImVec2 p, const char* s, const TextOpts& o, float wrap) {
+    ImFont* f = text_font(o);
+    float px = text_px(o);
+    if (o.align != Align::Left && wrap <= 0.f) {   // aligned about p.x: left edge, centre or right edge
+        float w = text_w(f, px, s);
+        p.x -= o.align == Align::Center ? w * 0.5f : w;
+    }
+    add_text(dl_or(o.dl), f, px, p, col(text_color(o.color), o.alpha), s, nullptr, wrap);
+}
+ImVec2 text_size(const char* s, const TextOpts& o, float wrap) {
+    return text_font(o)->CalcTextSizeA(text_px(o), FLT_MAX, wrap, s);
+}
+float cap_height(style::TextSize s, style::Weight w) { return ts::cap_height(font::get(w), style::text_size(s)); }
+
+void icon_at(ImVec2 center, const char* icon, const IconOpts& o) {
+    icon_centered(dl_or(o.dl), center, o.px > 0.f ? o.px : ctx().fs, col(text_color(o.color), o.alpha), icon);
+}
+void icon_in(const Box& b, const char* icon, const IconOpts& o) { icon_at(b.center(), icon, o); }
+
+void card(const Box& b, float alpha, float rounding, ImDrawList* dl) { draw_card(dl_or(dl), b.min, b.max, alpha, rounding < 0.f ? 10_dp : rounding); }
+void shadow(const Box& b, float rounding, float alpha, float spread, ImDrawList* dl) { draw_shadow(dl_or(dl), b.min, b.max, rounding, alpha, spread); }
+void field(const Box& b, float hover, float active, float rounding, ImDrawList* dl) { field_frame(dl_or(dl), b.min, b.max, hover, active, rounding); }
+float badge(ImVec2 lc, const char* text, float alpha, ImDrawList* dl) { return draw_badge(dl_or(dl), lc, text, alpha); }
+void gradient_rect(const Box& b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1, ImDrawList* dl) {
+    // the corner colours fade like col() would fade them
+    c0.w *= style_alpha_for(c0);
+    c1.w *= style_alpha_for(c1);
+    ts::gradient_rect(dl_or(dl), b.min, b.max, rounding, p0, p1, c0, c1);
+}
+void checker(const Box& b, float rounding, float cell, ImDrawList* dl) { ts::checker(dl_or(dl), b.min, b.max, rounding, cell); }
+void check_mark(ImVec2 a, float size, float t, ImVec4 color, float thickness, ImDrawList* dl) { draw_check(dl_or(dl), a, size, t, col(color), thickness); }
+void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl) { ts::arc(dl_or(dl), center, r, a0, a1, col(color), thickness); }
+} // namespace draw
+
+} // namespace ts
+// ---- style/draw.cpp ----------------------------------------------------------------------------
+// Tessera drawing helpers: text, icons, cards, gradients, shapes.
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+// ---------------------------------------------------------------------------------------------
+// Drawing helpers
+// ---------------------------------------------------------------------------------------------
+ImVec2 text_size(ImFont* f, float size, const char* s, const char* e) {
+    return f->CalcTextSizeA(size, FLT_MAX, 0.f, s, e);
+}
+float text_w(ImFont* f, float size, const char* s) { return f->CalcTextSizeA(size, FLT_MAX, 0.f, s).x; }
+
+// ImGui truncates text positions to whole *logical* pixels, which on a 2x screen moves glyphs by
+// up to a physical pixel. We snap to physical pixels ourselves and tell ImGui not to snap.
+static float px_scale() {
+    float d = ImGui::GetIO().DisplayFramebufferScale.x;
+    return d > 0.f ? d : 1.f;
+}
+static ImVec2 snap_px(ImVec2 p) {
+    float d = px_scale();
+    return ImVec2(std::round(p.x * d) / d, std::round(p.y * d) / d);
+}
+void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const char* s, const char* e, float wrap) {
+#if IMGUI_VERSION_NUM >= 19300
+    dl->PushDrawFlag(ImDrawFlags_TextNoPixelSnap, true);
+    dl->AddText(f, size, snap_px(p), c, s, e, wrap);
+    dl->PopDrawFlag();
+#else
+    dl->AddText(f, size, ImVec2(std::floor(p.x), std::floor(p.y)), c, s, e, wrap);
+#endif
+}
+
+void arc(ImDrawList* dl, ImVec2 center, float r, float a0, float a1, ImU32 c, float thickness) {
+    float span = a1 - a0;
+    if (std::fabs(span) < 0.001f) return;
+    int n = std::max(4, (int)(std::fabs(span) * r * 0.8f));
+    ImVector<ImVec2> pts;
+    pts.resize(n + 1);
+    for (int i = 0; i <= n; i++) {
+        float a = a0 + span * (float)i / (float)n;
+        pts[i] = ImVec2(center.x + std::cos(a) * r, center.y + std::sin(a) * r);
+    }
+    dl->PushDrawFlag(ImDrawFlags_AALineEnds, true);
+    polyline(dl, pts.Data, pts.Size, c, thickness);
+    dl->PopDrawFlag();
+}
+
+// Cap-height metrics per (font, size): the ink top/bottom of "H" relative to the text origin.
+static void cap_metrics(ImFont* f, float size, float& top, float& bottom) {
+    std::vector<CapMetrics>& cache = ctx().cap_cache;
+    for (auto& k : cache) if (k.f == f && k.size == size) { top = k.top; bottom = k.bottom; return; }
+    top = size * 0.25f; bottom = size * 0.95f;
+    if (ImFontBaked* b = f->GetFontBaked(size)) {
+        if (const ImFontGlyph* g = b->FindGlyph((ImWchar)'H')) {
+            float k = size / b->Size;
+            top = g->Y0 * k; bottom = g->Y1 * k;
+            // bitmap quads include a pixel of padding on each side; trim it back to ink
+            float pad = 1.f / std::max(1.f, b->RasterizerDensity);
+            top += pad; bottom -= pad;
+        }
+    }
+    if (cache.size() > 256) cache.clear();
+    cache.push_back({f, size, top, bottom});
+}
+
+float text_top_for(ImFont* f, float size, float cy) {
+    float top, bottom;
+    cap_metrics(f, size, top, bottom);
+    return cy - (top + bottom) * 0.5f;
+}
+
+float cap_height(ImFont* f, float size) { float t, b; cap_metrics(f, size, t, b); return b - t; }
+
+void text_on_baseline(ImDrawList* dl, ImFont* f, float size, float x, float baseline, ImU32 c, const char* s) {
+    float top, bottom;
+    cap_metrics(f, size, top, bottom);
+    add_text(dl, f, size, ImVec2(x, baseline - bottom), c, s);
+}
+
+static bool debug_guides() { static const bool d = getenv("TESSERA_DEBUG_ICONS") != nullptr; return d; }
+
+void text_in(ImDrawList* dl, ImFont* f, float size, const Box& b, ImU32 c, const char* s, Align align) {
+    float tw = text_w(f, size, s);
+    float x = align == AlignLeft ? b.min.x : align == AlignCenter ? b.min.x + (b.w() - tw) * 0.5f : b.max.x - tw;
+    float y = text_top_for(f, size, b.center().y);
+    bool clip = tw > b.w() + 0.5f;
+    if (clip) { dl->PushClipRect(ImVec2(b.min.x, b.min.y - size), ImVec2(b.max.x, b.max.y + size), true); x = b.min.x; }
+    add_text(dl, f, size, ImVec2(x, y), c, s);
+    if (clip) dl->PopClipRect();
+    if (debug_guides()) {   // box in cyan, cap-height band in yellow: the band should sit centred in the box
+        float top, bottom;
+        cap_metrics(f, size, top, bottom);
+        dl->AddRect(b.min, b.max, IM_COL32(0, 220, 255, 110));
+        dl->AddLine(ImVec2(x, y + top), ImVec2(x + tw, y + top), IM_COL32(255, 220, 0, 160));
+        dl->AddLine(ImVec2(x, y + bottom), ImVec2(x + tw, y + bottom), IM_COL32(255, 220, 0, 160));
+    }
+}
+
+// Centres an icon on its real ink bounds (not its advance box), so every glyph sits dead centre.
+void icon_centered(ImDrawList* dl, ImVec2 center, float size, ImU32 c, const char* icon) {
+    ImFont* f = ctx().body;
+    unsigned int cp = 0;
+    ImTextCharFromUtf8(&cp, icon, nullptr);
+    ImFontBaked* baked = f->GetFontBaked(size);
+    const ImFontGlyph* g = baked ? baked->FindGlyph((ImWchar)cp) : nullptr;
+    ImVec2 pos;
+    if (g && g->Codepoint == cp) {
+        float k = size / baked->Size;
+        pos = ImVec2(center.x - (g->X0 + g->X1) * 0.5f * k, center.y - (g->Y0 + g->Y1) * 0.5f * k);
+    } else {
+        ImVec2 ts = text_size(f, size, icon);
+        pos = ImVec2(center.x - ts.x * 0.5f, center.y - size * 0.5f);
+    }
+    add_text(dl, f, size, pos, c, icon);
+    if (debug_guides() && g && baked) {
+        float k = size / baked->Size;
+        ImVec2 sp = snap_px(pos);
+        dl->AddRect(sp + ImVec2(g->X0, g->Y0) * k, sp + ImVec2(g->X1, g->Y1) * k, IM_COL32(255, 0, 255, 90));
+        dl->AddLine(center - ImVec2(4, 0), center + ImVec2(4, 0), IM_COL32(255, 0, 255, 200));
+        dl->AddLine(center - ImVec2(0, 4), center + ImVec2(0, 4), IM_COL32(255, 0, 255, 200));
+    }
+}
+
+void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha, float spread) {
+    const Theme& t = ctx().theme;
+    const int layers = 14;
+    for (int i = layers; i >= 1; i--) {
+        float e = (float)i * 2.2_dp * spread;
+        float k = 1.f - (float)i / (float)(layers + 1);
+        dl->AddRectFilled(a - ImVec2(e, e - 6_dp * spread), b + ImVec2(e, e + 6_dp * spread), panel_col(t.shadow, alpha * k * k * 0.16f), rounding + e);
+    }
+}
+
+void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) {
+    const Theme& t = ctx().theme;
+    draw_shadow(dl, a, b, rounding, alpha * 0.7f, 0.5f);
+    dl->AddRectFilled(a, b, panel_col(mix(t.surface, t.raised, raw(ctx().dark) ? 0.35f : 0.f), alpha), rounding);
+    dl->AddRect(a, b, panel_col(t.border, alpha), rounding);
+}
+
+// Sutherland-Hodgman: clip a convex polygon against a convex polygon.
+static void clip_convex(std::vector<ImVec2>& poly, const ImVector<ImVec2>& clip, ImVec2 centroid) {
+    std::vector<ImVec2> out;
+    for (int i = 0; i < clip.Size && !poly.empty(); i++) {
+        ImVec2 e0 = clip[i], e1 = clip[(i + 1) % clip.Size];
+        ImVec2 ed = e1 - e0;
+        if (ImLengthSqr(ed) < 1e-8f) continue;
+        float side = ed.x * (centroid.y - e0.y) - ed.y * (centroid.x - e0.x);
+        auto inside = [&](ImVec2 q) { float c = ed.x * (q.y - e0.y) - ed.y * (q.x - e0.x); return side >= 0.f ? c >= 0.f : c <= 0.f; };
+        out.clear();
+        for (size_t j = 0; j < poly.size(); j++) {
+            ImVec2 p = poly[j], q = poly[(j + 1) % poly.size()];
+            bool pi = inside(p), qi = inside(q);
+            if (pi) out.push_back(p);
+            if (pi != qi) {
+                float d0 = ed.x * (p.y - e0.y) - ed.y * (p.x - e0.x);
+                float d1 = ed.x * (q.y - e0.y) - ed.y * (q.x - e0.x);
+                float t = d0 / (d0 - d1);
+                out.push_back(p + (q - p) * t);
+            }
+        }
+        poly.swap(out);
+    }
+}
+
+// Fill rect r, cut to the rounded rect (sa, sb, rounding). Used for bars that hug a card's edge.
+void fill_clipped(ImDrawList* dl, ImVec2 r0, ImVec2 r1, ImVec2 sa, ImVec2 sb, float rounding, ImU32 c) {
+    if (r1.x <= r0.x || r1.y <= r0.y) return;
+    dl->PathRect(sa, sb, rounding);
+    ImVector<ImVec2> shape;
+    shape.swap(dl->_Path);
+    dl->PathClear();
+    std::vector<ImVec2> poly = {r0, ImVec2(r1.x, r0.y), r1, ImVec2(r0.x, r1.y)};
+    clip_convex(poly, shape, (sa + sb) * 0.5f);
+    if (poly.size() >= 3) dl->AddConvexPolyFilled(poly.data(), (int)poly.size(), c);
+}
+
+// Recolour vertices added since `start` with a linear gradient p0 -> p1, keeping each vertex's own
+// alpha (AA fringes, style fade). Shapes drawn white first can be shaded into true rounded gradients.
+void shade_verts(ImDrawList* dl, int start, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1) {
+    ImVec2 d = p1 - p0;
+    float len2 = std::max(ImLengthSqr(d), 1e-6f);
+    for (ImDrawVert* v = dl->VtxBuffer.Data + start; v < dl->VtxBuffer.Data + dl->VtxBuffer.Size; v++) {
+        float t = saturate(ImDot(v->pos - p0, d) / len2);
+        ImVec4 c = mix(c0, c1, t);
+        c.w *= (float)((v->col >> IM_COL32_A_SHIFT) & 0xFF) / 255.f;
+        v->col = ImGui::ColorConvertFloat4ToU32(c);
+    }
+}
+
+void gradient_rect(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1) {
+    int start = dl->VtxBuffer.Size;
+    dl->PushDrawFlag(ImDrawFlags_UseTexForRoundCorners, false);   // real geometry, so every vertex can be shaded
+    dl->AddRectFilled(a, b, col(ImVec4(1, 1, 1, 1)), rounding);
+    dl->PopDrawFlag();
+    shade_verts(dl, start, p0, p1, c0, c1);
+}
+
+// A pill (fully rounded bar) whose colour follows fn(t) along its length: built column by column
+// so multi-stop gradients (hue) stay exact, with a soft 1px fringe for anti-aliasing.
+void gradient_pill(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::function<ImVec4(float)>& fn, int columns) {
+    float r = (b.y - a.y) * 0.5f, cy = (a.y + b.y) * 0.5f, w = b.x - a.x;
+    const float fringe = 1.f / std::max(1.f, ImGui::GetIO().DisplayFramebufferScale.y);
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    // columns: the round caps are sampled by angle (dense where the edge curves), the body evenly
+    std::vector<float> xs;
+    const int cap = 10;
+    for (int i = 0; i < cap; i++) xs.push_back(a.x + r - r * std::cos(IM_PI * 0.5f * (float)i / cap));
+    int body = std::max(2, columns);
+    for (int i = 0; i <= body; i++) xs.push_back(a.x + r + (w - r * 2.f) * (float)i / body);
+    for (int i = cap - 1; i >= 0; i--) xs.push_back(b.x - r + r * std::cos(IM_PI * 0.5f * (float)i / cap));
+    int n = (int)xs.size() - 1;
+    dl->PrimReserve(n * 18, (n + 1) * 4);
+    ImDrawIdx base = (ImDrawIdx)dl->_VtxCurrentIdx;
+    for (float x : xs) {
+        float dx = x < a.x + r ? a.x + r - x : (x > b.x - r ? x - (b.x - r) : 0.f);
+        float hh = std::sqrt(std::max(0.f, r * r - dx * dx));
+        ImVec4 c = fn(saturate((x - a.x) / w));
+        c.w *= style_alpha_for(c);
+        ImU32 ci = ImGui::ColorConvertFloat4ToU32(c), co = ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 0.f));
+        float f = fringe * 0.5f;
+        dl->PrimWriteVtx(ImVec2(x, cy - hh - f), uv, co);
+        dl->PrimWriteVtx(ImVec2(x, cy - std::max(0.f, hh - f)), uv, ci);
+        dl->PrimWriteVtx(ImVec2(x, cy + std::max(0.f, hh - f)), uv, ci);
+        dl->PrimWriteVtx(ImVec2(x, cy + hh + f), uv, co);
+    }
+    for (int i = 0; i < n; i++) {
+        ImDrawIdx q = (ImDrawIdx)(base + i * 4), nq = (ImDrawIdx)(q + 4);
+        for (int k = 0; k < 3; k++) {   // three bands: top fringe, body, bottom fringe
+            dl->PrimWriteIdx((ImDrawIdx)(q + k)); dl->PrimWriteIdx((ImDrawIdx)(nq + k)); dl->PrimWriteIdx((ImDrawIdx)(nq + k + 1));
+            dl->PrimWriteIdx((ImDrawIdx)(q + k)); dl->PrimWriteIdx((ImDrawIdx)(nq + k + 1)); dl->PrimWriteIdx((ImDrawIdx)(q + k + 1));
+        }
+    }
+}
+
+void checker(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float cell) {
+    dl->AddRectFilled(a, b, col(ImVec4(0.93f, 0.93f, 0.95f, 1.f)), rounding);
+    ImU32 dark = col(ImVec4(0.74f, 0.74f, 0.78f, 1.f));
+    rounding = std::min(rounding, std::min(b.x - a.x, b.y - a.y) * 0.5f);
+    dl->PathRect(a, b, rounding);
+    ImVector<ImVec2> shape;
+    shape.swap(dl->_Path);
+    dl->PathClear();
+    ImVec2 centroid = (a + b) * 0.5f;
+    std::vector<ImVec2> poly;
+    int row = 0;
+    for (float y = a.y; y < b.y - 0.01f; y += cell, row++) {
+        for (float x = a.x + (row % 2) * cell; x < b.x - 0.01f; x += cell * 2.f) {
+            ImVec2 c0(x, y), c1(std::min(x + cell, b.x), std::min(y + cell, b.y));
+            bool corner = (c0.x < a.x + rounding || c1.x > b.x - rounding) && (c0.y < a.y + rounding || c1.y > b.y - rounding);
+            if (!corner) { dl->AddRectFilled(c0, c1, dark); continue; }
+            poly = {c0, ImVec2(c1.x, c0.y), c1, ImVec2(c0.x, c1.y)};
+            clip_convex(poly, shape, centroid);
+            if (poly.size() >= 3) dl->AddConvexPolyFilled(poly.data(), (int)poly.size(), dark);
+        }
+    }
+}
+
+void draw_check(ImDrawList* dl, ImVec2 a, float s, float t, ImU32 c, float thickness) {
+    if (t <= 0.01f) return;
+    ImVec2 p0 = a + ImVec2(s * 0.25f, s * 0.52f), p1 = a + ImVec2(s * 0.43f, s * 0.69f), p2 = a + ImVec2(s * 0.76f, s * 0.33f);
+    const float split = 0.38f;
+    ImVec2 path[3] = {p0, p1, p2};
+    int n = 3;
+    if (t < split) { path[1] = p0 + (p1 - p0) * (t / split); n = 2; }
+    else path[2] = p1 + (p2 - p1) * ((t - split) / (1.f - split));
+    dl->PushDrawFlag(ImDrawFlags_AALineEnds, true);
+    polyline(dl, path, n, c, thickness * g_dp);
+    dl->PopDrawFlag();
+}
+
+void scale_verts(ImDrawList* dl, int vtx0, ImVec2 center, float s, bool clips) {
+    for (int i = vtx0; i < dl->VtxBuffer.Size; i++) dl->VtxBuffer[i].pos = center + (dl->VtxBuffer[i].pos - center) * s;
+    if (!clips) return;
+    for (ImDrawCmd& cmd : dl->CmdBuffer) {
+        ImVec2 a = center + (ImVec2(cmd.ClipRect.x, cmd.ClipRect.y) - center) * s;
+        ImVec2 b = center + (ImVec2(cmd.ClipRect.z, cmd.ClipRect.w) - center) * s;
+        cmd.ClipRect = ImVec4(a.x, a.y, b.x, b.y);
+    }
+}
+
+void initials_disc(ImDrawList* dl, ImVec2 center, float r, const std::string& name, ImVec4 bg, ImVec4 fg, float alpha) {
+    Context& c = ctx();
+    dl->AddCircleFilled(center, r, col(bg, alpha));
+    char ini[4] = {0};
+    int n = 0;
+    bool next = true;
+    for (char ch : name) {
+        if (ch == ' ' || ch == '_' || ch == '-' || ch == '.') { next = true; continue; }
+        if (next && n < 2 && std::isalnum((unsigned char)ch)) { ini[n++] = (char)std::toupper((unsigned char)ch); next = false; }
+    }
+    if (!n) ini[0] = '?';
+    float fs = std::max(8.f, r * 0.82f);
+    text_in(dl, c.bold, fs, Box(center - ImVec2(r, r), center + ImVec2(r, r)), col(fg, alpha), ini, AlignCenter);
+}
+
+float draw_badge(ImDrawList* dl, ImVec2 lc, const char* text, float alpha) {
+    Context& c = ctx();
+    const Theme& t = c.theme;
+    float fs = c.fs - 4_dp;
+    float w = std::round(text_w(c.bold, fs, text) + 10_dp), h = 16_dp;
+    Box b = Box::at(ImVec2(std::round(lc.x), std::round(lc.y - h * 0.5f)), ImVec2(w, h));
+    dl->AddRectFilled(b.min, b.max, col(t.accent, 0.16f * alpha), 5_dp);
+    text_in(dl, c.bold, fs, b, col(t.accent_text, alpha), text, AlignCenter);
+    return w;
+}
+
+} // namespace ts
+// ---- style/icons.cpp ---------------------------------------------------------------------------
+// Lucide icons by name: ts::icon("crosshair") -> the icon's UTF-8 codepoint.
+
+#include <algorithm>
+#include <iterator>
+
+namespace ts {
+
+namespace {
+struct IconName { const char* name; unsigned int cp; };
+const IconName kIcons[] = {
+// Generated by tools/build_fonts.py - do not edit.
+{"a-arrow-down",0xe585},
+{"a-arrow-up",0xe586},
+{"a-large-small",0xe587},
+{"accessibility",0xe297},
+{"activity",0xe038},
+{"activity-square",0xe4b4},
+{"ad",0xe700},
+{"air-vent",0xe34d},
+{"airplay",0xe039},
+{"alarm-check",0xe1ec},
+{"alarm-clock",0xe03a},
+{"alarm-clock-check",0xe1ec},
+{"alarm-clock-minus",0xe1ed},
+{"alarm-clock-off",0xe23b},
+{"alarm-clock-plus",0xe1ee},
+{"alarm-minus",0xe1ed},
+{"alarm-plus",0xe1ee},
+{"alarm-smoke",0xe57b},
+{"album",0xe03b},
+{"alert-circle",0xe077},
+{"alert-octagon",0xe127},
+{"alert-triangle",0xe193},
+{"align-center",0xe182},
+{"align-center-horizontal",0xe26c},
+{"align-center-vertical",0xe26d},
+{"align-end-horizontal",0xe26e},
+{"align-end-vertical",0xe26f},
+{"align-horizontal-distribute-center",0xe03c},
+{"align-horizontal-distribute-end",0xe03d},
+{"align-horizontal-distribute-start",0xe03e},
+{"align-horizontal-justify-center",0xe272},
+{"align-horizontal-justify-end",0xe273},
+{"align-horizontal-justify-start",0xe274},
+{"align-horizontal-space-around",0xe275},
+{"align-horizontal-space-between",0xe276},
+{"align-justify",0xe184},
+{"align-left",0xe185},
+{"align-right",0xe183},
+{"align-start-horizontal",0xe270},
+{"align-start-vertical",0xe271},
+{"align-vertical-distribute-center",0xe27e},
+{"align-vertical-distribute-end",0xe27f},
+{"align-vertical-distribute-start",0xe280},
+{"align-vertical-justify-center",0xe277},
+{"align-vertical-justify-end",0xe278},
+{"align-vertical-justify-start",0xe279},
+{"align-vertical-space-around",0xe27a},
+{"align-vertical-space-between",0xe27b},
+{"ambulance",0xe5bb},
+{"ampersand",0xe49c},
+{"ampersands",0xe49d},
+{"amphora",0xe61b},
+{"anchor",0xe03f},
+{"angle",0xe732},
+{"angry",0xe2fc},
+{"annoyed",0xe2fd},
+{"antenna",0xe4e2},
+{"anvil",0xe580},
+{"aperture",0xe040},
+{"app-window",0xe426},
+{"app-window-mac",0xe5d2},
+{"apple",0xe34e},
+{"archive",0xe041},
+{"archive-arrow-down",0xe7c3},
+{"archive-arrow-up",0xe2cd},
+{"archive-restore",0xe2cd},
+{"archive-x",0xe50c},
+{"area-chart",0xe4d3},
+{"armchair",0xe2c0},
+{"armenian-dram",0xe791},
+{"arrow-big-down",0xe1e1},
+{"arrow-big-down-dash",0xe41d},
+{"arrow-big-left",0xe1e2},
+{"arrow-big-left-dash",0xe41e},
+{"arrow-big-right",0xe1e3},
+{"arrow-big-right-dash",0xe41f},
+{"arrow-big-up",0xe1e4},
+{"arrow-big-up-dash",0xe420},
+{"arrow-down",0xe042},
+{"arrow-down-0-1",0xe413},
+{"arrow-down-01",0xe413},
+{"arrow-down-1-0",0xe414},
+{"arrow-down-10",0xe414},
+{"arrow-down-a-z",0xe415},
+{"arrow-down-az",0xe415},
+{"arrow-down-circle",0xe078},
+{"arrow-down-from-line",0xe454},
+{"arrow-down-left",0xe043},
+{"arrow-down-left-from-circle",0xe3f7},
+{"arrow-down-left-from-square",0xe5a1},
+{"arrow-down-left-square",0xe4b5},
+{"arrow-down-narrow-wide",0xe044},
+{"arrow-down-right",0xe045},
+{"arrow-down-right-from-circle",0xe3f8},
+{"arrow-down-right-from-square",0xe5a2},
+{"arrow-down-right-square",0xe4b6},
+{"arrow-down-square",0xe427},
+{"arrow-down-to-dot",0xe44d},
+{"arrow-down-to-line",0xe455},
+{"arrow-down-up",0xe046},
+{"arrow-down-wide-narrow",0xe047},
+{"arrow-down-z-a",0xe416},
+{"arrow-down-za",0xe416},
+{"arrow-left",0xe048},
+{"arrow-left-circle",0xe079},
+{"arrow-left-from-line",0xe456},
+{"arrow-left-right",0xe24a},
+{"arrow-left-square",0xe428},
+{"arrow-left-to-line",0xe457},
+{"arrow-right",0xe049},
+{"arrow-right-circle",0xe07a},
+{"arrow-right-from-line",0xe458},
+{"arrow-right-left",0xe417},
+{"arrow-right-square",0xe429},
+{"arrow-right-to-line",0xe459},
+{"arrow-up",0xe04a},
+{"arrow-up-0-1",0xe418},
+{"arrow-up-01",0xe418},
+{"arrow-up-1-0",0xe419},
+{"arrow-up-10",0xe419},
+{"arrow-up-a-z",0xe41a},
+{"arrow-up-az",0xe41a},
+{"arrow-up-circle",0xe07b},
+{"arrow-up-down",0xe37d},
+{"arrow-up-from-dot",0xe44e},
+{"arrow-up-from-line",0xe45a},
+{"arrow-up-left",0xe04b},
+{"arrow-up-left-from-circle",0xe3f9},
+{"arrow-up-left-from-square",0xe5a3},
+{"arrow-up-left-square",0xe4b7},
+{"arrow-up-narrow-wide",0xe04c},
+{"arrow-up-right",0xe04d},
+{"arrow-up-right-from-circle",0xe3fa},
+{"arrow-up-right-from-square",0xe5a4},
+{"arrow-up-right-square",0xe4b8},
+{"arrow-up-square",0xe42a},
+{"arrow-up-to-line",0xe45b},
+{"arrow-up-wide-narrow",0xe41b},
+{"arrow-up-z-a",0xe41c},
+{"arrow-up-za",0xe41c},
+{"arrows-from-axis-dashed-horizontal",0xe43e},
+{"arrows-from-axis-dashed-vertical",0xe43d},
+{"arrows-from-axis-horizontal",0xe857},
+{"arrows-from-axis-vertical",0xe858},
+{"arrows-to-axis-dashed-horizontal",0xe43c},
+{"arrows-to-axis-dashed-vertical",0xe43b},
+{"arrows-to-axis-horizontal",0xe859},
+{"arrows-to-axis-vertical",0xe85a},
+{"arrows-up-from-line",0xe4d4},
+{"asterisk",0xe1ef},
+{"asterisk-square",0xe168},
+{"asterism",0xe84e},
+{"astroid",0xe6f0},
+{"at-sign",0xe04e},
+{"atom",0xe3d7},
+{"audio-lines",0xe55a},
+{"audio-lines-off",0xe737},
+{"audio-lines-x",0xe72e},
+{"audio-waveform",0xe55b},
+{"avocado",0xe7b2},
+{"award",0xe04f},
+{"axe",0xe050},
+{"axis-3-d",0xe2fe},
+{"axis-3d",0xe2fe},
+{"azerbaijani-manat",0xe7be},
+{"baby",0xe2ce},
+{"backpack",0xe2c8},
+{"bacon",0xe7b3},
+{"badge",0xe474},
+{"badge-alert",0xe475},
+{"badge-cent",0xe50f},
+{"badge-check",0xe241},
+{"badge-dollar-sign",0xe476},
+{"badge-euro",0xe510},
+{"badge-exclamation-point",0xe475},
+{"badge-help",0xe47b},
+{"badge-indian-rupee",0xe511},
+{"badge-info",0xe477},
+{"badge-japanese-yen",0xe512},
+{"badge-minus",0xe478},
+{"badge-percent",0xe479},
+{"badge-plus",0xe47a},
+{"badge-pound-sterling",0xe513},
+{"badge-question-mark",0xe47b},
+{"badge-russian-ruble",0xe514},
+{"badge-swiss-franc",0xe515},
+{"badge-turkish-lira",0xe67e},
+{"badge-x",0xe47c},
+{"baggage-claim",0xe2c9},
+{"ball-wave",0xe7bf},
+{"balloon",0xe6af},
+{"ban",0xe051},
+{"banana",0xe34f},
+{"bandage",0xe61d},
+{"bangladeshi-taka",0xe78d},
+{"banknote",0xe052},
+{"banknote-arrow-down",0xe64c},
+{"banknote-arrow-up",0xe64d},
+{"banknote-check",0xe70c},
+{"banknote-x",0xe64e},
+{"bar-chart",0xe06a},
+{"bar-chart-2",0xe068},
+{"bar-chart-3",0xe2a3},
+{"bar-chart-4",0xe2a4},
+{"bar-chart-big",0xe4a9},
+{"bar-chart-horizontal",0xe2a2},
+{"bar-chart-horizontal-big",0xe4a7},
+{"barcode",0xe533},
+{"barrel",0xe675},
+{"baseline",0xe285},
+{"bath",0xe2ab},
+{"battery",0xe053},
+{"battery-charging",0xe054},
+{"battery-exclamation-point",0xe3ac},
+{"battery-full",0xe055},
+{"battery-low",0xe056},
+{"battery-medium",0xe057},
+{"battery-plus",0xe63e},
+{"battery-warning",0xe3ac},
+{"beaker",0xe058},
+{"bean",0xe38f},
+{"bean-off",0xe390},
+{"bed",0xe2c1},
+{"bed-double",0xe2c2},
+{"bed-single",0xe2c3},
+{"beef",0xe3a5},
+{"beef-off",0xe6dc},
+{"beer",0xe2cf},
+{"beer-off",0xe5d9},
+{"belarusian-ruble",0xe7a6},
+{"bell",0xe059},
+{"bell-check",0xe6ef},
+{"bell-dot",0xe42b},
+{"bell-electric",0xe57c},
+{"bell-minus",0xe1f0},
+{"bell-off",0xe05a},
+{"bell-plus",0xe1f1},
+{"bell-ring",0xe224},
+{"between-horizonal-end",0xe591},
+{"between-horizonal-start",0xe592},
+{"between-horizontal-end",0xe591},
+{"between-horizontal-start",0xe592},
+{"between-vertical-end",0xe593},
+{"between-vertical-start",0xe594},
+{"biceps-flexed",0xe5eb},
+{"bike",0xe1d2},
+{"binary",0xe1f2},
+{"binoculars",0xe621},
+{"biohazard",0xe441},
+{"bird",0xe3c5},
+{"birdhouse",0xe69a},
+{"bitcoin",0xe05b},
+{"blend",0xe59c},
+{"blender",0xe6f4},
+{"blinds",0xe3c0},
+{"blocks",0xe4fa},
+{"bluetooth",0xe05c},
+{"bluetooth-connected",0xe1b8},
+{"bluetooth-off",0xe1b9},
+{"bluetooth-searching",0xe1ba},
+{"bold",0xe05d},
+{"bolt",0xe58c},
+{"bomb",0xe2ff},
+{"bone",0xe358},
+{"bone-fracture",0xe715},
+{"book",0xe05e},
+{"book-a",0xe544},
+{"book-alert",0xe672},
+{"book-audio",0xe545},
+{"book-bookmark",0xe3f1},
+{"book-check",0xe546},
+{"book-copy",0xe3ec},
+{"book-dashed",0xe3ed},
+{"book-down",0xe3ee},
+{"book-exclamation-point",0xe672},
+{"book-headphones",0xe547},
+{"book-heart",0xe548},
+{"book-image",0xe549},
+{"book-key",0xe3ef},
+{"book-lock",0xe3f0},
+{"book-marked",0xe3f1},
+{"book-minus",0xe3f2},
+{"book-open",0xe05f},
+{"book-open-check",0xe381},
+{"book-open-text",0xe54a},
+{"book-plus",0xe3f3},
+{"book-search",0xe6ab},
+{"book-template",0xe3ed},
+{"book-text",0xe54b},
+{"book-type",0xe54c},
+{"book-up",0xe3f4},
+{"book-up-2",0xe4a6},
+{"book-user",0xe54d},
+{"book-x",0xe3f5},
+{"bookmark",0xe060},
+{"bookmark-check",0xe51f},
+{"bookmark-minus",0xe23c},
+{"bookmark-off",0xe6df},
+{"bookmark-plus",0xe23d},
+{"bookmark-x",0xe520},
+{"boom-box",0xe4ee},
+{"bot",0xe1bb},
+{"bot-check",0xe85b},
+{"bot-message-square",0xe5ce},
+{"bot-minus",0xe85c},
+{"bot-off",0xe5e0},
+{"bot-plus",0xe85d},
+{"bot-x",0xe85e},
+{"bottle-wine",0xe67b},
+{"bow-arrow",0xe65e},
+{"box",0xe061},
+{"box-dashed",0xe87b},
+{"box-select",0xe1cb},
+{"boxes",0xe2d0},
+{"boxes-linked",0xe7c4},
+{"braces",0xe36a},
+{"brackets",0xe443},
+{"brain",0xe3c6},
+{"brain-circuit",0xe3c7},
+{"brain-cog",0xe3c8},
+{"brain-off",0xe7b4},
+{"brick-wall",0xe581},
+{"brick-wall-fire",0xe653},
+{"brick-wall-shield",0xe690},
+{"bridge",0xe74f},
+{"briefcase",0xe062},
+{"briefcase-business",0xe5d5},
+{"briefcase-conveyor-belt",0xe62b},
+{"briefcase-medical",0xe5d6},
+{"briefcase-plus",0xe787},
+{"bring-to-front",0xe4ef},
+{"broccoli",0xe6f5},
+{"broom",0xe730},
+{"broom-sparkles",0xe72f},
+{"brush",0xe1d3},
+{"brush-cleaning",0xe666},
+{"bubbles",0xe654},
+{"bug",0xe20c},
+{"bug-off",0xe50d},
+{"bug-play",0xe50e},
+{"building",0xe1cc},
+{"building-2",0xe290},
+{"building-complex",0xe290},
+{"building-complex-plus",0xe76b},
+{"bus",0xe1d4},
+{"bus-front",0xe4fb},
+{"cable",0xe4e3},
+{"cable-car",0xe4fc},
+{"cake",0xe344},
+{"cake-slice",0xe4b9},
+{"calculator",0xe1bc},
+{"calendar",0xe063},
+{"calendar-1",0xe630},
+{"calendar-arrow-down",0xe5fe},
+{"calendar-arrow-left",0xe7c5},
+{"calendar-arrow-right",0xe7c6},
+{"calendar-arrow-up",0xe5ff},
+{"calendar-check",0xe2b7},
+{"calendar-check-2",0xe2b8},
+{"calendar-chevrons-left",0xe7a7},
+{"calendar-chevrons-right",0xe76c},
+{"calendar-clock",0xe304},
+{"calendar-cog",0xe5ed},
+{"calendar-days",0xe2b9},
+{"calendar-fold",0xe5b4},
+{"calendar-heart",0xe305},
+{"calendar-minus",0xe2ba},
+{"calendar-minus-2",0xe5b5},
+{"calendar-off",0xe2bb},
+{"calendar-plus",0xe2bc},
+{"calendar-plus-2",0xe5b6},
+{"calendar-range",0xe2bd},
+{"calendar-search",0xe306},
+{"calendar-sync",0xe636},
+{"calendar-x",0xe2be},
+{"calendar-x-2",0xe2bf},
+{"calendars",0xe6a7},
+{"camera",0xe064},
+{"camera-off",0xe065},
+{"can",0xe750},
+{"can-soda",0xe755},
+{"candlestick-chart",0xe4a8},
+{"candy",0xe391},
+{"candy-cane",0xe4ba},
+{"candy-off",0xe392},
+{"cannabis",0xe5d4},
+{"cannabis-off",0xe6e0},
+{"cap",0xe854},
+{"captions",0xe3a4},
+{"captions-off",0xe5c1},
+{"car",0xe1d5},
+{"car-battery",0xe735},
+{"car-front",0xe4fd},
+{"car-taxi-front",0xe4fe},
+{"caravan",0xe539},
+{"card-sim",0xe671},
+{"carets-from-axis-dashed-horizontal",0xe85f},
+{"carets-from-axis-dashed-vertical",0xe860},
+{"carets-from-axis-horizontal",0xe861},
+{"carets-from-axis-vertical",0xe862},
+{"carets-to-axis-dashed-horizontal",0xe35e},
+{"carets-to-axis-dashed-vertical",0xe360},
+{"carets-to-axis-horizontal",0xe863},
+{"carets-to-axis-vertical",0xe864},
+{"carrot",0xe25a},
+{"carton",0xe767},
+{"carton-off",0xe766},
+{"case-lower",0xe3d8},
+{"case-sensitive",0xe3d9},
+{"case-upper",0xe3da},
+{"cassette-tape",0xe4ca},
+{"cast",0xe066},
+{"castle",0xe3e0},
+{"cat",0xe38c},
+{"cctv",0xe57d},
+{"cctv-off",0xe6d8},
+{"certificate",0xe7b1},
+{"chart-area",0xe4d3},
+{"chart-bar",0xe2a2},
+{"chart-bar-big",0xe4a7},
+{"chart-bar-decreasing",0xe607},
+{"chart-bar-increasing",0xe608},
+{"chart-bar-stacked",0xe609},
+{"chart-bell-curve",0xe81e},
+{"chart-candlestick",0xe4a8},
+{"chart-column",0xe2a3},
+{"chart-column-big",0xe4a9},
+{"chart-column-decreasing",0xe067},
+{"chart-column-increasing",0xe2a4},
+{"chart-column-stacked",0xe60a},
+{"chart-gantt",0xe624},
+{"chart-line",0xe2a5},
+{"chart-network",0xe60b},
+{"chart-no-axes-column",0xe068},
+{"chart-no-axes-column-decreasing",0xe069},
+{"chart-no-axes-column-increasing",0xe06a},
+{"chart-no-axes-combined",0xe60c},
+{"chart-no-axes-gantt",0xe4c4},
+{"chart-pie",0xe06b},
+{"chart-quadrant",0xe7c7},
+{"chart-radar",0xe7c8},
+{"chart-scatter",0xe48a},
+{"chart-spline",0xe60d},
+{"check",0xe06c},
+{"check-check",0xe38e},
+{"check-circle",0xe07c},
+{"check-circle-2",0xe226},
+{"check-line",0xe66b},
+{"check-square",0xe16a},
+{"check-square-2",0xe559},
+{"cheese",0xe83d},
+{"chef-hat",0xe2ac},
+{"cherry",0xe350},
+{"chess-bishop",0xe6a0},
+{"chess-king",0xe6a1},
+{"chess-knight",0xe6a2},
+{"chess-pawn",0xe6a3},
+{"chess-queen",0xe6a4},
+{"chess-rook",0xe6a5},
+{"chevron-down",0xe06d},
+{"chevron-down-circle",0xe4dd},
+{"chevron-down-square",0xe3cf},
+{"chevron-first",0xe243},
+{"chevron-last",0xe244},
+{"chevron-left",0xe06e},
+{"chevron-left-circle",0xe4de},
+{"chevron-left-square",0xe3d0},
+{"chevron-right",0xe06f},
+{"chevron-right-circle",0xe4df},
+{"chevron-right-square",0xe3d1},
+{"chevron-up",0xe070},
+{"chevron-up-circle",0xe4e0},
+{"chevron-up-square",0xe3d2},
+{"chevrons-down",0xe071},
+{"chevrons-down-up",0xe228},
+{"chevrons-from-axis-dashed-horizontal",0xe865},
+{"chevrons-from-axis-dashed-vertical",0xe866},
+{"chevrons-from-axis-horizontal",0xe867},
+{"chevrons-from-axis-vertical",0xe868},
+{"chevrons-left",0xe072},
+{"chevrons-left-right",0xe293},
+{"chevrons-left-right-ellipsis",0xe61f},
+{"chevrons-right",0xe073},
+{"chevrons-right-left",0xe294},
+{"chevrons-to-axis-dashed-horizontal",0xe869},
+{"chevrons-to-axis-dashed-vertical",0xe86a},
+{"chevrons-to-axis-horizontal",0xe86b},
+{"chevrons-to-axis-vertical",0xe86c},
+{"chevrons-up",0xe074},
+{"chevrons-up-down",0xe211},
+{"chocolate-bar",0xe87c},
+{"church",0xe3e1},
+{"cigarette",0xe2c6},
+{"cigarette-off",0xe2c7},
+{"cinema",0xe86d},
+{"circle",0xe076},
+{"circle-alert",0xe077},
+{"circle-arrow-down",0xe078},
+{"circle-arrow-down-left-exit",0xe3f7},
+{"circle-arrow-down-right-exit",0xe3f8},
+{"circle-arrow-left",0xe079},
+{"circle-arrow-out-down-left",0xe3f7},
+{"circle-arrow-out-down-right",0xe3f8},
+{"circle-arrow-out-up-left",0xe3f9},
+{"circle-arrow-out-up-right",0xe3fa},
+{"circle-arrow-right",0xe07a},
+{"circle-arrow-up",0xe07b},
+{"circle-arrow-up-left-exit",0xe3f9},
+{"circle-arrow-up-right-exit",0xe3fa},
+{"circle-bounce",0xe86e},
+{"circle-check",0xe226},
+{"circle-check-big",0xe07c},
+{"circle-chevron-down",0xe4dd},
+{"circle-chevron-left",0xe4de},
+{"circle-chevron-right",0xe4df},
+{"circle-chevron-up",0xe4e0},
+{"circle-chevrons-down",0xe7ba},
+{"circle-chevrons-left",0xe7bb},
+{"circle-chevrons-right",0xe7bc},
+{"circle-chevrons-up",0xe7bd},
+{"circle-dashed",0xe4b0},
+{"circle-dashed-check",0xe75e},
+{"circle-divide",0xe07d},
+{"circle-dollar-sign",0xe47d},
+{"circle-dot",0xe345},
+{"circle-dot-dashed",0xe4b1},
+{"circle-ellipsis",0xe346},
+{"circle-equal",0xe400},
+{"circle-euro",0xe71f},
+{"circle-exclamation-point",0xe077},
+{"circle-fading-arrow-up",0xe618},
+{"circle-fading-check",0xe834},
+{"circle-fading-play",0xe7a8},
+{"circle-fading-plus",0xe5bc},
+{"circle-gauge",0xe4e1},
+{"circle-help",0xe082},
+{"circle-letter-a",0xe7d3},
+{"circle-letter-b",0xe7d4},
+{"circle-letter-c",0xe7d5},
+{"circle-letter-d",0xe7d6},
+{"circle-letter-e",0xe7d7},
+{"circle-letter-f",0xe7d8},
+{"circle-letter-g",0xe7d9},
+{"circle-letter-h",0xe7da},
+{"circle-letter-i",0xe7db},
+{"circle-letter-j",0xe7dc},
+{"circle-letter-k",0xe7dd},
+{"circle-letter-l",0xe7de},
+{"circle-letter-m",0xe7df},
+{"circle-letter-n",0xe7e0},
+{"circle-letter-o",0xe7e1},
+{"circle-letter-p",0xe3c9},
+{"circle-letter-p-off",0xe3ca},
+{"circle-letter-q",0xe7e2},
+{"circle-letter-r",0xe7e3},
+{"circle-letter-s",0xe7e4},
+{"circle-letter-t",0xe7e5},
+{"circle-letter-u",0xe7e6},
+{"circle-letter-v",0xe7e7},
+{"circle-letter-w",0xe7e8},
+{"circle-letter-x",0xe7e9},
+{"circle-letter-y",0xe7ea},
+{"circle-letter-z",0xe7eb},
+{"circle-minus",0xe07e},
+{"circle-off",0xe401},
+{"circle-parking",0xe3c9},
+{"circle-parking-off",0xe3ca},
+{"circle-pause",0xe07f},
+{"circle-percent",0xe51a},
+{"circle-person-arms-spread",0xe86f},
+{"circle-pile",0xe6e1},
+{"circle-play",0xe080},
+{"circle-plus",0xe081},
+{"circle-pound-sterling",0xe66d},
+{"circle-power",0xe550},
+{"circle-question-mark",0xe082},
+{"circle-slash",0xe402},
+{"circle-slash-2",0xe213},
+{"circle-slashed",0xe213},
+{"circle-small",0xe640},
+{"circle-star",0xe68d},
+{"circle-stop",0xe083},
+{"circle-user",0xe461},
+{"circle-user-round",0xe462},
+{"circle-x",0xe084},
+{"circuit-board",0xe403},
+{"citrus",0xe375},
+{"clapperboard",0xe29b},
+{"clef-alto",0xe779},
+{"clef-bass",0xe77a},
+{"clef-treble",0xe77b},
+{"clipboard",0xe085},
+{"clipboard-check",0xe219},
+{"clipboard-clock",0xe688},
+{"clipboard-copy",0xe225},
+{"clipboard-edit",0xe307},
+{"clipboard-list",0xe086},
+{"clipboard-minus",0xe5be},
+{"clipboard-paste",0xe3e8},
+{"clipboard-pen",0xe307},
+{"clipboard-pen-line",0xe308},
+{"clipboard-plus",0xe5bf},
+{"clipboard-signature",0xe308},
+{"clipboard-type",0xe309},
+{"clipboard-x",0xe222},
+{"clock",0xe087},
+{"clock-1",0xe24b},
+{"clock-10",0xe24c},
+{"clock-11",0xe24d},
+{"clock-12",0xe24e},
+{"clock-2",0xe24f},
+{"clock-3",0xe250},
+{"clock-4",0xe251},
+{"clock-5",0xe252},
+{"clock-6",0xe253},
+{"clock-7",0xe254},
+{"clock-8",0xe255},
+{"clock-9",0xe256},
+{"clock-alert",0xe62a},
+{"clock-arrow-down",0xe600},
+{"clock-arrow-left",0xe70d},
+{"clock-arrow-right",0xe70e},
+{"clock-arrow-up",0xe601},
+{"clock-check",0xe69e},
+{"clock-exclamation-point",0xe62a},
+{"clock-fading",0xe64a},
+{"clock-plus",0xe667},
+{"closed-caption",0xe68a},
+{"cloud",0xe088},
+{"cloud-alert",0xe633},
+{"cloud-backup",0xe6e2},
+{"cloud-check",0xe66e},
+{"cloud-cog",0xe30a},
+{"cloud-download",0xe089},
+{"cloud-drizzle",0xe08a},
+{"cloud-exclamation-point",0xe633},
+{"cloud-fog",0xe214},
+{"cloud-hail",0xe08b},
+{"cloud-lightning",0xe08c},
+{"cloud-moon",0xe215},
+{"cloud-moon-rain",0xe2fa},
+{"cloud-off",0xe08d},
+{"cloud-rain",0xe08e},
+{"cloud-rain-wind",0xe08f},
+{"cloud-snow",0xe090},
+{"cloud-sun",0xe216},
+{"cloud-sun-rain",0xe2fb},
+{"cloud-sync",0xe6e3},
+{"cloud-upload",0xe091},
+{"cloudy",0xe217},
+{"clover",0xe092},
+{"club",0xe496},
+{"code",0xe093},
+{"code-2",0xe206},
+{"code-square",0xe16b},
+{"code-xml",0xe206},
+{"coffee",0xe096},
+{"cog",0xe30b},
+{"coins",0xe097},
+{"columns",0xe098},
+{"columns-2",0xe098},
+{"columns-3",0xe099},
+{"columns-3-cog",0xe661},
+{"columns-4",0xe589},
+{"columns-settings",0xe661},
+{"combine",0xe44c},
+{"command",0xe09a},
+{"compass",0xe09b},
+{"component",0xe2ad},
+{"computer",0xe4e4},
+{"concierge-bell",0xe378},
+{"cone",0xe523},
+{"construction",0xe3b4},
+{"contact",0xe09c},
+{"contact-2",0xe463},
+{"contact-round",0xe463},
+{"container",0xe4d5},
+{"contrast",0xe09d},
+{"cookie",0xe26b},
+{"cooking-pot",0xe584},
+{"copy",0xe09e},
+{"copy-check",0xe3fb},
+{"copy-minus",0xe3fc},
+{"copy-plus",0xe3fd},
+{"copy-slash",0xe3fe},
+{"copy-x",0xe3ff},
+{"copyleft",0xe09f},
+{"copyright",0xe0a0},
+{"corner-down-left",0xe0a1},
+{"corner-down-right",0xe0a2},
+{"corner-left-down",0xe0a3},
+{"corner-left-up",0xe0a4},
+{"corner-right-down",0xe0a5},
+{"corner-right-up",0xe0a6},
+{"corner-up-left",0xe0a7},
+{"corner-up-right",0xe0a8},
+{"cpu",0xe0a9},
+{"cpu-ai",0xe7a9},
+{"creative-commons",0xe3b2},
+{"credit-card",0xe0aa},
+{"credit-card-check",0xe743},
+{"credit-card-minus",0xe744},
+{"credit-card-plus",0xe74b},
+{"credit-card-reader",0xe756},
+{"credit-card-x",0xe745},
+{"croissant",0xe2ae},
+{"crop",0xe0ab},
+{"cross",0xe1e5},
+{"crosshair",0xe0ac},
+{"crown",0xe1d6},
+{"cuboid",0xe524},
+{"cup-soda",0xe2d1},
+{"cupcake",0xe77d},
+{"curly-braces",0xe36a},
+{"currency",0xe230},
+{"cylinder",0xe525},
+{"dam",0xe606},
+{"database",0xe0ad},
+{"database-arrow-down",0xe716},
+{"database-arrow-up",0xe717},
+{"database-backup",0xe3ab},
+{"database-check",0xe718},
+{"database-cog",0xe7c9},
+{"database-minus",0xe719},
+{"database-plus",0xe71a},
+{"database-search",0xe6b1},
+{"database-x",0xe71b},
+{"database-zap",0xe50b},
+{"decimals-arrow-left",0xe65c},
+{"decimals-arrow-right",0xe65d},
+{"delete",0xe0ae},
+{"dessert",0xe4bb},
+{"diagram-flow-horizontal",0xe82f},
+{"diagram-flow-vertical",0xe830},
+{"diagram-sankey",0xe87d},
+{"diameter",0xe526},
+{"diamond",0xe2d2},
+{"diamond-minus",0xe5e1},
+{"diamond-percent",0xe51b},
+{"diamond-plus",0xe5e2},
+{"dice-1",0xe287},
+{"dice-2",0xe288},
+{"dice-3",0xe289},
+{"dice-4",0xe28a},
+{"dice-5",0xe28b},
+{"dice-6",0xe28c},
+{"dices",0xe2c5},
+{"diff",0xe30c},
+{"disc",0xe0af},
+{"disc-2",0xe3f6},
+{"disc-3",0xe494},
+{"disc-album",0xe55c},
+{"divide",0xe0b0},
+{"divide-circle",0xe07d},
+{"divide-square",0xe16d},
+{"dna",0xe393},
+{"dna-off",0xe394},
+{"dock",0xe5d3},
+{"dog",0xe38d},
+{"doghouse",0xe870},
+{"dollar-sign",0xe0b1},
+{"dome",0xe75f},
+{"donut",0xe4bc},
+{"door-closed",0xe3d5},
+{"door-closed-cog",0xe792},
+{"door-closed-locked",0xe664},
+{"door-closed-package",0xe77e},
+{"door-open",0xe3d6},
+{"door-stairwell",0xe757},
+{"dot",0xe44f},
+{"dot-square",0xe16e},
+{"download",0xe0b2},
+{"download-cloud",0xe089},
+{"drafting-compass",0xe527},
+{"drama",0xe521},
+{"drill",0xe58d},
+{"drone",0xe676},
+{"droplet",0xe0b4},
+{"droplet-off",0xe638},
+{"droplets",0xe0b5},
+{"drum",0xe55d},
+{"drumstick",0xe25b},
+{"dumbbell",0xe3a1},
+{"ear",0xe382},
+{"ear-off",0xe383},
+{"earbuds",0xe7cb},
+{"earbuds-off",0xe7ca},
+{"earth",0xe1f3},
+{"earth-lock",0xe5cc},
+{"eclipse",0xe59d},
+{"edit",0xe172},
+{"edit-2",0xe12f},
+{"edit-3",0xe130},
+{"egg",0xe25d},
+{"egg-fried",0xe351},
+{"egg-off",0xe395},
+{"eighth-note",0xe34a},
+{"eighth-notes",0xe122},
+{"eject",0xe733},
+{"ellipse",0xe6b2},
+{"ellipsis",0xe0b6},
+{"ellipsis-vertical",0xe0b7},
+{"emirati-dirham",0xe7c0},
+{"engine",0xe758},
+{"equal",0xe1bd},
+{"equal-approximately",0xe634},
+{"equal-approximately-not",0xe760},
+{"equal-not",0xe1be},
+{"equal-square",0xe16f},
+{"eraser",0xe28f},
+{"ethernet-port",0xe620},
+{"euro",0xe0b8},
+{"ev-charger",0xe697},
+{"exclamation-mark",0xe84f},
+{"expand",0xe21a},
+{"external-link",0xe0b9},
+{"eye",0xe0ba},
+{"eye-closed",0xe62e},
+{"eye-dashed",0xe701},
+{"eye-off",0xe0bb},
+{"face-angry",0xe2fc},
+{"face-expressionless",0xe2fd},
+{"face-grinning",0xe300},
+{"face-neutral",0xe114},
+{"face-slightly-frowning",0xe0db},
+{"face-slightly-smiling",0xe164},
+{"face-slightly-smiling-plus",0xe301},
+{"factory",0xe29f},
+{"fan",0xe379},
+{"fast-forward",0xe0bd},
+{"faucet",0xe77f},
+{"feather",0xe0be},
+{"fence",0xe582},
+{"ferris-wheel",0xe47f},
+{"file",0xe0c0},
+{"file-archive",0xe30d},
+{"file-audio",0xe31a},
+{"file-audio-2",0xe31a},
+{"file-axis-3-d",0xe30e},
+{"file-axis-3d",0xe30e},
+{"file-badge",0xe30f},
+{"file-badge-2",0xe30f},
+{"file-bar-chart",0xe312},
+{"file-bar-chart-2",0xe311},
+{"file-box",0xe310},
+{"file-braces",0xe36b},
+{"file-braces-corner",0xe36c},
+{"file-chart-column",0xe311},
+{"file-chart-column-increasing",0xe312},
+{"file-chart-line",0xe313},
+{"file-chart-pie",0xe314},
+{"file-check",0xe0c1},
+{"file-check-2",0xe0c2},
+{"file-check-corner",0xe0c2},
+{"file-clock",0xe315},
+{"file-code",0xe0c3},
+{"file-code-2",0xe45e},
+{"file-code-corner",0xe45e},
+{"file-cog",0xe316},
+{"file-cog-2",0xe316},
+{"file-database",0xe81f},
+{"file-diff",0xe317},
+{"file-digit",0xe0c4},
+{"file-down",0xe318},
+{"file-edit",0xe31f},
+{"file-exclamation-point",0xe319},
+{"file-headphone",0xe31a},
+{"file-heart",0xe31b},
+{"file-image",0xe31c},
+{"file-input",0xe0c5},
+{"file-json",0xe36b},
+{"file-json-2",0xe36c},
+{"file-key",0xe31d},
+{"file-key-2",0xe31d},
+{"file-line-chart",0xe313},
+{"file-lock",0xe31e},
+{"file-lock-2",0xe31e},
+{"file-minus",0xe0c6},
+{"file-minus-2",0xe0c7},
+{"file-minus-corner",0xe0c7},
+{"file-music",0xe55e},
+{"file-output",0xe0c8},
+{"file-pen",0xe31f},
+{"file-pen-line",0xe320},
+{"file-pie-chart",0xe314},
+{"file-play",0xe321},
+{"file-plus",0xe0c9},
+{"file-plus-2",0xe0ca},
+{"file-plus-corner",0xe0ca},
+{"file-question",0xe322},
+{"file-question-mark",0xe322},
+{"file-scan",0xe323},
+{"file-search",0xe0cb},
+{"file-search-2",0xe324},
+{"file-search-corner",0xe324},
+{"file-signal",0xe325},
+{"file-signature",0xe320},
+{"file-sliders",0xe5a0},
+{"file-spreadsheet",0xe326},
+{"file-stack",0xe4a1},
+{"file-symlink",0xe327},
+{"file-terminal",0xe328},
+{"file-text",0xe0cc},
+{"file-type",0xe329},
+{"file-type-2",0xe36d},
+{"file-type-corner",0xe36d},
+{"file-up",0xe32a},
+{"file-user",0xe62d},
+{"file-video",0xe321},
+{"file-video-2",0xe32b},
+{"file-video-camera",0xe32b},
+{"file-volume",0xe32c},
+{"file-volume-2",0xe325},
+{"file-warning",0xe319},
+{"file-x",0xe0cd},
+{"file-x-2",0xe0ce},
+{"file-x-corner",0xe0ce},
+{"files",0xe0cf},
+{"film",0xe0d0},
+{"filter",0xe0dc},
+{"filter-x",0xe3b5},
+{"fingerprint",0xe2cb},
+{"fingerprint-pattern",0xe2cb},
+{"fire-extinguisher",0xe57e},
+{"fish",0xe3a6},
+{"fish-off",0xe3b0},
+{"fish-symbol",0xe4f4},
+{"fishing-hook",0xe6e4},
+{"fishing-rod",0xe6b3},
+{"flag",0xe0d1},
+{"flag-off",0xe292},
+{"flag-triangle-left",0xe237},
+{"flag-triangle-right",0xe238},
+{"flame",0xe0d2},
+{"flame-kindling",0xe53a},
+{"flashlight",0xe0d3},
+{"flashlight-off",0xe0d4},
+{"flask-conical",0xe0d5},
+{"flask-conical-off",0xe396},
+{"flask-round",0xe0d6},
+{"flip-horizontal",0xe35d},
+{"flip-horizontal-2",0xe35e},
+{"flip-vertical",0xe35f},
+{"flip-vertical-2",0xe360},
+{"flower",0xe2d3},
+{"flower-2",0xe2d4},
+{"focus",0xe29e},
+{"fold-horizontal",0xe43b},
+{"fold-vertical",0xe43c},
+{"folder",0xe0d7},
+{"folder-archive",0xe32d},
+{"folder-bookmark",0xe6f1},
+{"folder-check",0xe32e},
+{"folder-clock",0xe32f},
+{"folder-closed",0xe330},
+{"folder-code",0xe5fb},
+{"folder-cog",0xe331},
+{"folder-cog-2",0xe331},
+{"folder-dot",0xe4c5},
+{"folder-down",0xe332},
+{"folder-edit",0xe338},
+{"folder-git",0xe409},
+{"folder-git-2",0xe40a},
+{"folder-heart",0xe333},
+{"folder-input",0xe334},
+{"folder-kanban",0xe4c6},
+{"folder-key",0xe335},
+{"folder-lock",0xe336},
+{"folder-minus",0xe0d8},
+{"folder-network",0xe87e},
+{"folder-open",0xe247},
+{"folder-open-dot",0xe4c7},
+{"folder-output",0xe337},
+{"folder-pen",0xe338},
+{"folder-plus",0xe0d9},
+{"folder-plus-corner",0xe87f},
+{"folder-root",0xe4c8},
+{"folder-search",0xe339},
+{"folder-search-2",0xe33a},
+{"folder-symlink",0xe33b},
+{"folder-sync",0xe4c9},
+{"folder-tree",0xe33c},
+{"folder-up",0xe33d},
+{"folder-user",0xe7aa},
+{"folder-users",0xe7ab},
+{"folder-x",0xe33e},
+{"folders",0xe33f},
+{"footprints",0xe3b9},
+{"fork-knife",0xe2f6},
+{"fork-knife-crossed",0xe2f7},
+{"forklift",0xe3c1},
+{"form",0xe6a8},
+{"form-input",0xe21f},
+{"forward",0xe229},
+{"frame",0xe291},
+{"frown",0xe0db},
+{"fuel",0xe2af},
+{"fullscreen",0xe534},
+{"function-square",0xe22d},
+{"funnel",0xe0dc},
+{"funnel-plus",0xe0dd},
+{"funnel-x",0xe3b5},
+{"galaxy",0xe73f},
+{"gallery-horizontal",0xe4ce},
+{"gallery-horizontal-end",0xe4cf},
+{"gallery-thumbnails",0xe4d0},
+{"gallery-vertical",0xe4d1},
+{"gallery-vertical-end",0xe4d2},
+{"gamepad",0xe0de},
+{"gamepad-2",0xe0df},
+{"gamepad-directional",0xe69b},
+{"gantt-chart",0xe4c4},
+{"gantt-chart-square",0xe169},
+{"gap-horizontal",0xe761},
+{"gap-vertical",0xe762},
+{"gauge",0xe1bf},
+{"gauge-circle",0xe4e1},
+{"gavel",0xe0e0},
+{"gem",0xe242},
+{"georgian-lari",0xe678},
+{"germ",0xe75a},
+{"germ-off",0xe759},
+{"ghost",0xe20e},
+{"gift",0xe0e1},
+{"git-branch",0xe0e2},
+{"git-branch-minus",0xe69c},
+{"git-branch-plus",0xe1f4},
+{"git-commit",0xe0e3},
+{"git-commit-horizontal",0xe0e3},
+{"git-commit-vertical",0xe552},
+{"git-compare",0xe359},
+{"git-compare-arrows",0xe553},
+{"git-fork",0xe28d},
+{"git-graph",0xe554},
+{"git-merge",0xe0e4},
+{"git-merge-conflict",0xe6b4},
+{"git-pull-request",0xe0e5},
+{"git-pull-request-arrow",0xe555},
+{"git-pull-request-closed",0xe35a},
+{"git-pull-request-create",0xe556},
+{"git-pull-request-create-arrow",0xe557},
+{"git-pull-request-draft",0xe35b},
+{"glass-water",0xe2d5},
+{"glasses",0xe20d},
+{"globe",0xe0e8},
+{"globe-2",0xe1f3},
+{"globe-ban",0xe831},
+{"globe-check",0xe6fc},
+{"globe-code",0xe76d},
+{"globe-lock",0xe5cd},
+{"globe-off",0xe6b5},
+{"globe-plus",0xe832},
+{"globe-x",0xe6b6},
+{"goal",0xe4a5},
+{"gpu",0xe66a},
+{"grab",0xe1e6},
+{"graduation-cap",0xe234},
+{"grape",0xe352},
+{"graph-hub",0xe7b5},
+{"graph-ring",0xe855},
+{"graph-star",0xe7ac},
+{"grid",0xe0e9},
+{"grid-2-x-2",0xe4ff},
+{"grid-2-x-2-check",0xe5e4},
+{"grid-2-x-2-plus",0xe628},
+{"grid-2-x-2-x",0xe5e5},
+{"grid-2x2",0xe4ff},
+{"grid-2x2-check",0xe5e4},
+{"grid-2x2-plus",0xe628},
+{"grid-2x2-x",0xe5e5},
+{"grid-3-x-2",0xe66f},
+{"grid-3-x-3",0xe0e9},
+{"grid-3-x-3-off",0xe838},
+{"grid-3x2",0xe66f},
+{"grid-3x3",0xe0e9},
+{"grid-3x3-off",0xe838},
+{"grip",0xe3b1},
+{"grip-horizontal",0xe0ea},
+{"grip-vertical",0xe0eb},
+{"groceries",0xe799},
+{"group",0xe464},
+{"guitar",0xe55f},
+{"guitar-electric",0xe7ad},
+{"half-note",0xe34b},
+{"ham",0xe5d7},
+{"hamburger",0xe665},
+{"hammer",0xe0ec},
+{"hand",0xe1d7},
+{"hand-coins",0xe5b8},
+{"hand-fist",0xe68b},
+{"hand-grab",0xe1e6},
+{"hand-heart",0xe5b9},
+{"hand-helping",0xe3b8},
+{"hand-metal",0xe22c},
+{"hand-platter",0xe5ba},
+{"hand-truck",0xe871},
+{"handbag",0xe689},
+{"handle-bottom-right",0xe79d},
+{"handshake",0xe5c0},
+{"hard-drive",0xe0ed},
+{"hard-drive-download",0xe4e5},
+{"hard-drive-upload",0xe4e6},
+{"hard-hat",0xe0ee},
+{"hash",0xe0ef},
+{"hat-glasses",0xe683},
+{"haze",0xe0f0},
+{"hd",0xe6e5},
+{"hdmi-port",0xe4e7},
+{"heading",0xe384},
+{"heading-1",0xe385},
+{"heading-2",0xe386},
+{"heading-3",0xe387},
+{"heading-4",0xe388},
+{"heading-5",0xe389},
+{"heading-6",0xe38a},
+{"headphone-off",0xe629},
+{"headphones",0xe0f1},
+{"headset",0xe5bd},
+{"heart",0xe0f2},
+{"heart-crack",0xe2d6},
+{"heart-handshake",0xe2d7},
+{"heart-minus",0xe651},
+{"heart-off",0xe295},
+{"heart-plus",0xe652},
+{"heart-pulse",0xe36e},
+{"heart-x",0xe6ed},
+{"heater",0xe58e},
+{"helicopter",0xe69d},
+{"help-circle",0xe082},
+{"helping-hand",0xe3b8},
+{"hexagon",0xe0f3},
+{"highlighter",0xe0f4},
+{"hiking-stick",0xe79a},
+{"history",0xe1f5},
+{"hockey-stick",0xe7c1},
+{"home",0xe0f5},
+{"hop",0xe397},
+{"hop-off",0xe398},
+{"hospital",0xe5d8},
+{"hot-air-balloon",0xe7c2},
+{"hotel",0xe3e2},
+{"hourglass",0xe296},
+{"hourglass-cog",0xe76e},
+{"house",0xe0f5},
+{"house-arrow-left",0xe872},
+{"house-arrow-right",0xe873},
+{"house-cog",0xe788},
+{"house-heart",0xe695},
+{"house-plug",0xe5f0},
+{"house-plus",0xe5f1},
+{"house-wifi",0xe63c},
+{"houses",0xe76f},
+{"ice-cream",0xe353},
+{"ice-cream-2",0xe3a7},
+{"ice-cream-bowl",0xe3a7},
+{"ice-cream-cone",0xe353},
+{"id-card",0xe617},
+{"id-card-lanyard",0xe670},
+{"image",0xe0f6},
+{"image-down",0xe53c},
+{"image-minus",0xe1f6},
+{"image-off",0xe1c0},
+{"image-play",0xe5df},
+{"image-plus",0xe1f7},
+{"image-up",0xe5cb},
+{"image-upscale",0xe637},
+{"images",0xe5c4},
+{"import",0xe22f},
+{"inbox",0xe0f7},
+{"indent",0xe108},
+{"indent-decrease",0xe107},
+{"indent-increase",0xe108},
+{"indian-rupee",0xe0f8},
+{"infinity",0xe1e7},
+{"info",0xe0f9},
+{"inspect",0xe202},
+{"inspection-panel",0xe583},
+{"italic",0xe0fb},
+{"iteration-ccw",0xe423},
+{"iteration-cw",0xe424},
+{"iv-bag",0xe770},
+{"jacket",0xe879},
+{"japanese-yen",0xe0fc},
+{"joystick",0xe355},
+{"kanban",0xe4dc},
+{"kanban-square",0xe170},
+{"kanban-square-dashed",0xe16c},
+{"kayak",0xe68f},
+{"kazakh-tenge",0xe793},
+{"key",0xe0fd},
+{"key-round",0xe4a3},
+{"key-square",0xe4a4},
+{"keyboard",0xe284},
+{"keyboard-music",0xe560},
+{"keyboard-off",0xe5de},
+{"lambda",0xe780},
+{"lamp",0xe2d8},
+{"lamp-ceiling",0xe2d9},
+{"lamp-desk",0xe2da},
+{"lamp-floor",0xe2db},
+{"lamp-wall-down",0xe2dc},
+{"lamp-wall-up",0xe2dd},
+{"land-plot",0xe528},
+{"landmark",0xe23a},
+{"languages",0xe0fe},
+{"laptop",0xe1cd},
+{"laptop-2",0xe1d8},
+{"laptop-minimal",0xe1d8},
+{"laptop-minimal-check",0xe632},
+{"laser",0xe7cc},
+{"lasso",0xe1ce},
+{"lasso-select",0xe1cf},
+{"laugh",0xe300},
+{"layer-arrow-down",0xe72a},
+{"layer-arrow-up",0xe72b},
+{"layers",0xe529},
+{"layers-2",0xe52a},
+{"layers-3",0xe529},
+{"layers-arrow-down",0xe72c},
+{"layers-arrow-up",0xe72d},
+{"layers-minus",0xe6ee},
+{"layers-plus",0xe6e6},
+{"layout",0xe12c},
+{"layout-arrow-down",0xe771},
+{"layout-arrow-right",0xe772},
+{"layout-dashboard",0xe1c1},
+{"layout-freeform",0xe723},
+{"layout-grid",0xe0ff},
+{"layout-grid-circles",0xe790},
+{"layout-grid-plus",0xe856},
+{"layout-list",0xe1d9},
+{"layout-panel-left",0xe470},
+{"layout-panel-top",0xe471},
+{"layout-template",0xe207},
+{"leaf",0xe2de},
+{"leafy-green",0xe46f},
+{"lectern",0xe5e9},
+{"lens",0xe79c},
+{"lens-concave",0xe6b7},
+{"lens-convex",0xe6b8},
+{"letter-a",0xe7ec},
+{"letter-b",0xe05d},
+{"letter-c",0xe7ed},
+{"letter-d",0xe7ee},
+{"letter-e",0xe7ef},
+{"letter-f",0xe7f0},
+{"letter-g",0xe7f1},
+{"letter-h",0xe384},
+{"letter-i",0xe7f2},
+{"letter-j",0xe7f3},
+{"letter-k",0xe7f4},
+{"letter-l",0xe7f5},
+{"letter-m",0xe7f6},
+{"letter-n",0xe7f7},
+{"letter-o",0xe7f8},
+{"letter-p",0xe7f9},
+{"letter-q",0xe7fa},
+{"letter-r",0xe7fb},
+{"letter-s",0xe7fc},
+{"letter-spacing",0xe7b6},
+{"letter-t",0xe7fd},
+{"letter-text",0xe605},
+{"letter-u",0xe7fe},
+{"letter-v",0xe7ff},
+{"letter-w",0xe800},
+{"letter-x",0xe801},
+{"letter-y",0xe802},
+{"letter-z",0xe803},
+{"letters",0xe78e},
+{"library",0xe100},
+{"library-big",0xe54e},
+{"library-square",0xe54f},
+{"life-buoy",0xe101},
+{"ligature",0xe43a},
+{"lightbulb",0xe1c2},
+{"lightbulb-off",0xe208},
+{"lighthouse",0xe751},
+{"line-chart",0xe2a5},
+{"line-dot-bottom-vertical",0xe789},
+{"line-dot-left-horizontal",0xe78a},
+{"line-dot-right-horizontal",0xe6b9},
+{"line-dot-top-vertical",0xe78b},
+{"line-height",0xe7b7},
+{"line-squiggle",0xe67a},
+{"line-style",0xe6da},
+{"link",0xe102},
+{"link-2",0xe103},
+{"link-2-off",0xe104},
+{"list",0xe106},
+{"list-check",0xe5fa},
+{"list-checks",0xe1d0},
+{"list-chevrons-down-up",0xe694},
+{"list-chevrons-up-down",0xe696},
+{"list-clock",0xe738},
+{"list-collapse",0xe59b},
+{"list-end",0xe2df},
+{"list-filter",0xe460},
+{"list-filter-plus",0xe639},
+{"list-indent-decrease",0xe107},
+{"list-indent-increase",0xe108},
+{"list-minus",0xe23e},
+{"list-music",0xe2e0},
+{"list-ordered",0xe1d1},
+{"list-plus",0xe23f},
+{"list-restart",0xe452},
+{"list-sort-ascending",0xe702},
+{"list-sort-descending",0xe703},
+{"list-start",0xe2e1},
+{"list-todo",0xe4c3},
+{"list-tree",0xe408},
+{"list-video",0xe2e2},
+{"list-x",0xe240},
+{"loader",0xe109},
+{"loader-2",0xe10a},
+{"loader-circle",0xe10a},
+{"loader-pinwheel",0xe5e6},
+{"locate",0xe1da},
+{"locate-fixed",0xe1db},
+{"locate-off",0xe282},
+{"location-edit",0xe655},
+{"lock",0xe10b},
+{"lock-keyhole",0xe531},
+{"lock-keyhole-open",0xe532},
+{"lock-open",0xe10c},
+{"log-in",0xe10d},
+{"log-out",0xe10e},
+{"logs",0xe5f4},
+{"lollipop",0xe4bd},
+{"luggage",0xe2ca},
+{"m-square",0xe503},
+{"magnet",0xe2b5},
+{"mail",0xe10f},
+{"mail-alert",0xe367},
+{"mail-badge",0xe734},
+{"mail-check",0xe361},
+{"mail-clock",0xe73e},
+{"mail-dot",0xe79e},
+{"mail-exclamation-point",0xe367},
+{"mail-minus",0xe362},
+{"mail-open",0xe363},
+{"mail-pen",0xe74e},
+{"mail-plus",0xe364},
+{"mail-question",0xe365},
+{"mail-question-mark",0xe365},
+{"mail-search",0xe366},
+{"mail-warning",0xe367},
+{"mail-x",0xe368},
+{"mailbox",0xe3d4},
+{"mails",0xe369},
+{"mango",0xe833},
+{"map",0xe110},
+{"map-minus",0xe686},
+{"map-pin",0xe111},
+{"map-pin-check",0xe60f},
+{"map-pin-check-inside",0xe610},
+{"map-pin-house",0xe61c},
+{"map-pin-minus",0xe611},
+{"map-pin-minus-inside",0xe612},
+{"map-pin-off",0xe2a6},
+{"map-pin-pen",0xe655},
+{"map-pin-plus",0xe613},
+{"map-pin-plus-inside",0xe614},
+{"map-pin-search",0xe6de},
+{"map-pin-x",0xe615},
+{"map-pin-x-inside",0xe616},
+{"map-pinned",0xe53d},
+{"map-plus",0xe63f},
+{"margin",0xe826},
+{"margin-bottom",0xe820},
+{"margin-horizontal",0xe821},
+{"margin-left",0xe822},
+{"margin-right",0xe823},
+{"margin-top",0xe824},
+{"margin-vertical",0xe825},
+{"mars",0xe641},
+{"mars-stroke",0xe642},
+{"martini",0xe2e3},
+{"maximize",0xe112},
+{"maximize-2",0xe113},
+{"medal",0xe36f},
+{"megaphone",0xe235},
+{"megaphone-off",0xe370},
+{"meh",0xe114},
+{"memory-stick",0xe445},
+{"menu",0xe115},
+{"menu-square",0xe453},
+{"merge",0xe43f},
+{"message-circle",0xe116},
+{"message-circle-alert",0xe56a},
+{"message-circle-check",0xe6ba},
+{"message-circle-code",0xe562},
+{"message-circle-dashed",0xe563},
+{"message-circle-dashed-check",0xe746},
+{"message-circle-exclamation-point",0xe56a},
+{"message-circle-heart",0xe564},
+{"message-circle-more",0xe565},
+{"message-circle-off",0xe566},
+{"message-circle-plus",0xe567},
+{"message-circle-question",0xe568},
+{"message-circle-question-mark",0xe568},
+{"message-circle-reply",0xe569},
+{"message-circle-text",0xe7a4},
+{"message-circle-warning",0xe56a},
+{"message-circle-x",0xe56b},
+{"message-square",0xe117},
+{"message-square-alert",0xe576},
+{"message-square-check",0xe6bb},
+{"message-square-code",0xe56c},
+{"message-square-dashed",0xe40b},
+{"message-square-diff",0xe56d},
+{"message-square-dot",0xe56e},
+{"message-square-exclamation-point",0xe576},
+{"message-square-heart",0xe56f},
+{"message-square-lock",0xe62c},
+{"message-square-more",0xe570},
+{"message-square-off",0xe571},
+{"message-square-plus",0xe40c},
+{"message-square-quote",0xe572},
+{"message-square-reply",0xe573},
+{"message-square-share",0xe574},
+{"message-square-text",0xe575},
+{"message-square-warning",0xe576},
+{"message-square-x",0xe577},
+{"messages-circle",0xe773},
+{"messages-square",0xe40d},
+{"metronome",0xe6bc},
+{"mic",0xe118},
+{"mic-2",0xe349},
+{"mic-audio-lines",0xe724},
+{"mic-off",0xe119},
+{"mic-signal",0xe1fa},
+{"mic-vocal",0xe349},
+{"microchip",0xe61a},
+{"microscope",0xe2e4},
+{"microwave",0xe37a},
+{"midi-port",0xe739},
+{"milestone",0xe298},
+{"milk",0xe399},
+{"milk-off",0xe39a},
+{"minimize",0xe11a},
+{"minimize-2",0xe11b},
+{"minus",0xe11c},
+{"minus-circle",0xe07e},
+{"minus-square",0xe171},
+{"mirror-rectangular",0xe6bd},
+{"mirror-round",0xe6be},
+{"monitor",0xe11d},
+{"monitor-activity",0xe827},
+{"monitor-check",0xe482},
+{"monitor-cloud",0xe699},
+{"monitor-cog",0xe603},
+{"monitor-dot",0xe483},
+{"monitor-down",0xe421},
+{"monitor-off",0xe1dc},
+{"monitor-pause",0xe484},
+{"monitor-pc",0xe77c},
+{"monitor-play",0xe485},
+{"monitor-smartphone",0xe3a2},
+{"monitor-speaker",0xe210},
+{"monitor-stop",0xe486},
+{"monitor-up",0xe422},
+{"monitor-x",0xe487},
+{"moon",0xe11e},
+{"moon-star",0xe410},
+{"mop",0xe73b},
+{"mop-sparkles",0xe73a},
+{"moped",0xe839},
+{"more-horizontal",0xe0b6},
+{"more-vertical",0xe0b7},
+{"mosque",0xe725},
+{"motorbike",0xe698},
+{"mound-shovel",0xe850},
+{"mountain",0xe231},
+{"mountain-snow",0xe232},
+{"mouse",0xe28e},
+{"mouse-left",0xe6bf},
+{"mouse-off",0xe5db},
+{"mouse-pointer",0xe11f},
+{"mouse-pointer-2",0xe1c3},
+{"mouse-pointer-2-off",0xe6a6},
+{"mouse-pointer-ban",0xe5e7},
+{"mouse-pointer-click",0xe120},
+{"mouse-pointer-square-dashed",0xe509},
+{"mouse-right",0xe6c0},
+{"mouth",0xe775},
+{"mouth-off",0xe774},
+{"move",0xe121},
+{"move-3-d",0xe2e5},
+{"move-3d",0xe2e5},
+{"move-diagonal",0xe1c4},
+{"move-diagonal-2",0xe1c5},
+{"move-down",0xe48c},
+{"move-down-left",0xe48d},
+{"move-down-right",0xe48e},
+{"move-horizontal",0xe1c6},
+{"move-left",0xe48f},
+{"move-right",0xe490},
+{"move-up",0xe491},
+{"move-up-left",0xe492},
+{"move-up-right",0xe493},
+{"move-vertical",0xe1c7},
+{"music",0xe122},
+{"music-2",0xe34a},
+{"music-3",0xe34b},
+{"music-4",0xe34c},
+{"navigation",0xe123},
+{"navigation-2",0xe124},
+{"navigation-2-off",0xe2a7},
+{"navigation-off",0xe2a8},
+{"nepali-rupee",0xe781},
+{"network",0xe125},
+{"newspaper",0xe348},
+{"nfc",0xe3c3},
+{"nigerian-naira",0xe874},
+{"non-binary",0xe643},
+{"notebook",0xe595},
+{"notebook-dot",0xe776},
+{"notebook-pen",0xe596},
+{"notebook-tabs",0xe597},
+{"notebook-text",0xe598},
+{"notepad-text",0xe599},
+{"notepad-text-dashed",0xe59a},
+{"numbers",0xe804},
+{"nut",0xe39b},
+{"nut-off",0xe39c},
+{"octagon",0xe126},
+{"octagon-alert",0xe127},
+{"octagon-exclamation-point",0xe127},
+{"octagon-minus",0xe627},
+{"octagon-pause",0xe21b},
+{"octagon-x",0xe128},
+{"omega",0xe619},
+{"opacity",0xe835},
+{"option",0xe1f8},
+{"orbit",0xe3e7},
+{"origami",0xe5e3},
+{"outdent",0xe107},
+{"package",0xe129},
+{"package-2",0xe340},
+{"package-check",0xe266},
+{"package-minus",0xe267},
+{"package-open",0xe2cc},
+{"package-pen",0xe836},
+{"package-plus",0xe268},
+{"package-question-mark",0xe837},
+{"package-search",0xe269},
+{"package-x",0xe26a},
+{"paint-bucket",0xe2e6},
+{"paint-gun",0xe87a},
+{"paint-roller",0xe59e},
+{"paintbrush",0xe2e7},
+{"paintbrush-2",0xe2e8},
+{"paintbrush-vertical",0xe2e8},
+{"palette",0xe1dd},
+{"palmtree",0xe281},
+{"panda",0xe668},
+{"panel-bottom",0xe42c},
+{"panel-bottom-close",0xe42d},
+{"panel-bottom-dashed",0xe42e},
+{"panel-bottom-inactive",0xe42e},
+{"panel-bottom-open",0xe42f},
+{"panel-left",0xe12a},
+{"panel-left-close",0xe21c},
+{"panel-left-dashed",0xe430},
+{"panel-left-inactive",0xe430},
+{"panel-left-open",0xe21d},
+{"panel-left-right-dashed",0xe692},
+{"panel-right",0xe431},
+{"panel-right-close",0xe432},
+{"panel-right-dashed",0xe433},
+{"panel-right-inactive",0xe433},
+{"panel-right-open",0xe434},
+{"panel-top",0xe435},
+{"panel-top-bottom-dashed",0xe693},
+{"panel-top-close",0xe436},
+{"panel-top-dashed",0xe437},
+{"panel-top-inactive",0xe437},
+{"panel-top-open",0xe438},
+{"panels-left-bottom",0xe12b},
+{"panels-left-right",0xe099},
+{"panels-right-bottom",0xe588},
+{"panels-top-bottom",0xe58a},
+{"panels-top-left",0xe12c},
+{"paper-bag",0xe71d},
+{"paperclip",0xe12d},
+{"parasol",0xe6fd},
+{"parentheses",0xe444},
+{"park",0xe777},
+{"parking-circle",0xe3c9},
+{"parking-circle-off",0xe3ca},
+{"parking-meter",0xe500},
+{"parking-square",0xe3cb},
+{"parking-square-off",0xe3cc},
+{"party-popper",0xe343},
+{"pause",0xe12e},
+{"pause-circle",0xe07f},
+{"pause-octagon",0xe21b},
+{"paw-print",0xe4f5},
+{"pc-case",0xe446},
+{"pen",0xe12f},
+{"pen-box",0xe172},
+{"pen-line",0xe130},
+{"pen-off",0xe5ee},
+{"pen-square",0xe172},
+{"pen-tool",0xe131},
+{"pencil",0xe1f9},
+{"pencil-line",0xe4f0},
+{"pencil-off",0xe5ef},
+{"pencil-ruler",0xe4f1},
+{"pencil-sparkles",0xe70f},
+{"pentagon",0xe52b},
+{"percent",0xe132},
+{"percent-circle",0xe51a},
+{"percent-diamond",0xe51b},
+{"percent-square",0xe51c},
+{"perfume-bottle",0xe7ae},
+{"person-standing",0xe21e},
+{"phi",0xe71c},
+{"philippine-peso",0xe604},
+{"phone",0xe133},
+{"phone-call",0xe134},
+{"phone-forwarded",0xe135},
+{"phone-incoming",0xe136},
+{"phone-log",0xe79f},
+{"phone-missed",0xe137},
+{"phone-off",0xe138},
+{"phone-outgoing",0xe139},
+{"pi",0xe472},
+{"pi-square",0xe488},
+{"piano",0xe561},
+{"pickaxe",0xe5c6},
+{"picture-in-picture",0xe3ae},
+{"picture-in-picture-2",0xe3af},
+{"pie-chart",0xe06b},
+{"piggy-bank",0xe13a},
+{"pilcrow",0xe3a3},
+{"pilcrow-left",0xe5dc},
+{"pilcrow-right",0xe5dd},
+{"pilcrow-square",0xe48b},
+{"pill",0xe3bd},
+{"pill-bottle",0xe5ea},
+{"pin",0xe259},
+{"pin-off",0xe2b6},
+{"pipette",0xe13b},
+{"pizza",0xe354},
+{"plane",0xe1de},
+{"plane-landing",0xe3cd},
+{"plane-takeoff",0xe3ce},
+{"plant-pot",0xe778},
+{"play",0xe13c},
+{"play-circle",0xe080},
+{"play-off",0xe6fe},
+{"play-square",0xe481},
+{"playing-card",0xe747},
+{"playing-cards",0xe749},
+{"playing-cards-fan",0xe748},
+{"plug",0xe37f},
+{"plug-2",0xe380},
+{"plug-zap",0xe45c},
+{"plug-zap-2",0xe45c},
+{"plus",0xe13d},
+{"plus-circle",0xe081},
+{"plus-square",0xe173},
+{"pocket-knife",0xe4a0},
+{"podcast",0xe1fa},
+{"podium",0xe704},
+{"pointer",0xe1e8},
+{"pointer-off",0xe57f},
+{"popcorn",0xe4be},
+{"popsicle",0xe4bf},
+{"pound-sterling",0xe13f},
+{"power",0xe140},
+{"power-circle",0xe550},
+{"power-off",0xe209},
+{"power-square",0xe551},
+{"presentation",0xe4ae},
+{"printer",0xe141},
+{"printer-3-d",0xe78f},
+{"printer-3d",0xe78f},
+{"printer-check",0xe5f5},
+{"printer-x",0xe6c1},
+{"projector",0xe4af},
+{"proportions",0xe5cf},
+{"puzzle",0xe29c},
+{"pyramid",0xe52c},
+{"qr-code",0xe1df},
+{"question-mark",0xe851},
+{"quote",0xe239},
+{"rabbit",0xe4f6},
+{"radar",0xe497},
+{"radiation",0xe442},
+{"radical",0xe5c2},
+{"radio",0xe142},
+{"radio-off",0xe6dd},
+{"radio-receiver",0xe1fb},
+{"radio-tower",0xe404},
+{"radius",0xe52d},
+{"rainbow",0xe4c2},
+{"rat",0xe3eb},
+{"ratio",0xe4e8},
+{"receipt",0xe3d3},
+{"receipt-cent",0xe5a5},
+{"receipt-euro",0xe5a6},
+{"receipt-indian-rupee",0xe5a7},
+{"receipt-japanese-yen",0xe5a8},
+{"receipt-pound-sterling",0xe5a9},
+{"receipt-russian-ruble",0xe5aa},
+{"receipt-swiss-franc",0xe5ab},
+{"receipt-text",0xe5ac},
+{"receipt-turkish-lira",0xe67f},
+{"rectangle-circle",0xe673},
+{"rectangle-ellipsis",0xe21f},
+{"rectangle-goggles",0xe656},
+{"rectangle-horizontal",0xe376},
+{"rectangle-landscape-play",0xe880},
+{"rectangle-vertical",0xe377},
+{"recycle",0xe2e9},
+{"redo",0xe143},
+{"redo-2",0xe2a0},
+{"redo-dot",0xe450},
+{"refresh-ccw",0xe144},
+{"refresh-ccw-dot",0xe4b2},
+{"refresh-cw",0xe145},
+{"refresh-cw-off",0xe498},
+{"refrigerator",0xe37b},
+{"regex",0xe1fc},
+{"remove-formatting",0xe3b3},
+{"repeat",0xe146},
+{"repeat-1",0xe1fd},
+{"repeat-2",0xe411},
+{"repeat-off",0xe6f3},
+{"replace",0xe3db},
+{"replace-all",0xe3dc},
+{"reply",0xe22a},
+{"reply-all",0xe22b},
+{"rewind",0xe147},
+{"ribbon",0xe558},
+{"road",0xe6d9},
+{"robot-arm",0xe740},
+{"robot-vacuum",0xe74a},
+{"rocket",0xe286},
+{"rocking-chair",0xe233},
+{"roller-coaster",0xe480},
+{"rose",0xe691},
+{"rotate-3-d",0xe2ea},
+{"rotate-3d",0xe2ea},
+{"rotate-ccw",0xe148},
+{"rotate-ccw-clock",0xe1f5},
+{"rotate-ccw-key",0xe650},
+{"rotate-ccw-square",0xe5d0},
+{"rotate-cw",0xe149},
+{"rotate-cw-clock",0xe782},
+{"rotate-cw-fading-clock",0xe726},
+{"rotate-cw-square",0xe5d1},
+{"route",0xe53e},
+{"route-arrow-right",0xe852},
+{"route-off",0xe53f},
+{"router",0xe3bf},
+{"rows",0xe439},
+{"rows-2",0xe439},
+{"rows-3",0xe58a},
+{"rows-4",0xe58b},
+{"rss",0xe14a},
+{"rugby-ball",0xe794},
+{"ruler",0xe14b},
+{"ruler-dimension-line",0xe662},
+{"russian-ruble",0xe14c},
+{"sailboat",0xe37e},
+{"salad",0xe3a8},
+{"sandwich",0xe3a9},
+{"satellite",0xe447},
+{"satellite-dish",0xe448},
+{"saudi-riyal",0xe64b},
+{"save",0xe14d},
+{"save-all",0xe40f},
+{"save-check",0xe710},
+{"save-off",0xe5f3},
+{"save-pen",0xe705},
+{"save-plus",0xe706},
+{"scale",0xe212},
+{"scale-3-d",0xe2eb},
+{"scale-3d",0xe2eb},
+{"scaling",0xe2ec},
+{"scan",0xe257},
+{"scan-barcode",0xe535},
+{"scan-box",0xe720},
+{"scan-eye",0xe536},
+{"scan-face",0xe371},
+{"scan-heart",0xe63a},
+{"scan-line",0xe258},
+{"scan-qr-code",0xe5f6},
+{"scan-search",0xe537},
+{"scan-square",0xe727},
+{"scan-text",0xe538},
+{"scatter-chart",0xe48a},
+{"school",0xe3e3},
+{"school-2",0xe3e5},
+{"scissors",0xe14e},
+{"scissors-line-dashed",0xe4e9},
+{"scissors-square",0xe4ec},
+{"scissors-square-dashed-bottom",0xe4eb},
+{"scooter",0xe6ac},
+{"scratch-blocks",0xe79b},
+{"screen-share",0xe14f},
+{"screen-share-off",0xe150},
+{"screw",0xe7a0},
+{"scroll",0xe2ed},
+{"scroll-text",0xe45f},
+{"search",0xe151},
+{"search-alert",0xe6e7},
+{"search-check",0xe4aa},
+{"search-code",0xe4ab},
+{"search-exclamation-point",0xe6e7},
+{"search-slash",0xe4ac},
+{"search-x",0xe4ad},
+{"section",0xe5e8},
+{"send",0xe152},
+{"send-horizonal",0xe4f2},
+{"send-horizontal",0xe4f2},
+{"send-to-back",0xe4f3},
+{"separator-horizontal",0xe1c8},
+{"separator-vertical",0xe1c9},
+{"server",0xe153},
+{"server-cog",0xe341},
+{"server-crash",0xe1e9},
+{"server-nas",0xe7a5},
+{"server-off",0xe1ea},
+{"server-plus",0xe721},
+{"settings",0xe154},
+{"settings-2",0xe245},
+{"shapes",0xe4b3},
+{"share",0xe155},
+{"share-2",0xe156},
+{"sheet",0xe157},
+{"shell",0xe4f7},
+{"shelving-unit",0xe6c2},
+{"shield",0xe158},
+{"shield-alert",0xe1fe},
+{"shield-ban",0xe159},
+{"shield-check",0xe1ff},
+{"shield-close",0xe200},
+{"shield-cog",0xe6e9},
+{"shield-cog-corner",0xe6e8},
+{"shield-ellipsis",0xe516},
+{"shield-exclamation-point",0xe1fe},
+{"shield-half",0xe517},
+{"shield-house",0xe7a1},
+{"shield-keyhole",0xe722},
+{"shield-lock",0xe731},
+{"shield-minus",0xe518},
+{"shield-off",0xe15a},
+{"shield-plus",0xe519},
+{"shield-question",0xe40e},
+{"shield-question-mark",0xe40e},
+{"shield-user",0xe647},
+{"shield-x",0xe200},
+{"ship",0xe3ba},
+{"ship-cargo",0xe741},
+{"ship-wheel",0xe502},
+{"shirt",0xe1ca},
+{"shopping-bag",0xe15b},
+{"shopping-basket",0xe4ea},
+{"shopping-cart",0xe15c},
+{"shopping-cart-minus",0xe752},
+{"shopping-cart-plus",0xe753},
+{"shovel",0xe15d},
+{"shower-head",0xe37c},
+{"shredder",0xe65b},
+{"shrimp",0xe649},
+{"shrimp-off",0xe754},
+{"shrink",0xe220},
+{"shrub",0xe2ee},
+{"shuffle",0xe15e},
+{"sidebar",0xe12a},
+{"sidebar-close",0xe21c},
+{"sidebar-open",0xe21d},
+{"sigma",0xe201},
+{"sigma-square",0xe489},
+{"signal",0xe25f},
+{"signal-high",0xe260},
+{"signal-low",0xe261},
+{"signal-medium",0xe262},
+{"signal-zero",0xe263},
+{"signature",0xe5f2},
+{"signpost",0xe540},
+{"signpost-big",0xe541},
+{"siren",0xe2ef},
+{"siren-off",0xe7cd},
+{"sixteenth-notes",0xe34c},
+{"skip-back",0xe15f},
+{"skip-forward",0xe160},
+{"skull",0xe221},
+{"slash",0xe51d},
+{"slash-square",0xe174},
+{"slice",0xe2f0},
+{"sliders",0xe162},
+{"sliders-horizontal",0xe29a},
+{"sliders-vertical",0xe162},
+{"smartphone",0xe163},
+{"smartphone-charging",0xe22e},
+{"smartphone-nfc",0xe3c4},
+{"smartphone-user-round",0xe7b8},
+{"smile",0xe164},
+{"smile-plus",0xe301},
+{"snail",0xe4f8},
+{"snowflake",0xe165},
+{"soap-dispenser-droplet",0xe669},
+{"sofa",0xe2c4},
+{"solar-panel",0xe69f},
+{"sort-asc",0xe04c},
+{"sort-desc",0xe047},
+{"soup",0xe3aa},
+{"space",0xe3dd},
+{"spade",0xe499},
+{"sparkle",0xe47e},
+{"sparkles",0xe412},
+{"speaker",0xe166},
+{"speech",0xe51e},
+{"spell-check",0xe49a},
+{"spell-check-2",0xe49b},
+{"spline",0xe38b},
+{"spline-pointer",0xe64f},
+{"split",0xe440},
+{"split-square-horizontal",0xe3b6},
+{"split-square-vertical",0xe3b7},
+{"spool",0xe677},
+{"sport-shoe",0xe6db},
+{"spotlight",0xe682},
+{"spray-can",0xe495},
+{"sprout",0xe1eb},
+{"square",0xe167},
+{"square-activity",0xe4b4},
+{"square-arrow-down",0xe427},
+{"square-arrow-down-enter",0xe83e},
+{"square-arrow-down-exit",0xe83f},
+{"square-arrow-down-left",0xe4b5},
+{"square-arrow-down-left-enter",0xe840},
+{"square-arrow-down-left-exit",0xe5a1},
+{"square-arrow-down-right",0xe4b6},
+{"square-arrow-down-right-enter",0xe841},
+{"square-arrow-down-right-exit",0xe5a2},
+{"square-arrow-left",0xe428},
+{"square-arrow-left-enter",0xe842},
+{"square-arrow-left-exit",0xe843},
+{"square-arrow-out-down-left",0xe5a1},
+{"square-arrow-out-down-right",0xe5a2},
+{"square-arrow-out-up-left",0xe5a3},
+{"square-arrow-out-up-right",0xe5a4},
+{"square-arrow-right",0xe429},
+{"square-arrow-right-enter",0xe6c3},
+{"square-arrow-right-exit",0xe6c4},
+{"square-arrow-up",0xe42a},
+{"square-arrow-up-enter",0xe844},
+{"square-arrow-up-exit",0xe845},
+{"square-arrow-up-left",0xe4b7},
+{"square-arrow-up-left-enter",0xe846},
+{"square-arrow-up-left-exit",0xe5a3},
+{"square-arrow-up-right",0xe4b8},
+{"square-arrow-up-right-enter",0xe847},
+{"square-arrow-up-right-exit",0xe5a4},
+{"square-asterisk",0xe168},
+{"square-axis-dashed-horizontal",0xe35f},
+{"square-axis-dashed-vertical",0xe35d},
+{"square-axis-horizontal",0xe875},
+{"square-axis-vertical",0xe876},
+{"square-bookmark",0xe03b},
+{"square-bottom-dashed-scissors",0xe4eb},
+{"square-centerline-dashed-horizontal",0xe6c5},
+{"square-centerline-dashed-vertical",0xe6c6},
+{"square-chart-gantt",0xe169},
+{"square-check",0xe559},
+{"square-check-big",0xe16a},
+{"square-chevron-down",0xe3cf},
+{"square-chevron-left",0xe3d0},
+{"square-chevron-right",0xe3d1},
+{"square-chevron-up",0xe3d2},
+{"square-chevrons-down",0xe7ce},
+{"square-chevrons-left",0xe7cf},
+{"square-chevrons-right",0xe7d0},
+{"square-chevrons-up",0xe7d1},
+{"square-code",0xe16b},
+{"square-dashed",0xe1cb},
+{"square-dashed-bottom",0xe4c0},
+{"square-dashed-bottom-code",0xe4c1},
+{"square-dashed-kanban",0xe16c},
+{"square-dashed-mouse-pointer",0xe509},
+{"square-dashed-plus",0xe783},
+{"square-dashed-search",0xe83a},
+{"square-dashed-text",0xe6ea},
+{"square-dashed-top-solid",0xe66c},
+{"square-dashed-x",0xe785},
+{"square-dashed-x-corner",0xe784},
+{"square-dimensions",0xe73c},
+{"square-divide",0xe16d},
+{"square-dot",0xe16e},
+{"square-equal",0xe16f},
+{"square-exclamation-point",0xe75b},
+{"square-function",0xe22d},
+{"square-gantt-chart",0xe169},
+{"square-kanban",0xe170},
+{"square-kanban-plus",0xe805},
+{"square-letter-a",0xe806},
+{"square-letter-b",0xe807},
+{"square-letter-c",0xe808},
+{"square-letter-d",0xe809},
+{"square-letter-e",0xe80a},
+{"square-letter-f",0xe80b},
+{"square-letter-g",0xe80c},
+{"square-letter-h",0xe80d},
+{"square-letter-i",0xe80e},
+{"square-letter-j",0xe80f},
+{"square-letter-k",0xe810},
+{"square-letter-l",0xe811},
+{"square-letter-m",0xe503},
+{"square-letter-n",0xe812},
+{"square-letter-o",0xe813},
+{"square-letter-p",0xe3cb},
+{"square-letter-p-off",0xe3cc},
+{"square-letter-q",0xe814},
+{"square-letter-r",0xe815},
+{"square-letter-s",0xe816},
+{"square-letter-t",0xe817},
+{"square-letter-u",0xe818},
+{"square-letter-v",0xe819},
+{"square-letter-w",0xe81a},
+{"square-letter-x",0xe81b},
+{"square-letter-y",0xe81c},
+{"square-letter-z",0xe81d},
+{"square-library",0xe54f},
+{"square-m",0xe503},
+{"square-menu",0xe453},
+{"square-minus",0xe171},
+{"square-mouse-pointer",0xe202},
+{"square-off",0xe728},
+{"square-padding",0xe82e},
+{"square-padding-bottom",0xe828},
+{"square-padding-horizontal",0xe829},
+{"square-padding-left",0xe82a},
+{"square-padding-right",0xe82b},
+{"square-padding-top",0xe82c},
+{"square-padding-vertical",0xe82d},
+{"square-parking",0xe3cb},
+{"square-parking-off",0xe3cc},
+{"square-pause",0xe684},
+{"square-pen",0xe172},
+{"square-percent",0xe51c},
+{"square-pi",0xe488},
+{"square-pilcrow",0xe48b},
+{"square-play",0xe481},
+{"square-plus",0xe173},
+{"square-power",0xe551},
+{"square-radical",0xe5c3},
+{"square-round-corner",0xe648},
+{"square-scissors",0xe4ec},
+{"square-sigma",0xe489},
+{"square-slash",0xe174},
+{"square-sparkles",0xe78c},
+{"square-split-horizontal",0xe3b6},
+{"square-split-vertical",0xe3b7},
+{"square-square",0xe60e},
+{"square-stack",0xe4a2},
+{"square-star",0xe68e},
+{"square-stop",0xe685},
+{"square-terminal",0xe20a},
+{"square-text",0xe736},
+{"square-user",0xe465},
+{"square-user-round",0xe466},
+{"square-x",0xe175},
+{"squares-exclude",0xe657},
+{"squares-intersect",0xe658},
+{"squares-subtract",0xe659},
+{"squares-unite",0xe65a},
+{"squircle",0xe57a},
+{"squircle-dashed",0xe679},
+{"squirrel",0xe49f},
+{"stamp",0xe3bb},
+{"star",0xe176},
+{"star-check",0xe707},
+{"star-half",0xe20b},
+{"star-minus",0xe708},
+{"star-off",0xe2b0},
+{"star-plus",0xe709},
+{"star-x",0xe70a},
+{"stars",0xe412},
+{"step-back",0xe3e9},
+{"step-forward",0xe3ea},
+{"stethoscope",0xe2f1},
+{"sticker",0xe302},
+{"sticky-note",0xe303},
+{"sticky-note-check",0xe6f6},
+{"sticky-note-minus",0xe6f7},
+{"sticky-note-off",0xe6f8},
+{"sticky-note-plus",0xe6f9},
+{"sticky-note-x",0xe6fa},
+{"sticky-notes",0xe6fb},
+{"stone",0xe6eb},
+{"stop-circle",0xe083},
+{"store",0xe3e4},
+{"stretch-horizontal",0xe27c},
+{"stretch-vertical",0xe27d},
+{"strikethrough",0xe177},
+{"stroke-line-cap-butt",0xe848},
+{"stroke-line-cap-round",0xe849},
+{"stroke-line-cap-square",0xe84a},
+{"stroke-line-join-bevel",0xe84b},
+{"stroke-line-join-miter",0xe84c},
+{"stroke-line-join-round",0xe84d},
+{"stroke-width",0xe877},
+{"subscript",0xe25c},
+{"subtitles",0xe3a4},
+{"summary",0xe711},
+{"sun",0xe178},
+{"sun-dim",0xe299},
+{"sun-medium",0xe2b1},
+{"sun-moon",0xe2b2},
+{"sun-snow",0xe372},
+{"sunrise",0xe179},
+{"sunset",0xe17a},
+{"superscript",0xe25e},
+{"swatch-book",0xe59f},
+{"swiss-franc",0xe17b},
+{"switch-camera",0xe17c},
+{"sword",0xe2b3},
+{"swords",0xe2b4},
+{"syringe",0xe2f2},
+{"table",0xe17d},
+{"table-2",0xe2f9},
+{"table-cells-merge",0xe5c7},
+{"table-cells-split",0xe5c8},
+{"table-columns-split",0xe5c9},
+{"table-config",0xe661},
+{"table-of-contents",0xe61e},
+{"table-properties",0xe4db},
+{"table-rows-split",0xe5ca},
+{"tablet",0xe17e},
+{"tablet-smartphone",0xe50a},
+{"tablets",0xe3be},
+{"tag",0xe17f},
+{"tag-plus",0xe712},
+{"tag-x",0xe713},
+{"tags",0xe35c},
+{"tally-1",0xe4d6},
+{"tally-2",0xe4d7},
+{"tally-3",0xe4d8},
+{"tally-4",0xe4d9},
+{"tally-5",0xe4da},
+{"tangent",0xe52e},
+{"target",0xe180},
+{"telescope",0xe5c5},
+{"tent",0xe227},
+{"tent-tree",0xe53b},
+{"terminal",0xe181},
+{"terminal-square",0xe20a},
+{"test-tube",0xe405},
+{"test-tube-2",0xe406},
+{"test-tube-diagonal",0xe406},
+{"test-tubes",0xe407},
+{"text",0xe185},
+{"text-align-center",0xe182},
+{"text-align-end",0xe183},
+{"text-align-justify",0xe184},
+{"text-align-justify-center",0xe795},
+{"text-align-justify-end",0xe796},
+{"text-align-justify-start",0xe797},
+{"text-align-start",0xe185},
+{"text-cursor",0xe264},
+{"text-cursor-input",0xe265},
+{"text-initial",0xe605},
+{"text-pen",0xe853},
+{"text-quote",0xe49e},
+{"text-search",0xe5ad},
+{"text-select",0xe6ea},
+{"text-selection",0xe3de},
+{"text-wrap",0xe248},
+{"theater",0xe522},
+{"thermometer",0xe186},
+{"thermometer-snowflake",0xe187},
+{"thermometer-sun",0xe188},
+{"thumbs-down",0xe189},
+{"thumbs-up",0xe18a},
+{"tic-tac-toe",0xe768},
+{"ticket",0xe20f},
+{"ticket-check",0xe5ae},
+{"ticket-minus",0xe5af},
+{"ticket-percent",0xe5b0},
+{"ticket-plus",0xe5b1},
+{"ticket-slash",0xe5b2},
+{"ticket-x",0xe5b3},
+{"tickets",0xe622},
+{"tickets-plane",0xe623},
+{"timeline",0xe6ec},
+{"timer",0xe1e0},
+{"timer-off",0xe249},
+{"timer-reset",0xe236},
+{"toggle-left",0xe18b},
+{"toggle-right",0xe18c},
+{"toilet",0xe635},
+{"tombstone",0xe7b9},
+{"tool-case",0xe67d},
+{"toolbox",0xe6b0},
+{"toothbrush",0xe76a},
+{"toothbrush-sparkles",0xe769},
+{"tornado",0xe218},
+{"torus",0xe52f},
+{"touchpad",0xe449},
+{"touchpad-off",0xe44a},
+{"towel-rack",0xe6c7},
+{"tower-control",0xe3bc},
+{"toy-brick",0xe347},
+{"tractor",0xe504},
+{"traffic-cone",0xe505},
+{"trailer",0xe742},
+{"train",0xe2a9},
+{"train-front",0xe506},
+{"train-front-tunnel",0xe507},
+{"train-track",0xe508},
+{"tram-front",0xe2a9},
+{"transgender",0xe644},
+{"trash",0xe18d},
+{"trash-2",0xe18e},
+{"trash-off",0xe763},
+{"tree-deciduous",0xe2f3},
+{"tree-palm",0xe281},
+{"tree-pine",0xe2f4},
+{"trees",0xe2f5},
+{"trending-down",0xe190},
+{"trending-up",0xe191},
+{"trending-up-down",0xe625},
+{"triangle",0xe192},
+{"triangle-alert",0xe193},
+{"triangle-dashed",0xe63d},
+{"triangle-exclamation-point",0xe193},
+{"triangle-right",0xe4ed},
+{"triangles-centerline-dashed-horizontal",0xe35e},
+{"triangles-centerline-dashed-vertical",0xe360},
+{"trophy",0xe373},
+{"truck",0xe194},
+{"truck-electric",0xe65f},
+{"tube-lotion",0xe786},
+{"turkish-lira",0xe680},
+{"turntable",0xe68c},
+{"turtle",0xe4f9},
+{"tv",0xe195},
+{"tv-2",0xe203},
+{"tv-minimal",0xe203},
+{"tv-minimal-play",0xe5ec},
+{"type",0xe198},
+{"type-outline",0xe602},
+{"umbrella",0xe199},
+{"umbrella-off",0xe543},
+{"underline",0xe19a},
+{"undo",0xe19b},
+{"undo-2",0xe2a1},
+{"undo-dot",0xe451},
+{"unfold-horizontal",0xe43d},
+{"unfold-vertical",0xe43e},
+{"ungroup",0xe467},
+{"university",0xe3e5},
+{"unlink",0xe19c},
+{"unlink-2",0xe19d},
+{"unlock",0xe10c},
+{"unlock-keyhole",0xe532},
+{"unplug",0xe45d},
+{"upload",0xe19e},
+{"upload-cloud",0xe091},
+{"usb",0xe356},
+{"usb-c-port",0xe73d},
+{"user",0xe19f},
+{"user-2",0xe468},
+{"user-check",0xe1a0},
+{"user-check-2",0xe469},
+{"user-circle",0xe461},
+{"user-circle-2",0xe462},
+{"user-cog",0xe342},
+{"user-cog-2",0xe46a},
+{"user-exclamation-point",0xe83b},
+{"user-group",0xe764},
+{"user-key",0xe6c8},
+{"user-lock",0xe660},
+{"user-minus",0xe1a1},
+{"user-minus-2",0xe46b},
+{"user-pen",0xe5fc},
+{"user-plus",0xe1a2},
+{"user-plus-2",0xe46c},
+{"user-round",0xe468},
+{"user-round-arrow-left",0xe714},
+{"user-round-check",0xe469},
+{"user-round-clock",0xe881},
+{"user-round-cog",0xe46a},
+{"user-round-exclamation-point",0xe83c},
+{"user-round-group",0xe765},
+{"user-round-key",0xe6c9},
+{"user-round-minus",0xe46b},
+{"user-round-pen",0xe5fd},
+{"user-round-plus",0xe46c},
+{"user-round-search",0xe578},
+{"user-round-shield",0xe7d2},
+{"user-round-star",0xe7a2},
+{"user-round-x",0xe46d},
+{"user-search",0xe579},
+{"user-shield",0xe729},
+{"user-square",0xe465},
+{"user-square-2",0xe466},
+{"user-star",0xe687},
+{"user-x",0xe1a3},
+{"user-x-2",0xe46d},
+{"users",0xe1a4},
+{"users-2",0xe46e},
+{"users-collaboration",0xe7af},
+{"users-round",0xe46e},
+{"users-round-collaboration",0xe7b0},
+{"utensils",0xe2f6},
+{"utensils-crossed",0xe2f7},
+{"utility-pole",0xe3c2},
+{"van",0xe6ad},
+{"variable",0xe473},
+{"vault",0xe58f},
+{"vector-polygon",0xe74c},
+{"vector-square",0xe67c},
+{"vegan",0xe39d},
+{"venetian-mask",0xe2aa},
+{"venus",0xe645},
+{"venus-and-mars",0xe646},
+{"verified",0xe241},
+{"vibrate",0xe223},
+{"vibrate-off",0xe29d},
+{"video",0xe1a5},
+{"video-off",0xe1a6},
+{"videotape",0xe4cb},
+{"view",0xe1a7},
+{"virus",0xe75d},
+{"virus-off",0xe75c},
+{"voicemail",0xe1a8},
+{"volleyball",0xe62f},
+{"volume",0xe1a9},
+{"volume-1",0xe1aa},
+{"volume-2",0xe1ab},
+{"volume-off",0xe626},
+{"volume-x",0xe1ac},
+{"vote",0xe3ad},
+{"wallet",0xe204},
+{"wallet-2",0xe4cd},
+{"wallet-cards",0xe4cc},
+{"wallet-minimal",0xe4cd},
+{"wallpaper",0xe44b},
+{"wand",0xe246},
+{"wand-2",0xe357},
+{"wand-sparkles",0xe357},
+{"warehouse",0xe3e6},
+{"warehouse-waves",0xe878},
+{"washing-machine",0xe590},
+{"watch",0xe1ad},
+{"waves",0xe283},
+{"waves-arrow-down",0xe6a9},
+{"waves-arrow-up",0xe6aa},
+{"waves-horizontal",0xe283},
+{"waves-ladder",0xe63b},
+{"waves-vertical",0xe6f2},
+{"waypoints",0xe542},
+{"webcam",0xe205},
+{"webcam-off",0xe6ff},
+{"webhook",0xe374},
+{"webhook-off",0xe5b7},
+{"weight",0xe530},
+{"weight-tilde",0xe6ae},
+{"wheat",0xe39e},
+{"wheat-off",0xe39f},
+{"whistle",0xe74d},
+{"whole-word",0xe3df},
+{"wifi",0xe1ae},
+{"wifi-cog",0xe674},
+{"wifi-high",0xe5f7},
+{"wifi-lock",0xe7a3},
+{"wifi-low",0xe5f8},
+{"wifi-off",0xe1af},
+{"wifi-pen",0xe663},
+{"wifi-sync",0xe681},
+{"wifi-zero",0xe5f9},
+{"wind",0xe1b0},
+{"wind-arrow-down",0xe631},
+{"wind-arrow-up",0xe798},
+{"wine",0xe2f8},
+{"wine-off",0xe3a0},
+{"workflow",0xe425},
+{"worm",0xe5da},
+{"wrap-text",0xe248},
+{"wrench",0xe1b1},
+{"wrench-off",0xe70b},
+{"x",0xe1b2},
+{"x-circle",0xe084},
+{"x-line-top",0xe6ca},
+{"x-octagon",0xe128},
+{"x-square",0xe175},
+{"zap",0xe1b4},
+{"zap-off",0xe1b5},
+{"zodiac-aquarius",0xe6cb},
+{"zodiac-aries",0xe6cc},
+{"zodiac-cancer",0xe6cd},
+{"zodiac-capricorn",0xe6ce},
+{"zodiac-gemini",0xe6cf},
+{"zodiac-leo",0xe6d0},
+{"zodiac-libra",0xe6d1},
+{"zodiac-ophiuchus",0xe6d2},
+{"zodiac-pisces",0xe6d3},
+{"zodiac-sagittarius",0xe6d4},
+{"zodiac-scorpio",0xe6d5},
+{"zodiac-taurus",0xe6d6},
+{"zodiac-virgo",0xe6d7},
+{"zoom-in",0xe1b6},
+{"zoom-out",0xe1b7},
+
+};
+
+std::string utf8(unsigned int cp) {
+    std::string s;
+    if (cp < 0x80) s += (char)cp;
+    else if (cp < 0x800) { s += (char)(0xC0 | (cp >> 6)); s += (char)(0x80 | (cp & 0x3F)); }
+    else { s += (char)(0xE0 | (cp >> 12)); s += (char)(0x80 | ((cp >> 6) & 0x3F)); s += (char)(0x80 | (cp & 0x3F)); }
+    return s;
+}
+} // namespace
+
+std::string font::icon(std::string_view name) {
+    auto it = std::lower_bound(std::begin(kIcons), std::end(kIcons), name, [](const IconName& a, std::string_view b) { return std::string_view(a.name) < b; });
+    if (it == std::end(kIcons) || std::string_view(it->name) != name) return {};
+    return utf8(it->cp);
+}
+
+} // namespace ts
+// ---- style/theme.cpp ---------------------------------------------------------------------------
+// Tessera theme: palettes, the theme struct, ImGui style, fades.
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+// ---------------------------------------------------------------------------------------------
+// Theme
+// ---------------------------------------------------------------------------------------------
+static ImVec4 hex(uint32_t rgb, float a = 1.f) {
+    return ImVec4(((rgb >> 16) & 0xFF) / 255.f, ((rgb >> 8) & 0xFF) / 255.f, (rgb & 0xFF) / 255.f, a);
+}
+
+static float luminance(ImVec4 c) {
+    auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+    return 0.2126f * lin(c.x) + 0.7152f * lin(c.y) + 0.0722f * lin(c.z);
+}
+
+// Text and ticks drawn on the accent: white on deep accents, ink on light ones.
+static ImVec4 on_accent_for(ImVec4 a) { return luminance(a) > 0.36f ? hex(0x0B1712) : hex(0xFFFFFF); }
+
+// Ink neutrals with a slight cool cast. Depth, darkest to lightest:
+// sidebar < page < card < control < hover. Borders are translucent so they sit well on any layer.
+Palette palette_default(bool dark) {
+    Palette p;
+    if (dark) {
+        p.c[PAL_Sidebar] = hex(0x0B0C0F); p.c[PAL_Bg] = hex(0x0F1013); p.c[PAL_Surface] = hex(0x15161A);
+        p.c[PAL_Raised] = hex(0x1C1E23); p.c[PAL_Hover] = hex(0x25282E); p.c[PAL_Border] = ImVec4(1.f, 1.f, 1.f, 0.075f);
+        p.c[PAL_Text] = hex(0xEDEEF0); p.c[PAL_Muted] = hex(0x9298A4); p.c[PAL_Faint] = hex(0x5E646F);
+    } else {
+        p.c[PAL_Sidebar] = hex(0xF2F3F5); p.c[PAL_Bg] = hex(0xF9FAFB); p.c[PAL_Surface] = hex(0xFFFFFF);
+        p.c[PAL_Raised] = hex(0xF2F3F5); p.c[PAL_Hover] = hex(0xE8EAEE); p.c[PAL_Border] = ImVec4(0.06f, 0.08f, 0.12f, 0.09f);
+        p.c[PAL_Text] = hex(0x111318); p.c[PAL_Muted] = hex(0x5A606C); p.c[PAL_Faint] = hex(0x9AA0AA);
+    }
+    return p;
+}
+
+Theme make_theme(const Palette& p, bool dark, ImVec4 a, bool hc) {
+    Theme t;
+    t.bg = p.c[PAL_Bg]; t.sidebar = p.c[PAL_Sidebar]; t.surface = p.c[PAL_Surface]; t.raised = p.c[PAL_Raised];
+    t.hover = p.c[PAL_Hover]; t.border = p.c[PAL_Border]; t.text = p.c[PAL_Text]; t.muted = p.c[PAL_Muted]; t.faint = p.c[PAL_Faint];
+    t.accent = a;
+    t.on_accent = on_accent_for(a);
+    if (dark) {
+        t.accent_text = mix(a, hex(0xFFFFFF), 0.22f);   // a touch lighter so text and icons read on dark
+        t.shadow = hex(0x000000, 0.6f);
+        t.danger = hex(0xF87171); t.warning = hex(0xFBBF24); t.success = hex(0x34D399); t.info = hex(0x60A5FA);
+    } else {
+        t.accent_text = mix(a, hex(0x000000), 0.18f);   // a touch deeper so text reads on white
+        t.shadow = hex(0x101828, 0.12f);
+        t.danger = hex(0xDC2626); t.warning = hex(0xD97706); t.success = hex(0x059669); t.info = hex(0x2563EB);
+    }
+    if (hc) {   // high contrast: full-strength text, brighter secondary text, visible edges
+        ImVec4 ink = dark ? hex(0xFFFFFF) : hex(0x000000);
+        t.text = ink;
+        t.muted = mix(t.muted, ink, 0.45f);
+        t.faint = mix(t.faint, ink, 0.4f);
+        t.border = with_alpha(dark ? hex(0xFFFFFF) : hex(0x000000), dark ? 0.24f : 0.32f);
+        t.hover = mix(t.hover, ink, 0.06f);
+        t.accent_text = mix(a, ink, 0.32f);
+    }
+    return t;
+}
+
+Theme lerp(const Theme& a, const Theme& b, float t) {
+    Theme r;
+    const ImVec4* pa = &a.bg; const ImVec4* pb = &b.bg; ImVec4* pr = &r.bg;
+    for (size_t i = 0; i < sizeof(Theme) / sizeof(ImVec4); i++) pr[i] = mix(pa[i], pb[i], t);
+    return r;
+}
+
+void push_style() {
+    Context& c = ctx();
+    const Theme& t = c.theme;
+    ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled, t.faint);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, t.bg);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, t.surface);
+    ImGui::PushStyleColor(ImGuiCol_Border, t.border);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, with_alpha(t.accent, 0.30f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, t.hover);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, t.faint);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, t.muted);
+    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));   // our widgets draw their own focus states
+    ImGui::PushStyleColor(ImGuiCol_InputTextCursor, t.accent);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12_dp);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 10_dp);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8_dp);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10_dp, 7_dp));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8_dp, 6_dp));
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6_dp);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 6_dp);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.f);
+}
+void pop_style() { ImGui::PopStyleVar(10); ImGui::PopStyleColor(16); }
+
+// ---------------------------------------------------------------------------------------------
+// Fades
+// ---------------------------------------------------------------------------------------------
+void push_fade(float f) {
+    Context& c = ctx();
+    f = saturate(f);
+    c.fade_stack.push_back(ImVec2(c.fade, c.panel));
+    c.fade *= f;
+    c.panel *= f;
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * f);
+}
+
+void push_panel_fade(float f) {
+    Context& c = ctx();
+    f = saturate(f);
+    float base = saturate(f * 2.f), content = saturate(f * 2.f - 1.f);
+    c.fade_stack.push_back(ImVec2(c.fade, c.panel));
+    c.panel = c.fade * base;
+    c.fade *= content;
+    // ImGui skips a window whose style alpha is 0, base and all: keep it a hair above. Tessera's own
+    // content still draws at 0 (style_alpha_for follows c.fade, not the style alpha)
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(ImGui::GetStyle().Alpha * content, base > 0.f ? 0.001f : 0.f));
+}
+
+void pop_fade() {
+    Context& c = ctx();
+    ImGui::PopStyleVar();
+    if (!c.fade_stack.empty()) { c.fade = c.fade_stack.back().x; c.panel = c.fade_stack.back().y; c.fade_stack.pop_back(); }
+}
+
+ImU32 panel_col(const ImVec4& v, float a) {
+    Context& c = ctx();
+    float rest = c.fade > 0.0001f ? std::min(1.f, ImGui::GetStyle().Alpha / c.fade) : 1.f;   // BeginDisabled and the like
+    return ImGui::ColorConvertFloat4ToU32(ImVec4(v.x, v.y, v.z, v.w * a * rest * c.panel));
+}
+
+float style_alpha_for(const ImVec4& col_) {
+    float sa = ImGui::GetStyle().Alpha;
+    if (!g_ctx) return sa;
+    float f = g_ctx->fade;
+    if (f >= 0.999f) return sa;
+    if (f <= 0.0001f) return 0.f;
+    float rest = std::min(1.f, sa / f);   // dimming that isn't a fade (BeginDisabled) stays linear
+    // contrast with the page background, weighted by the colour's own opacity
+    auto lum = [](const ImVec4& v) { return 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z; };
+    float d = std::fabs(lum(col_) - lum(g_ctx->theme.bg)) * saturate(col_.w);
+    return rest * std::pow(f, 1.f + 2.f * d);
+}
+
+void push_text_colors(ImVec4 text, ImVec4 hint) {
+    float sa = ImGui::GetStyle().Alpha;
+    auto adj = [sa](ImVec4 c) { if (sa > 0.0001f) c.w *= style_alpha_for(c) / sa; return c; };   // ImGui multiplies by sa itself
+    ImGui::PushStyleColor(ImGuiCol_Text, adj(text));
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled, adj(hint));
+}
+
+} // namespace ts
+// ---- ui/controls.cpp ---------------------------------------------------------------------------
+// Tessera widgets. Each item reserves exactly item_height() and draws itself with ImDrawList.
+
+#include <algorithm>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+#define K_ROW (30_dp)      // toggles, checkboxes
+#define K_FIELD (32_dp)    // combos, colours, keybinds, inputs
+#define K_SLIDER (44_dp)
+
+// ---------------------------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------------------------
+
+static bool is_enabled(Item& it) { return !it.enabled || it.enabled(); }
+bool item_visible(Item& it) { return !it.visible || it.visible(); }
+
+static float badge_w(Item& it) { return it.badge.empty() ? 0.f : std::round(text_w(ctx().bold, ctx().fs - 4_dp, it.badge.c_str()) + 10_dp) + 6_dp; }
+static bool has_binds(Item& it) {
+    return (it.s && it.s->vb && !it.s->vbinds.empty()) || (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None);
+}
+static bool binds_lit(Item& it) {
+    if (it.s && it.s->overridden) return true;
+    if (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None && ((Keybind*)it.bind->ptr())->mode != BindMode::Always) return detail::key_active(it.bind);
+    return false;
+}
+
+// A built-in item's row: its label, tooltip and decorations.
+static RowSpec item_row(Item& it) {
+    RowSpec r;
+    r.label = it.label.c_str();
+    r.tooltip = it.tooltip.c_str();
+    r.key = &it;
+    r.item = &it;
+    r.lit = it.s && it.s->overridden;
+    return r;
+}
+static bool has_label(const RowSpec& r) { return r.label && *r.label; }
+static bool has_tip(const RowSpec& r) { return r.tooltip && *r.tooltip; }
+
+// width of everything after the label text: info icon, binds icon, badge
+static float label_tail(const RowSpec& r) {
+    return (has_tip(r) ? 18_dp : 0.f) + (r.item && has_binds(*r.item) ? 18_dp : 0.f) + (r.item ? badge_w(*r.item) : 0.f);
+}
+static float label_tail(Item& it) { return label_tail(item_row(it)); }
+
+// Label on the left of a row; max_w clips long labels before they reach the control.
+void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover, float max_w) {
+    Context& c = ctx();
+    const char* label = r.label ? r.label : "";
+    float lw = text_w(c.body, c.fs, label);
+    float shown_w = std::max(0.f, std::min(lw, max_w - label_tail(r)));
+    Box lb = Box::at(p, ImVec2(shown_w, h));
+    if (r.item) highlight_matches(dl, c.body, c.fs, lb, label);   // the menu's search
+    text_in(dl, c.body, c.fs, lb, col(mix(mix(T().text, T().muted, 0.12f), T().text, hover)), label);
+    float x = lb.max.x, cy = lb.center().y;
+    if (has_tip(r)) {
+        // the info icon explains itself on hover, whatever part of the row normally shows the tooltip
+        ImVec2 ic(x + 12_dp, cy);
+        bool ih = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ic - ImVec2(9_dp, 9_dp), ic + ImVec2(9_dp, 9_dp));
+        bool row_disabled = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;   // its "why" tooltip wins
+        if (ih && !row_disabled) tip(true, r.key, r.tooltip);
+        icon_centered(dl, ic, c.fs - 1.5_dp, col(mix(T().faint, T().muted, ih ? 1.f : hover)), TS_ICON_INFO);
+        x += 18_dp;
+    }
+    if (r.item && has_binds(*r.item)) {   // this setting has value binds; lit while one is holding a value
+        Item& it = *r.item;
+        float on = anim(it.uid ^ 0xB1Du, binds_lit(it) ? 1.f : 0.f, 18.f);
+        icon_centered(dl, ImVec2(x + 12_dp, cy), c.fs - 2_dp, col(mix(T().faint, T().accent_text, on)), TS_ICON_KEYBOARD);
+        x += 18_dp;
+    }
+    if (r.item && !r.item->badge.empty()) draw_badge(dl, ImVec2(x + 6_dp, cy), r.item->badge.c_str());
+}
+void label_text(ImDrawList* dl, Item& it, ImVec2 p, float h, float hover, float max_w) { row_label(dl, item_row(it), p, h, hover, max_w); }
+
+static void row_tip(const RowSpec& r, bool hovered) { if (has_tip(r)) tip(hovered, r.key, r.tooltip); }
+static void tooltip_for(Item& it, bool hovered) { tip(hovered, &it, it.tooltip.c_str()); }
+
+static int fmt_decimals(const std::string& fmt) {
+    size_t p = fmt.find('.');
+    if (p == std::string::npos || p + 1 >= fmt.size()) return -1;
+    return std::isdigit((unsigned char)fmt[p + 1]) ? fmt[p + 1] - '0' : -1;
+}
+
+// Round to the precision the user can see, so configs stay small and values look like what's shown.
+static float quantize(float v, const std::string& fmt) {
+    int d = fmt_decimals(fmt);
+    if (d < 0) return v;
+    float m = std::pow(10.f, (float)d);
+    return std::round(v * m) / m;
+}
+
+void field_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover, float active, float rounding) {
+    if (rounding < 0.f) rounding = 8_dp;
+    dl->AddRectFilled(a, b, col(mix(T().raised, T().hover, hover * 0.6f)), rounding);
+    dl->AddRect(a, b, col(mix(T().border, T().accent, active * 0.85f)), rounding);
+}
+
+// A colour swatch showing what the colour does: animated colours animate, gradients show both stops.
+static void swatch(ImDrawList* dl, ImVec2 a, ImVec2 b, ImVec4 c0, ImVec4 c1, bool gradient, float rounding, float hover) {
+    if (c0.w < 0.999f || c1.w < 0.999f) checker(dl, a, b, rounding, 6_dp);
+    if (gradient) gradient_rect(dl, a, b, rounding, a, ImVec2(b.x, a.y), with_alpha(c0, c0.w * style_alpha_for(c0)), with_alpha(c1, c1.w * style_alpha_for(c1)));
+    else dl->AddRectFilled(a, b, col(c0), rounding);
+    dl->AddRect(a, b, col(mix(T().border, T().text, hover * 0.35f)), rounding);
+}
+
+// Popups. ImGui's own popups close instantly, so these are plain windows kept on top with their
+// own open state: they fade and slide in *and* out, close on an outside click or Esc, and the
+// control that opened one toggles it (clicking a swatch again closes its picker).
+// The window is exactly the card; its shadow is drawn outside the window bounds, so no invisible
+// margin can cover (and steal clicks from) the control that opened it.
+// Height comes from the previous frame's measured content, so the window never needs ImGui's
+// hidden first auto-fit frame (which made opening feel a frame late).
+
+// Popups opened from inside another popup (a combo in a popover) keep their parents open: this
+// walks the chain from the popup being drawn.
+static bool in_current_chain(ImGuiID gid) {
+    Context& c = ctx();
+    ImGuiID at = c.current_popup;
+    for (int depth = 0; at && depth < 16; depth++) {
+        if (at == gid) return true;
+        auto it = c.popups.find(at);
+        at = it == c.popups.end() ? 0 : it->second.parent;
+    }
+    return false;
+}
+
+static bool is_descendant(ImGuiID child, ImGuiID ancestor) {
+    Context& c = ctx();
+    for (int depth = 0; child && depth < 16; depth++) {
+        auto it = c.popups.find(child);
+        if (it == c.popups.end()) return false;
+        child = it->second.parent;
+        if (child == ancestor) return true;
+    }
+    return false;
+}
+
+void popup_open(const char* id, bool from_item) {
+    Context& c = ctx();
+    auto& g_popups = c.popups;
+    ImGuiID gid = ImGui::GetID(id);
+    for (auto& kv : g_popups) if (kv.first != gid && !in_current_chain(kv.first)) kv.second.open = false;   // one at a time
+    PopupState& st = g_popups[gid];
+    st.open = true;
+    st.opened_frame = ImGui::GetFrameCount();
+    st.opener_min = from_item ? ImGui::GetItemRectMin() : ImVec2(0, 0);
+    st.opener_max = from_item ? ImGui::GetItemRectMax() : ImVec2(0, 0);
+    ImVec2 m = ImGui::GetIO().MousePos;
+    st.anchor = from_item ? Box(st.opener_min, st.opener_max) : Box(m, m);
+    st.parent = c.current_popup;
+}
+bool popup_is_open(const char* id) { auto& g_popups = ctx().popups; auto it = g_popups.find(ImGui::GetID(id)); return it != g_popups.end() && it->second.open; }
+void popup_toggle(const char* id) {
+    if (popup_is_open(id)) ctx().popups[ImGui::GetID(id)].open = false;
+    else popup_open(id, true);
+}
+void popup_close_current() { Context& c = ctx(); if (c.current_popup) c.popups[c.current_popup].open = false; }
+void popups_close_all() { for (auto& kv : ctx().popups) kv.second.open = false; }
+bool popups_visible() { for (auto& kv : ctx().popups) if (kv.second.open || kv.second.t > 0.f) return true; return false; }
+
+// The window shared by every popup: fades and slides in from `slide` (an offset, eased away),
+// stays on top, and closes on a press outside it (and outside its opener and the popups opened
+// from it) or Esc. measuring: drawn invisibly, without input, to measure its content once.
+bool popup_window(ImGuiID gid, PopupState& st, ImVec2 pos, ImVec2 size, float pad, ImVec2 slide, bool measuring) {
+    Context& c = ctx();
+    float e = measuring ? 0.f : ease_out(st.t);
+    char name[32];
+    snprintf(name, sizeof name, "##tspop%08X", gid);
+    float travel = motion_px(1.f - e);
+    ImGui::SetNextWindowPos(ImVec2(std::round(pos.x + slide.x * travel), std::round(pos.y + slide.y * travel)));
+    ImGui::SetNextWindowSize(size);
+    push_panel_fade(measuring ? 0.0004f : e);   // a hair above 0: ImGui skips windows at alpha 0
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2_dp));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoScrollWithMouse;
+    if (!st.open || measuring) flags |= ImGuiWindowFlags_NoInputs;
+    ImGui::Begin(name, nullptr, flags);
+    ImGui::PopStyleColor();
+    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    st.prev_current = c.current_popup;
+    c.current_popup = gid;
+    ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    st.rect = Box(wp, wp + ws);
+
+    // close on a press outside the popup (and outside its opener, which toggles it itself), or Esc
+    if (st.open && !measuring && ImGui::GetFrameCount() != st.opened_frame) {
+        ImVec2 m = ImGui::GetIO().MousePos;
+        bool pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+        bool inside = ImGui::IsMouseHoveringRect(wp, wp + ws, false);
+        for (auto& kv : c.popups)   // a popup opened from this one counts as inside
+            if (!inside && kv.first != gid && (kv.second.open || kv.second.t > 0.f) && kv.second.rect.contains(m) && is_descendant(kv.first, gid)) inside = true;
+        bool on_opener = st.opener_max.x > st.opener_min.x && ImGui::IsMouseHoveringRect(st.opener_min, st.opener_max, false);
+        bool capturing = c.capture_id != nullptr;
+        if ((pressed && !inside && !on_opener && !capturing) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !capturing)) st.open = false;
+    }
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRectFullScreen();   // the shadow lives outside the window
+    draw_shadow(dl, wp, wp + ws, 10_dp, 0.9f, 0.45f);
+    dl->PopClipRect();
+    dl->AddRectFilled(wp, wp + ws, panel_col(mix(T().surface, T().raised, raw(c.dark) ? 0.5f : 0.f)), 10_dp);
+    dl->AddRect(wp, wp + ws, panel_col(T().border), 10_dp);
+    return true;
+}
+
+bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float est_h) {
+    Context& c = ctx();
+    ImGuiID gid = ImGui::GetID(id);
+    auto found = c.popups.find(gid);
+    if (found == c.popups.end()) return false;
+    PopupState& st = found->second;
+    ease_toward(st.t, st.open ? 1.f : 0.f, anim_k(22.f));
+    if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
+    if (st.h <= 0.f || st.scale != c.scale) { st.h = est_h > 0.f ? est_h + pad * 2.f : 120_dp; st.scale = c.scale; }
+    ImVec2 disp = ImGui::GetIO().DisplaySize;
+    pos.x = clampf(pos.x, 4_dp, std::max(4_dp, disp.x - width - 4_dp));
+    return popup_window(gid, st, pos, ImVec2(width, st.h), pad, ImVec2(0.f, -8_dp), false);
+}
+
+void end_popup_anim() {
+    // measure content for next frame's height (and width, for popovers that fit their content)
+    Context& c = ctx();
+    bool restyle = false;
+    if (c.current_popup) {
+        PopupState& st = c.popups[c.current_popup];
+        float h = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y;
+        st.h = std::round(h);
+        ImGuiWindow* w = ImGui::GetCurrentWindow();
+        float pad = ImGui::GetStyle().WindowPadding.x;
+        st.fit_w = std::round(std::max(st.report_w + pad * 2.f, w->DC.CursorMaxPos.x - w->Pos.x + pad));
+        st.report_w = 0.f;
+        st.checks = st.checks_next;
+        st.checks_next = false;
+        st.measured = true;
+        restyle = st.style_pushed;
+        st.style_pushed = false;
+        c.current_popup = st.prev_current;
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+    pop_fade();
+    if (restyle) {   // a popover drawn outside ts::render() pushed Tessera's style and font
+        pop_style();
+        if (c.body) ImGui::PopFont();
+    }
+}
+
+bool small_button(const char* id, const char* icon, const char* label, ImVec2 size, bool primary, bool danger) {
+    Context& c = ctx();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 a = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton(id, size);
+    ImGuiID item = ImGui::GetItemID();   // keyed by this button, so neighbours don't share a hover
+    float h = anim(ImHashStr("h", 0, item), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
+    bool held = ImGui::IsItemActive();
+    float press = anim(ImHashStr("p", 0, item), held ? 1.f : 0.f, 30.f);
+    ImVec2 inset(press * 1_dp, press * 1_dp);
+    ImVec2 b = a + size;
+    ImVec4 fg;
+    if (danger) {
+        dl->AddRectFilled(a + inset, b - inset, col(with_alpha(T().danger, 0.14f + 0.10f * h)), 8_dp);
+        dl->AddRect(a + inset, b - inset, col(with_alpha(T().danger, 0.45f)), 8_dp);
+        fg = T().danger;
+    } else if (primary) {
+        dl->AddRectFilled(a + inset, b - inset, col(mix(T().accent, ImVec4(1, 1, 1, 1), h * 0.12f)), 8_dp);
+        fg = T().on_accent;
+    } else {
+        field_frame(dl, a + inset, b - inset, h, 0.f);
+        fg = mix(T().muted, T().text, 0.55f + 0.45f * h);
+    }
+    // icon + label centred as one group
+    bool has_icon = icon && *icon, has_label = label && *label;
+    float iw = has_icon ? 16_dp : 0.f, gap = has_icon && has_label ? 7_dp : 0.f;
+    float lw = has_label ? text_w(c.body, c.fs - 0.5_dp, label) : 0.f;
+    float gw = std::min(iw + gap + lw, size.x - 12_dp);
+    Box group = Box::at(ImVec2(std::round(a.x + (size.x - gw) * 0.5f), a.y), ImVec2(gw, size.y));
+    if (has_icon) icon_in(dl, group.take_left(iw, gap), 15_dp, col(fg), icon);
+    if (has_label) text_in(dl, c.body, c.fs - 0.5_dp, group, col(fg), label);
+    return clicked;
+}
+
+// A menu row: optional icon, label, a hint on the right and an optional check mark. Rows span the
+// popup, so they keep out of its content measurement and report their natural width instead.
+bool menu_item_ex(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float rw, bool checked, bool danger, bool reserve_check) {
+    Context& c = ctx();
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 ra = ImGui::GetCursorScreenPos();
+    const float rh = 30_dp;
+    bool has_icon = icon && *icon, has_hint = hint && *hint;
+    float lead = has_icon ? 32_dp : 12_dp, tail = reserve_check ? 30_dp : 10_dp;
+    float hint_w = has_hint ? text_w(c.body, c.fs - 2_dp, hint) + 8_dp : 0.f;
+    float natural = std::ceil(lead + text_w(c.body, c.fs - 0.5_dp, label) + 16_dp + hint_w + tail);
+    if (c.current_popup) { PopupState& st = c.popups[c.current_popup]; st.report_w = std::max(st.report_w, natural); }
+    float max_x = win->DC.CursorMaxPos.x;
+    if (!enabled) ImGui::BeginDisabled();
+    bool clicked = ImGui::InvisibleButton(id, ImVec2(rw, rh));
+    // keyed by this row's button: the rows of one popup share an ID scope, so GetID("h") gave
+    // them all one animation and hovering any row lit up every row
+    float hv = anim(ImHashStr("h", 0, ImGui::GetItemID()), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
+    if (!enabled) ImGui::EndDisabled();
+    win->DC.CursorMaxPos.x = max_x;
+    if (hv > 0.f) dl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(danger ? with_alpha(T().danger, 0.12f) : T().hover, danger ? hv : hv * 0.7f), 6_dp);
+    ImVec4 fg = !enabled ? T().faint : danger ? T().danger : mix(mix(T().muted, T().text, 0.7f), T().text, hv);
+    if (checked && !danger && enabled) fg = T().accent_text;
+    if (has_icon) icon_centered(dl, ra + ImVec2(16_dp, rh * 0.5f), 14_dp, col(fg), icon);
+    Box rb(ra + ImVec2(lead, 0.f), ra + ImVec2(rw - 10_dp, rh));
+    if (reserve_check) {
+        Box ck = rb.take_right(20_dp, 6_dp);
+        if (checked) draw_check(dl, ImVec2(ck.min.x + 2_dp, ra.y + 7_dp), 16_dp, 1.f, col(T().accent_text), 1.75f);
+    }
+    if (has_hint) text_in(dl, c.body, c.fs - 2_dp, rb.take_right(hint_w - 8_dp, 8_dp), col(T().faint), hint, AlignRight);
+    text_in(dl, c.body, c.fs - 0.5_dp, rb, col(fg), label);
+    return clicked && enabled;
+}
+
+bool menu_row(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float rw) {
+    return menu_item_ex(id, icon, label, hint, enabled, rw, false, false, false);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Keybinds
+// ---------------------------------------------------------------------------------------------
+void key_label(const Keybind& k, char* buf, size_t n) {
+    if (k.key == ImGuiKey_None && !k.mods) { snprintf(buf, n, "%s", k.mode == BindMode::Always ? ui_text("ui.key_always") : ui_text("ui.key_none")); return; }
+    const char* name = k.key == ImGuiKey_None ? "" : ImGui::GetKeyName(k.key);   // no key: just the modifiers ("Ctrl+")
+    struct { ImGuiKey key; const char* label; } pretty[] = {
+        {ImGuiKey_MouseLeft, "M1"}, {ImGuiKey_MouseRight, "M2"}, {ImGuiKey_MouseMiddle, "M3"}, {ImGuiKey_MouseX1, "M4"},
+        {ImGuiKey_MouseX2, "M5"}, {ImGuiKey_LeftShift, "LShift"}, {ImGuiKey_RightShift, "RShift"}, {ImGuiKey_LeftCtrl, "LCtrl"},
+        {ImGuiKey_RightCtrl, "RCtrl"}, {ImGuiKey_LeftAlt, "LAlt"}, {ImGuiKey_RightAlt, "RAlt"}, {ImGuiKey_LeftSuper, "LCmd"},
+        {ImGuiKey_RightSuper, "RCmd"}, {ImGuiKey_Escape, "Esc"}, {ImGuiKey_GraveAccent, "`"}, {ImGuiKey_CapsLock, "Caps"},
+    };
+    for (auto& p : pretty) if (p.key == k.key) name = p.label;
+    // ImGui maps Cmd to ImGuiMod_Ctrl on macOS (and the Ctrl key to ImGuiMod_Super), so name them as pressed
+    bool mac = mac_keys();
+    char ctrl[24];
+    snprintf(ctrl, sizeof ctrl, "%s+", shortcut_mod());
+    const char* super = mac ? "Ctrl+" : "Win+";
+    snprintf(buf, n, "%s%s%s%s%s", (k.mods & ImGuiMod_Ctrl) ? ctrl : "", (k.mods & ImGuiMod_Super) ? super : "", (k.mods & ImGuiMod_Shift) ? "Shift+" : "",
+             (k.mods & ImGuiMod_Alt) ? (mac ? "Opt+" : "Alt+") : "", name);
+}
+
+static bool mods_held(int mods) { return (ImGui::GetIO().KeyMods & mods) == mods; }
+bool key_down(const Keybind& k) { return k.key != ImGuiKey_None && ImGui::IsKeyDown(k.key) && mods_held(k.mods); }
+bool key_pressed_kb(const Keybind& k) { return k.key != ImGuiKey_None && ImGui::IsKeyPressed(k.key, false) && mods_held(k.mods); }
+
+void process_keybinds() {
+    Context& c = ctx();
+    // a capture ends when its chip is no longer drawn (popup closed, page changed, menu hidden)
+    // (a chip in the menu: also when the menu closes; ts::ui::keybind chips live in host windows)
+    if (c.capture_id && ((!c.open && c.capture_in_menu) || c.capture_seen < ImGui::GetFrameCount() - 1)) { c.capture_id = nullptr; c.capture_mod = ImGuiKey_None; }
+    bool typing = ImGui::GetIO().WantTextInput;
+    for (Setting& s : c.settings) {
+        if (s.kind != Kind::Key) continue;
+        const Keybind& k = *(Keybind*)s.ptr();
+        if (k.mode == BindMode::Toggle && !typing && detail::key_pressed(&s)) s.latch = !s.latch;
+    }
+}
+
+void begin_capture(const void* id) {
+    Context& c = ctx();
+    c.capture_id = id;
+    c.capture_in_menu = c.in_menu;
+    c.capture_frames = 0;
+    c.capture_seen = ImGui::GetFrameCount();
+    c.capture_mod = ImGuiKey_None;
+}
+
+static bool is_mod_key(ImGuiKey k) {
+    return k == ImGuiKey_LeftCtrl || k == ImGuiKey_RightCtrl || k == ImGuiKey_LeftShift || k == ImGuiKey_RightShift ||
+           k == ImGuiKey_LeftAlt || k == ImGuiKey_RightAlt || k == ImGuiKey_LeftSuper || k == ImGuiKey_RightSuper;
+}
+
+// Waits for a key. Modifiers held with it become part of the bind (Ctrl+Shift+X); a modifier
+// pressed and released on its own binds that modifier. Esc cancels, Backspace clears.
+int poll_capture(Keybind& kb, const void* id) {
+    Context& c = ctx();
+    if (c.capture_id != id) return 0;
+    c.capture_seen = ImGui::GetFrameCount();
+    if (++c.capture_frames < 3) return 0;
+    auto done = [&] { c.capture_id = nullptr; c.capture_mod = ImGuiKey_None; };
+    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; k++) {
+        ImGuiKey key = (ImGuiKey)k;
+        if (key >= ImGuiKey_ReservedForModCtrl && key <= ImGuiKey_ReservedForModSuper) continue;
+        if (key == ImGuiKey_MouseWheelX || key == ImGuiKey_MouseWheelY) continue;
+        if (!ImGui::IsKeyPressed(key, false)) continue;
+        if (key == ImGuiKey_Escape) { done(); return 0; }
+        if (key == ImGuiKey_Backspace || key == ImGuiKey_Delete) { kb.key = ImGuiKey_None; kb.mods = 0; done(); return 1; }
+        if (key == ImGuiKey_MouseLeft && !ImGui::IsItemHovered()) { done(); return 0; }   // clicking elsewhere cancels
+        if (is_mod_key(key)) { c.capture_mod = key; continue; }
+        kb.key = key;
+        kb.mods = ImGui::GetIO().KeyMods & (ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiMod_Alt | ImGuiMod_Super);
+        done();
+        return 1;
+    }
+    if (c.capture_mod != ImGuiKey_None && !ImGui::IsKeyDown(c.capture_mod)) {
+        kb.key = c.capture_mod;
+        kb.mods = 0;
+        done();
+        return 1;
+    }
+    return 0;
+}
+
+// Draws a key chip whose right edge is at rt.x; returns its width. Click to capture; with modes,
+// right-click picks hold / toggle / always.
+float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact, bool* changed) {
+    Context& c = ctx();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    bool capturing = c.capture_id == id;
+    char buf[64];
+    if (capturing) {
+        if (c.capture_mod != ImGuiKey_None || (ImGui::GetIO().KeyMods & ImGuiMod_Mask_)) {
+            Keybind preview(ImGuiKey_None, BindMode::Hold, ImGui::GetIO().KeyMods & ImGuiMod_Mask_);
+            char mods[48];
+            key_label(preview, mods, sizeof mods);   // "Ctrl+Shift+"
+            snprintf(buf, sizeof buf, "%s...", preview.mods ? mods : "");
+        } else snprintf(buf, sizeof buf, "%s", ui_text("ui.press_key"));
+    } else key_label(kb, buf, sizeof buf);
+    const char* mode = kb.mode == BindMode::Hold ? ui_text("ui.mode_hold") : kb.mode == BindMode::Toggle ? ui_text("ui.mode_toggle") : "";
+    bool show_mode = !compact && !capturing && kb.key != ImGuiKey_None && *mode && changed;
+    float fs = compact ? c.fs - 1.5_dp : c.fs - 1_dp;
+    float tw = text_size(c.body, fs, buf).x;
+    float mw = show_mode ? text_size(c.body, fs - 1_dp, mode).x + 8_dp : 0.f;
+    float w = std::round(std::max(compact ? 34_dp : 64_dp, tw + mw + (compact ? 14_dp : 22_dp)));
+    ImVec2 pa(rt.x - w, rt.y);
+    ImGui::SetCursorScreenPos(pa);
+    ImGui::PushID(id);
+    bool clicked = ImGui::InvisibleButton("##key", ImVec2(w, h), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    bool hov = ImGui::IsItemHovered();
+    if (clicked && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !capturing) begin_capture(id);
+    if (changed && ImGui::IsItemClicked(ImGuiMouseButton_Right)) { popup_open("##mode", true); c.right_consumed_frame = ImGui::GetFrameCount(); }
+    if (capturing && poll_capture(kb, id) && changed) *changed = true;
+    float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
+    float cap = anim(ImGui::GetID("c"), capturing ? 1.f : 0.f, 16.f);
+    float pulse = capturing ? 0.55f + 0.45f * std::sin((float)c.time * 7.f) : 1.f;
+    field_frame(dl, pa, pa + ImVec2(w, h), hv, cap, 6_dp);
+    ImVec4 tc = kb.key == ImGuiKey_None && !capturing ? T().faint : (capturing ? T().accent_text : mix(T().muted, T().text, 0.7f + 0.3f * hv));
+    Box content = Box::at(ImVec2(std::round(pa.x + (w - tw - mw) * 0.5f), pa.y), ImVec2(tw + mw, h));
+    text_in(dl, c.body, fs, content.take_left(tw), col(tc, pulse), buf);
+    if (show_mode) text_in(dl, c.body, fs - 1_dp, content, col(T().faint), mode, AlignRight);
+    tip(hov && !capturing, id, changed ? ui_text("ui.key_hint") : ui_text("ui.key_hint_short"));
+
+    if (changed && begin_popup_anim("##mode", ImVec2(pa.x + w - 150_dp, pa.y + h + 6_dp), 150_dp, 5_dp, 3 * 30_dp - 2_dp)) {
+        const char* names[] = {ui_text("ui.mode_hold"), ui_text("ui.mode_toggle"), ui_text("ui.mode_always")};
+        for (int i = 0; i < 3; i++) {
+            ImGui::PushID(i);
+            ImVec2 ra = ImGui::GetCursorScreenPos();
+            ImDrawList* pdl = ImGui::GetWindowDrawList();
+            const float rw = 140_dp, rh = 28_dp;
+            if (ImGui::InvisibleButton("##m", ImVec2(rw, rh))) { kb.mode = (BindMode)i; *changed = true; popup_close_current(); }
+            float rhv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 20.f);
+            if (rhv > 0.f) pdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().hover, rhv * 0.7f), 6_dp);
+            bool sel = (int)kb.mode == i;
+            text_in(pdl, c.body, c.fs - 0.5_dp, Box::at(ra + ImVec2(10_dp, 0.f), ImVec2(100_dp, rh)), col(sel ? T().accent_text : T().text), names[i]);
+            if (sel) draw_check(pdl, ra + ImVec2(rw - 24_dp, 6_dp), 16_dp, 1.f, col(T().accent_text), 1.75f);
+            ImGui::PopID();
+        }
+        end_popup_anim();
+    }
+    ImGui::PopID();
+    return w;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Colour picker
+// ---------------------------------------------------------------------------------------------
+static ImVec4 hsv_to_rgb(float h, float s, float v, float a) {
+    ImVec4 r(0, 0, 0, a);
+    ImGui::ColorConvertHSVtoRGB(h, s, v, r.x, r.y, r.z);
+    return r;
+}
+
+static void sync_hsv(float* hsv, const ImVec4& c) {
+    float h, s, v;
+    ImGui::ColorConvertRGBtoHSV(c.x, c.y, c.z, h, s, v);
+    if (s > 0.0001f && v > 0.0001f) hsv[0] = h;
+    if (v > 0.0001f) hsv[1] = s;
+    hsv[2] = v;
+}
+
+// thin labelled slider used inside the picker (animation speed)
+static bool mini_slider(const char* id, const char* label, float* v, float mn, float mx, const char* fmt, float w) {
+    Context& c = ctx();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    const float h = 26_dp, lw = 58_dp, vw = 40_dp;
+    ImGui::InvisibleButton(id, ImVec2(w, h));
+    bool act = ImGui::IsItemActive(), hov = ImGui::IsItemHovered();
+    float tx0 = p.x + lw, tx1 = p.x + w - vw;
+    bool changed = false;
+    if (act) {
+        float t = saturate((ImGui::GetIO().MousePos.x - tx0) / (tx1 - tx0));
+        float nv = std::round((mn + (mx - mn) * t) * 10.f) / 10.f;
+        if (nv != *v) { *v = nv; changed = true; }
+    }
+    float hv = anim(ImGui::GetID(id), (hov || act) ? 1.f : 0.f, 18.f);
+    text_in(dl, c.body, c.fs - 1_dp, Box::at(p, ImVec2(lw, h)), col(T().muted), label);
+    float cy = std::round(p.y + h * 0.5f), f = saturate((*v - mn) / (mx - mn));
+    dl->AddRectFilled(ImVec2(tx0, cy - 2_dp), ImVec2(tx1, cy + 2_dp), col(raw(c.dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), 2_dp);
+    dl->AddRectFilled(ImVec2(tx0, cy - 2_dp), ImVec2(tx0 + (tx1 - tx0) * f, cy + 2_dp), col(T().accent), 2_dp);
+    ImVec2 kc(tx0 + (tx1 - tx0) * f, cy);
+    dl->AddCircleFilled(kc, 6_dp + hv, col(T().accent));
+    dl->AddCircleFilled(kc, 3.5_dp + hv, col(ImVec4(1, 1, 1, 1)));
+    char b[24];
+    snprintf(b, sizeof b, fmt, *v);
+    text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(tx1, p.y), ImVec2(p.x + w, p.y + h)), col(T().text), b, AlignRight);
+    return changed;
+}
+
+// Returns ColorEdit::Value when the colour changed, ColorEdit::Fx when its animation did.
+static int picker(ColorEdit& e, ControlState& cs) {
+    Context& c = ctx();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float w = 216_dp;
+    int changed = 0;
+    ColorFx none;
+    ColorFx& fx = e.fx ? *e.fx : none;
+    bool has_fx = e.fx != nullptr;
+    bool alpha = e.alpha;
+
+    // animation mode
+    if (has_fx) {
+        const char* modes[] = {ui_text("ui.fx_static"), ui_text("ui.fx_rainbow"), ui_text("ui.fx_pulse"), ui_text("ui.fx_gradient")};
+        ImVec2 sp = ImGui::GetCursorScreenPos();
+        int m = segment_control("##fxmode", modes, 4, fx.mode, sp, ImVec2(w, 28_dp), c.fs - 2_dp);
+        ImGui::SetCursorScreenPos(sp);
+        ImGui::Dummy(ImVec2(w, 28_dp));
+        if (m != fx.mode) {
+            fx.mode = m;
+            if ((m == 2 || m == 3) && !fx.has_c2) { fx.c2 = e.c2_default; fx.has_c2 = true; }
+            changed |= ColorEdit::Fx;
+            if (m < 2) cs.stop = 0;
+        }
+        ImGui::Dummy(ImVec2(1, 6_dp));
+    }
+    bool two_stops = has_fx && (fx.mode == 2 || fx.mode == 3);
+    if (!two_stops) cs.stop = 0;
+    // which colour is edited: the base, or the second stop of a pulse / gradient
+    ImVec4 base = *e.v;
+    ImVec4 v = cs.stop == 1 ? fx.c2 : base;
+    float* hsv = cs.hsv[cs.stop];
+
+    if (two_stops) {   // two stop buttons: "From" / "To"
+        ImVec2 sp = ImGui::GetCursorScreenPos();
+        float bw = (w - 6_dp) * 0.5f, bh = 28_dp;
+        for (int i = 0; i < 2; i++) {
+            ImVec2 a(sp.x + i * (bw + 6_dp), sp.y);
+            ImGui::SetCursorScreenPos(a);
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("##stop", ImVec2(bw, bh)) && cs.stop != i) { cs.stop = i; sync_hsv(cs.hsv[i], i == 0 ? base : fx.c2); }
+            float hv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
+            ImGui::PopID();
+            bool sel = cs.stop == i;
+            field_frame(dl, a, a + ImVec2(bw, bh), hv, sel ? 1.f : 0.f, 6_dp);
+            ImVec4 sc = i == 0 ? base : fx.c2;
+            Box row = Box::at(a, ImVec2(bw, bh)).inset(6_dp, 0.f);
+            Box sw = row.take_left(16_dp, 8_dp).left(16_dp, 16_dp);
+            if (sc.w < 0.999f) checker(dl, sw.min, sw.max, 4_dp, 4_dp);
+            dl->AddRectFilled(sw.min, sw.max, col(sc), 4_dp);
+            dl->AddRect(sw.min, sw.max, col(T().border), 4_dp);
+            text_in(dl, c.body, c.fs - 1_dp, row, col(sel ? T().text : T().muted), i == 0 ? ui_text("ui.fx_from") : ui_text("ui.fx_to"));
+        }
+        ImGui::SetCursorScreenPos(sp);
+        ImGui::Dummy(ImVec2(w, bh));
+        ImGui::Dummy(ImVec2(1, 6_dp));
+    }
+
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    // saturation / value square
+    const float sq_h = 150_dp;
+    ImGui::InvisibleButton("##sv", ImVec2(w, sq_h));
+    bool edited = false;
+    if (ImGui::IsItemActive()) {
+        ImVec2 m = ImGui::GetIO().MousePos;
+        hsv[1] = saturate((m.x - p.x) / w);
+        hsv[2] = 1.f - saturate((m.y - p.y) / sq_h);
+        edited = true;
+    }
+    ImVec4 hue = hsv_to_rgb(hsv[0], 1.f, 1.f, 1.f);
+    // white -> hue across, then transparent -> black down: two linear gradients on a real rounded rect
+    ImVec2 q = p + ImVec2(w, sq_h);
+    gradient_rect(dl, p, q, 8_dp, p, ImVec2(q.x, p.y), ImVec4(1, 1, 1, 1), hue);
+    gradient_rect(dl, p, q, 8_dp, p, ImVec2(p.x, q.y), ImVec4(0, 0, 0, 0), ImVec4(0, 0, 0, 1));
+    dl->AddRect(p, q, col(ImVec4(1, 1, 1, 0.06f)), 8_dp);
+    ImVec2 cur(p.x + hsv[1] * w, p.y + (1.f - hsv[2]) * sq_h);
+    dl->AddCircleFilled(cur, 7_dp, col(hsv_to_rgb(hsv[0], hsv[1], hsv[2], 1.f)));
+    dl->AddCircle(cur, 7_dp, col(ImVec4(1, 1, 1, 1)), 0, 2_dp);
+    dl->AddCircle(cur, 8_dp, col(ImVec4(0, 0, 0, 0.25f)));
+
+    // hue bar
+    ImGui::Dummy(ImVec2(1, 6_dp));
+    ImVec2 hp = ImGui::GetCursorScreenPos();
+    const float bh = 12_dp;
+    ImGui::InvisibleButton("##hue", ImVec2(w, bh));
+    // knobs travel inside the bar (inset by their radius) so they never hang over its ends
+    const float kr = 7_dp, tw = w - kr * 2.f;
+    if (ImGui::IsItemActive()) { hsv[0] = saturate((ImGui::GetIO().MousePos.x - hp.x - kr) / tw) * 0.9999f; edited = true; }
+    gradient_pill(dl, hp, hp + ImVec2(w, bh), [](float t) { return hsv_to_rgb(std::min(t, 0.9999f), 1.f, 1.f, 1.f); }, 96);
+    float hx = hp.x + kr + hsv[0] * tw;
+    dl->AddCircleFilled(ImVec2(hx, hp.y + bh * 0.5f), kr, col(hue));
+    dl->AddCircle(ImVec2(hx, hp.y + bh * 0.5f), kr, col(ImVec4(1, 1, 1, 1)), 0, 2_dp);
+
+    // alpha bar
+    if (alpha) {
+        ImGui::Dummy(ImVec2(1, 6_dp));
+        ImVec2 ap = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##alpha", ImVec2(w, bh));
+        if (ImGui::IsItemActive()) { v.w = saturate((ImGui::GetIO().MousePos.x - ap.x - kr) / tw); edited = true; }
+        checker(dl, ap, ap + ImVec2(w, bh), bh * 0.5f, 6_dp);
+        ImVec4 solid = with_alpha(v, 1.f);
+        gradient_pill(dl, ap, ap + ImVec2(w, bh), [solid](float t) { return with_alpha(solid, t); }, 32);
+        float ax = ap.x + kr + v.w * tw;
+        dl->AddCircleFilled(ImVec2(ax, ap.y + bh * 0.5f), kr, col(solid));
+        dl->AddCircle(ImVec2(ax, ap.y + bh * 0.5f), kr, col(ImVec4(1, 1, 1, 1)), 0, 2_dp);
+    }
+    if (edited) v = hsv_to_rgb(hsv[0], hsv[1], hsv[2], v.w);
+
+    // hex field + preview
+    ImGui::Dummy(ImVec2(1, 8_dp));
+    ImVec2 rp = ImGui::GetCursorScreenPos();
+    const float fh = 28_dp;
+    if (v.w < 0.999f) checker(dl, rp, rp + ImVec2(30_dp, fh), 6_dp, 6_dp);
+    dl->AddRectFilled(rp, rp + ImVec2(30_dp, fh), col(v), 6_dp);
+    dl->AddRect(rp, rp + ImVec2(30_dp, fh), col(T().border), 6_dp);
+    char hexbuf[16];
+    ImU32 u = ImGui::ColorConvertFloat4ToU32(v);
+    if (alpha) snprintf(hexbuf, sizeof hexbuf, "#%02X%02X%02X%02X", u & 0xFF, (u >> 8) & 0xFF, (u >> 16) & 0xFF, u >> 24);
+    else snprintf(hexbuf, sizeof hexbuf, "#%02X%02X%02X", u & 0xFF, (u >> 8) & 0xFF, (u >> 16) & 0xFF);
+    ImVec2 fa = rp + ImVec2(38_dp, 0);
+    bool fact = ImGui::GetActiveID() == ImGui::GetID("##hex");
+    field_frame(dl, fa, fa + ImVec2(w - 38_dp, fh), 0.f, fact ? 1.f : 0.f, 6_dp);
+    ImGui::SetCursorScreenPos(ImVec2(fa.x + 2_dp, text_top_for(c.body, c.fs, fa.y + fh * 0.5f) - 7_dp));
+    ImGui::SetNextItemWidth(w - 42_dp);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8_dp, 7_dp));
+    push_text_colors(T().text, T().faint);
+    bool hex_edited = ImGui::InputText("##hex", hexbuf, sizeof hexbuf, ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_AutoSelectAll);
+    ImGui::PopStyleColor(2);
+    if (hex_edited) {
+        const char* h = hexbuf[0] == '#' ? hexbuf + 1 : hexbuf;
+        size_t n = strlen(h);
+        if (n == 6 || n == 8) {
+            unsigned int r = 0, g = 0, b = 0, a = 255;
+            sscanf(h, "%02x%02x%02x", &r, &g, &b);
+            if (n == 8) sscanf(h + 6, "%02x", &a);
+            v = ImVec4(r / 255.f, g / 255.f, b / 255.f, alpha ? a / 255.f : 1.f);
+            sync_hsv(hsv, v);
+            edited = true;
+        }
+    }
+    ImGui::PopStyleVar();
+
+    if (edited) {
+        if (cs.stop == 1) { fx.c2 = v; fx.has_c2 = true; changed |= ColorEdit::Fx; }
+        else { *e.v = v; changed |= ColorEdit::Value; }
+    }
+
+    // animation speed (rainbow, pulse)
+    if (has_fx && (fx.mode == 1 || fx.mode == 2)) {
+        ImGui::Dummy(ImVec2(1, 6_dp));
+        float sp = fx.speed;
+        if (mini_slider("##fxspeed", ui_text("ui.fx_speed"), &sp, 0.1f, 3.f, "%.1fx", w)) { fx.speed = sp; changed |= ColorEdit::Fx; }
+    }
+    return changed;
+}
+
+// A swatch that opens the picker. id scopes the picker popup.
+int color_button_core(ColorEdit& e, ControlState& cs, const void* id, ImVec2 a, ImVec2 size) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::SetCursorScreenPos(a);
+    ImGui::PushID(id);
+    if (ImGui::InvisibleButton("##sw", size)) {
+        popup_toggle("##picker");
+        cs.stop = 0;
+        sync_hsv(cs.hsv[0], *e.v);
+        sync_hsv(cs.hsv[1], e.fx && e.fx->has_c2 ? e.fx->c2 : e.c2_default);
+    }
+    float h = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
+    float open = anim(ImGui::GetID("o"), popup_is_open("##picker") ? 1.f : 0.f, 18.f);
+    swatch(dl, a, a + size, e.show0, e.show1, e.gradient, 6_dp, std::max(h, open));
+    const float ppad = 12_dp;
+    float pw = 216_dp + ppad * 2.f;
+    ImVec2 pos(a.x + size.x - pw, a.y + size.y + 6_dp);
+    ImVec2 disp = ImGui::GetIO().DisplaySize;
+    int mode = e.fx ? e.fx->mode : 0;
+    float est = (e.alpha ? 268_dp : 250_dp) + (e.fx ? 34_dp : 0.f) + ((mode == 2 || mode == 3) ? 34_dp : 0.f) + ((mode == 1 || mode == 2) ? 32_dp : 0.f);
+    if (pos.y + est + ppad * 2.f > disp.y) pos.y = std::max(4_dp, a.y - est - ppad * 2.f - 6_dp);   // flip above when there's no room below
+    int changed = 0;
+    if (begin_popup_anim("##picker", pos, pw, ppad, est)) {
+        changed = picker(e, cs);
+        end_popup_anim();
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+// A colour setting's swatch: animated colours show live, edits go to the setting and its animation.
+static void color_button(Item& it, Setting* s, ImVec2 a, ImVec2 size, bool alpha) {
+    if (s == it.color) { it.swatch_min = a; it.swatch_max = a + size; }   // the right-click menu targets it
+    ColorFx fx = color_fx(s);
+    ColorEdit e;
+    e.v = (ImVec4*)s->ptr();
+    e.fx = s->fx ? &fx : nullptr;
+    e.c2_default = fx_second_color(s);
+    e.show0 = detail::live_color(s, 0.f);
+    e.gradient = fx.mode == 3;
+    e.show1 = e.gradient ? detail::live_color(s, 1.f) : e.show0;
+    e.alpha = alpha;
+    int changed = color_button_core(e, it.cs, s, a, size);
+    if (changed & ColorEdit::Fx) set_color_fx(s, fx);
+    if (changed & ColorEdit::Value) fire_changed(s);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Items
+// ---------------------------------------------------------------------------------------------
+float item_height(Item& it, float width) {
+    switch (it.type) {
+    case IT_Toggle: case IT_Checkbox: return K_ROW;
+    case IT_SliderF: case IT_SliderI: case IT_Range: return K_SLIDER;
+    case IT_Combo: case IT_Multi: case IT_Color: case IT_Key: case IT_Input: case IT_ComboText: return K_FIELD;
+    case IT_Select: return 24_dp + std::min((int)it.options.size(), it.rows) * 30_dp + 8_dp;
+    case IT_Button: return 34_dp;
+    case IT_Text: return ctx().body->CalcTextSizeA(ctx().fs - 1_dp, FLT_MAX, width, it.label.c_str()).y + 2_dp;
+    case IT_Separator: return 9_dp;
+    case IT_Custom: return it.last_h;
+    case IT_Segmented: return segmented_height(it, width);
+    case IT_Curve: return 20_dp + 6_dp + 132_dp;
+    case IT_List: return list_height(it);
+    case IT_Preview: return dp(it.height);
+    case IT_Control: return std::round(dp(it.control_opts.height > 0.f ? it.control_opts.height : 32.f));
+    }
+    return K_ROW;
+}
+
+// Switch or checkbox row. reserved: pixels kept free left of the switch for attachments the
+// caller drew first (a toggle's colour swatch).
+bool toggle_core(const RowSpec& r, bool* vp, float w, bool checkbox, float reserved) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool& v = *vp;
+
+    // attachments sit between the label and the switch and take their own clicks
+    float right = p.x + w;
+    float sw_w = checkbox ? 0.f : 36_dp;
+    float ax = right - sw_w - (sw_w > 0.f ? 10_dp : 0.f) - reserved;
+
+    bool clicked = false, hov = false, held = false;
+    if (ax - p.x >= 1.f || checkbox) {
+        ImGui::SetCursorScreenPos(p);
+        clicked = ImGui::InvisibleButton("##row", ImVec2(std::max(1.f, ax - p.x), K_ROW));
+        hov = ImGui::IsItemHovered();
+        held = ImGui::IsItemActive();
+        row_tip(r, hov);
+    }
+    if (!checkbox) {
+        ImGui::SetCursorScreenPos(ImVec2(right - sw_w, p.y));
+        clicked |= ImGui::InvisibleButton("##sw", ImVec2(sw_w, K_ROW));
+        hov |= ImGui::IsItemHovered();
+        held |= ImGui::IsItemActive();
+    }
+    if (clicked) v = !v;
+    float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
+    float on = anim(ImGui::GetID("on"), v ? 1.f : 0.f, 16.f);
+    float pr = anim(ImGui::GetID("pr"), held ? 1.f : 0.f, 24.f);
+
+    if (checkbox) {
+        const float bs = 18_dp;
+        ImVec2 ba(p.x, std::round(p.y + (K_ROW - bs) * 0.5f)), bb = ba + ImVec2(bs, bs);
+        dl->AddRectFilled(ba, bb, col(mix(mix(T().raised, T().hover, hv * 0.6f), T().accent, on)), 5_dp);
+        dl->AddRect(ba, bb, col(mix(mix(T().border, T().faint, hv * 0.6f), T().accent, on)), 5_dp);
+        draw_check(dl, ba, bs, on, col(T().on_accent), 2.f);   // the tick draws itself in
+        if (has_label(r) || has_tip(r) || r.item) row_label(dl, r, ImVec2(p.x + bs + 10_dp, p.y), K_ROW, hv, ax - p.x - bs - 10_dp);
+    } else {
+        if (has_label(r) || has_tip(r) || r.item) row_label(dl, r, p, K_ROW, hv, ax - p.x - 8_dp);
+        const float th = 20_dp;
+        ImVec2 ta(right - sw_w, std::round(p.y + (K_ROW - th) * 0.5f)), tb = ta + ImVec2(sw_w, th);
+        ImVec4 off = raw(ctx().dark) ? mix(T().hover, T().faint, hv * 0.35f) : mix(ImVec4(0.82f, 0.84f, 0.87f, 1.f), ImVec4(0.74f, 0.76f, 0.80f, 1.f), hv);
+        dl->AddRectFilled(ta, tb, col(mix(off, T().accent, on)), th * 0.5f);
+        float kr = 7_dp;
+        float stretch = pr * 4_dp;
+        float kx0 = ta.x + 3_dp + (sw_w - 6_dp - kr * 2.f - stretch) * on;
+        ImVec2 ka(kx0, ta.y + 3_dp), kb(kx0 + kr * 2.f + stretch, ta.y + 3_dp + kr * 2.f);
+        dl->AddRectFilled(ka + ImVec2(0, 1_dp), kb + ImVec2(0, 1_dp), col(ImVec4(0, 0, 0, 0.22f)), kr);
+        dl->AddRectFilled(ka, kb, col(mix(raw(ctx().dark) ? T().muted : ImVec4(1, 1, 1, 1), ImVec4(1, 1, 1, 1), on)), kr);
+    }
+    return clicked;
+}
+
+static void draw_toggle(Item& it, float w, bool checkbox) {
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float reserved = 0.f;
+    if (it.color) {   // the swatch first: it takes its own clicks
+        float sw_w = checkbox ? 0.f : 36_dp;
+        float ax = p.x + w - sw_w - (sw_w > 0.f ? 10_dp : 0.f) - 24_dp;
+        color_button(it, it.color, ImVec2(ax, p.y + 6_dp), ImVec2(24_dp, 18_dp), it.color_alpha);
+        reserved = 30_dp;
+        ImGui::SetCursorScreenPos(p);
+    }
+    if (toggle_core(item_row(it), (bool*)it.s->ptr(), w, checkbox, reserved)) fire_changed(it.s);
+}
+
+static void slider_track(ImDrawList* dl, ImVec2 a, float w, float f0, float f1) {
+    const float th = 4_dp;
+    ImVec2 ta(a.x, a.y - th * 0.5f), tb(a.x + w, a.y + th * 0.5f);
+    dl->AddRectFilled(ta, tb, col(raw(ctx().dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), th * 0.5f);
+    if (f1 > f0) dl->AddRectFilled(ImVec2(a.x + w * f0, ta.y), ImVec2(a.x + w * f1, tb.y), col(T().accent), th * 0.5f);
+}
+
+static void slider_knob(ImDrawList* dl, ImVec2 c, float hv, float act) {
+    float halo = std::max(hv * 0.6f, act);
+    if (halo > 0.f) dl->AddCircleFilled(c, 7_dp + 5_dp * halo, col(T().accent, 0.18f * halo));
+    float r = 7_dp + act * 1_dp;
+    dl->AddCircleFilled(c + ImVec2(0, 1_dp), r, col(ImVec4(0, 0, 0, 0.25f)));
+    dl->AddCircleFilled(c, r, col(T().accent));
+    dl->AddCircleFilled(c, r - 2.5_dp, col(ImVec4(1, 1, 1, 1)));
+}
+
+static float slider_step(int kind, const char* fmt, float mn, float mx) {
+    if (kind == SliderInt) return 1.f;
+    int d = fmt_decimals(fmt);
+    return d >= 0 ? std::pow(10.f, (float)-d) : (mx - mn) / 100.f;
+}
+
+// Slider row: label and value on top (click the value to type one), track below. Range sliders
+// have two knobs. compact: no label row, just the track (the value shows as a tooltip).
+bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const char* fmt, ControlState& st, float w, bool compact) {
+    Context& c = ctx();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool is_int = kind == SliderInt;
+    bool is_range = kind == SliderRange;
+    float* fv = (float*)vp;
+    int* iv = (int*)vp;
+    ImVec2* rv = (ImVec2*)vp;
+    const float label_h = compact ? 0.f : 20_dp;
+    const float total_h = compact ? K_SLIDER - 20_dp : K_SLIDER;
+    bool changed = false;
+
+    char buf[64];
+    if (is_range) {
+        char a[24], b[24];
+        snprintf(a, sizeof a, fmt, rv->x);
+        snprintf(b, sizeof b, fmt, rv->y);
+        snprintf(buf, sizeof buf, "%s - %s", a, b);
+    } else if (is_int) snprintf(buf, sizeof buf, fmt, *iv);
+    else snprintf(buf, sizeof buf, fmt, *fv);
+    float vw = text_size(c.body, c.fs - 0.5_dp, buf).x;
+
+    auto begin_edit = [&] {
+        if (compact) return;
+        st.editing = true;
+        if (is_int) snprintf(st.edit_buf, sizeof st.edit_buf, "%d", *iv);
+        else {
+            int d = std::max(0, fmt_decimals(fmt));
+            snprintf(st.edit_buf, sizeof st.edit_buf, "%.*f", d, *fv);
+        }
+    };
+    auto commit = [&](float v) {
+        if (is_int) {
+            int nv = (int)clampf((float)std::lround(v), mn, mx);
+            if (nv != *iv) { *iv = nv; changed = true; }
+        } else {
+            float nv = clampf(quantize(v, fmt), mn, mx);
+            if (nv != *fv) { *fv = nv; changed = true; }
+        }
+    };
+
+    // value label: click it to type a value
+    bool was_editing = st.editing;
+    bool val_hov = false;
+    if (!is_range && !was_editing && !compact) {
+        ImGui::SetCursorScreenPos(ImVec2(p.x + w - vw - 8_dp, p.y));
+        if (ImGui::InvisibleButton("##val", ImVec2(vw + 8_dp, label_h))) begin_edit();
+        val_hov = ImGui::IsItemHovered();
+        tip(val_hov, &st.edit_buf, ui_text("ui.type_value"));
+    }
+
+    // track
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + label_h));
+    ImGui::InvisibleButton("##track", ImVec2(w, total_h - label_h));
+    bool hov = ImGui::IsItemHovered() || ImGui::IsItemActive();
+    bool act = ImGui::IsItemActive();
+    if (compact) tip(hov, &st, buf, true);   // no label row: the value shows while hovered or dragged
+    else row_tip(r, hov);
+    const float pad = 7_dp, tw = w - pad * 2.f;
+    float mouse_f = saturate((ImGui::GetIO().MousePos.x - (p.x + pad)) / tw);
+    float mouse_v = mn + (mx - mn) * mouse_f;
+    if (ImGui::IsItemActivated() && is_range) {
+        st.handle = std::fabs(mouse_v - rv->x) <= std::fabs(mouse_v - rv->y) ? 0 : 1;
+        if (rv->x == rv->y) st.handle = mouse_v > rv->y ? 1 : 0;
+    }
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !is_range) begin_edit();
+    if (act) {
+        if (is_range) {
+            ImVec2& rr = *rv;
+            float q = quantize(mouse_v, fmt);
+            if (st.handle == 0) { float nv = std::min(q, rr.y); changed |= nv != rr.x; rr.x = nv; }
+            else { float nv = std::max(q, rr.x); changed |= nv != rr.y; rr.y = nv; }
+        } else commit(mouse_v);
+    }
+    // arrow keys nudge a hovered slider (Shift = 10 steps)
+    bool row_hov = ImGui::IsMouseHoveringRect(p, p + ImVec2(w, total_h)) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    if (row_hov && !st.editing && !is_range && !ImGui::GetIO().WantTextInput && !c.search[0]) {
+        float step = slider_step(kind, fmt, mn, mx) * (ImGui::GetIO().KeyShift ? 10.f : 1.f);
+        float cur = is_int ? (float)*iv : *fv;
+        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow)) commit(cur + step);
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_DownArrow)) commit(cur - step);
+    }
+    float hv = anim(ImGui::GetID("h"), hov || row_hov ? 1.f : 0.f, 18.f);
+    float ac = anim(ImGui::GetID("a"), act ? 1.f : 0.f, 20.f);
+    float vh = anim(ImGui::GetID("vh"), val_hov ? 1.f : 0.f, 20.f);
+
+    if (!compact) {
+        row_label(dl, r, p, label_h, hv, w - vw - 16_dp);
+        if (!st.editing) {
+            Box vb(ImVec2(p.x + w - vw, p.y), ImVec2(p.x + w, p.y + label_h));
+            if (vh > 0.f) dl->AddRectFilled(vb.min - ImVec2(6_dp, 1_dp), vb.max + ImVec2(6_dp, 1_dp), col(T().hover, vh * 0.8f), 5_dp);
+            float lit = r.lit ? 1.f : std::max(ac, std::max(hv * 0.5f, vh));
+            text_in(dl, c.body, c.fs - 0.5_dp, vb, col(mix(T().muted, T().accent_text, lit)), buf, AlignRight);
+        }
+    }
+
+    float ty = std::round(p.y + label_h + (total_h - label_h) * 0.5f);
+    ImVec2 ta(p.x + pad, ty);
+    if (is_range) {
+        float f0 = anim(ImGui::GetID("f0"), saturate((rv->x - mn) / (mx - mn)), 28.f);
+        float f1 = anim(ImGui::GetID("f1"), saturate((rv->y - mn) / (mx - mn)), 28.f);
+        slider_track(dl, ta, tw, f0, f1);
+        slider_knob(dl, ImVec2(ta.x + tw * f0, ty), hv, act && st.handle == 0 ? ac : 0.f);
+        slider_knob(dl, ImVec2(ta.x + tw * f1, ty), hv, act && st.handle == 1 ? ac : 0.f);
+    } else {
+        float val = is_int ? (float)*iv : *fv;
+        float f = anim(ImGui::GetID("f"), saturate((val - mn) / (mx - mn)), 28.f);
+        slider_track(dl, ta, tw, 0.f, f);
+        slider_knob(dl, ImVec2(ta.x + tw * f, ty), hv, ac);
+    }
+
+    // inline value editor: a compact field in place of the value, same height as the label row
+    if (st.editing) {
+        const float eh = 24_dp;
+        float ew = std::max(72_dp, vw + 28_dp);
+        ImVec2 ea(std::round(p.x + w - ew), std::round(p.y + (label_h - eh) * 0.5f));
+        dl->AddRectFilled(ea, ea + ImVec2(ew, eh), col(T().raised), 6_dp);
+        stroke_rect(dl, ea, ea + ImVec2(ew, eh), col(T().accent), 6_dp, 1.f);
+        dl->AddRectFilled(ea - ImVec2(3_dp, 3_dp), ea + ImVec2(ew + 3_dp, eh + 3_dp), col(T().accent, 0.12f), 9_dp);
+        const float epad = 4_dp;
+        ImGui::SetCursorScreenPos(ImVec2(ea.x, text_top_for(c.body, c.fs, ea.y + eh * 0.5f) - epad));
+        ImGui::SetNextItemWidth(ew);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8_dp, epad));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+        if (!was_editing) ImGui::SetKeyboardFocusHere();
+        push_text_colors(T().text, T().faint);
+        bool done = ImGui::InputText("##edit", st.edit_buf, sizeof st.edit_buf, ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(2);
+        bool cancel = ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape);
+        bool lost = was_editing && !ImGui::IsItemActive();
+        if (cancel) st.editing = false;
+        else if (done || lost) {
+            st.editing = false;
+            if (st.edit_buf[0]) commit((float)atof(st.edit_buf));
+        }
+    }
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, total_h));
+    return changed;
+}
+
+static void draw_slider(Item& it, float w) {
+    int kind = it.type == IT_SliderI ? SliderInt : it.type == IT_Range ? SliderRange : SliderFloat;
+    float mn = kind == SliderInt ? (float)it.imin : it.fmin, mx = kind == SliderInt ? (float)it.imax : it.fmax;
+    if (slider_core(item_row(it), kind, it.s->ptr(), mn, mx, it.fmt.c_str(), it.cs, w, false)) fire_changed(it.s);
+}
+
+static std::string multi_summary(const std::vector<std::string>& options, uint64_t m) {
+    std::string r;
+    int n = 0;
+    for (size_t i = 0; i < options.size(); i++)
+        if (m & (1ull << i)) { if (n++) r += ", "; r += options[i]; }
+    return r;
+}
+
+// Combo row: a field that opens a list. One of sel (single choice) / mask (multi-select) is set.
+// field_only: no label column, the field spans the row. opened: set when the field was clicked.
+bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<std::string>& options, float w, bool field_only, bool* opened) {
+    Context& c = ctx();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool multi = mask != nullptr;
+    bool changed = false;
+    float fw = field_only ? w : std::min(std::max(w * 0.52f, 120_dp), 220_dp);
+    ImVec2 fa(p.x + w - fw, p.y), fb(p.x + w, p.y + K_FIELD);
+
+    bool lhov = false;
+    if (!field_only) {
+        ImGui::SetCursorScreenPos(p);
+        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - fw - 8_dp), K_FIELD));
+        lhov = ImGui::IsItemHovered();
+        row_tip(r, lhov);
+    }
+    ImGui::SetCursorScreenPos(fa);
+    if (ImGui::InvisibleButton("##field", ImVec2(fw, K_FIELD))) { popup_toggle("##list"); if (opened) *opened = true; }
+    bool hov = ImGui::IsItemHovered();
+    if (field_only) row_tip(r, hov);
+    bool open = popup_is_open("##list");
+    float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
+    float op = anim(ImGui::GetID("o"), open ? 1.f : 0.f, 16.f);
+
+    int cur = !multi && sel ? *sel : -1;
+
+    if (!field_only) row_label(dl, r, p, K_FIELD, std::max(hv, lhov ? 1.f : 0.f), w - fw - 8_dp);
+    field_frame(dl, fa, fb, hv, op);
+    std::string shown;
+    bool empty = false;
+    if (multi) { shown = multi_summary(options, *mask); if (shown.empty()) { shown = ui_text("ui.none"); empty = true; } }
+    else shown = (cur >= 0 && cur < (int)options.size()) ? options[cur] : "-";
+    text_in(dl, c.body, c.fs - 0.5_dp, Box(fa + ImVec2(11_dp, 0.f), ImVec2(fb.x - 28_dp, fb.y)), col(empty ? T().faint : T().text), shown.c_str());
+    // chevron rotates as the list opens
+    ImVec2 cc(fb.x - 16_dp, fa.y + K_FIELD * 0.5f);
+    float ang = op * IM_PI;
+    float cs = std::cos(ang), sn = std::sin(ang);
+    ImVec2 pts[3] = {ImVec2(-4_dp, -2_dp), ImVec2(0.f, 2_dp), ImVec2(4_dp, -2_dp)};
+    for (auto& q : pts) q = ImVec2(cc.x + q.x * cs - q.y * sn, cc.y + q.x * sn + q.y * cs);
+    polyline(dl, pts, 3, col(mix(T().muted, T().text, hv)), 1.6_dp);
+
+    const int max_rows = 8;
+    const float row_h = 28_dp, row_step = 30_dp;
+    if (begin_popup_anim("##list", ImVec2(fa.x, fb.y + 6_dp), fw, 5_dp, std::min((int)options.size(), max_rows) * row_step - 2_dp)) {
+        float iw = fw - 10_dp;
+        bool scroll = (int)options.size() > max_rows;
+        if (scroll) ImGui::BeginChild("##scroll", ImVec2(iw, max_rows * row_step), 0, 0);
+        for (size_t i = 0; i < options.size(); i++) {
+            ImGui::PushID((int)i);
+            ImVec2 ra = ImGui::GetCursorScreenPos();
+            float rw = scroll ? iw - 10_dp : iw;
+            bool is_sel = multi ? ((*mask >> i) & 1ull) != 0 : cur == (int)i;
+            if (ImGui::InvisibleButton("##o", ImVec2(rw, row_h))) {
+                if (multi) *mask ^= (1ull << i);
+                else { *sel = (int)i; popup_close_current(); }
+                changed = true;
+            }
+            ImDrawList* rdl = ImGui::GetWindowDrawList();
+            float rh = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
+            float rs = anim(ImGui::GetID("s"), is_sel ? 1.f : 0.f, 18.f);
+            if (rh > 0.f) rdl->AddRectFilled(ra, ra + ImVec2(rw, row_h), col(T().hover, rh * 0.7f), 6_dp);
+            float tx = ra.x + 10_dp;
+            if (multi) {
+                ImVec2 ba(ra.x + 9_dp, ra.y + 7_dp), bb = ba + ImVec2(14_dp, 14_dp);
+                rdl->AddRectFilled(ba, bb, col(mix(T().raised, T().accent, rs)), 4_dp);
+                rdl->AddRect(ba, bb, col(mix(T().border, T().accent, rs)), 4_dp);
+                draw_check(rdl, ba, 14_dp, rs, col(T().on_accent), 1.75f);
+                tx += 22_dp;
+            }
+            text_in(rdl, c.body, c.fs - 0.5_dp, Box(ImVec2(tx, ra.y), ImVec2(ra.x + rw - 28_dp, ra.y + row_h)), col(mix(T().text, T().accent_text, multi ? 0.f : rs)), options[i].c_str());
+            if (!multi) draw_check(rdl, ImVec2(ra.x + rw - 24_dp, ra.y + 6_dp), 16_dp, rs, col(T().accent_text), 1.75f);
+            ImGui::PopID();
+        }
+        if (scroll) ImGui::EndChild();
+        end_popup_anim();
+    }
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, K_FIELD));
+    return changed;
+}
+
+static void draw_combo(Item& it, float w) {
+    Context& c = ctx();
+    bool opened = false;
+    if (it.type == IT_ComboText) {   // a string value picked from a refreshed list (files): edited as an index
+        if (it.refresh && it.rescan.due(c.files_epoch)) it.refresh(it.options, it.values);
+        std::string& sv = *(std::string*)it.s->ptr();
+        int cur = -1;
+        for (size_t i = 0; i < it.values.size(); i++) if (it.values[i] == sv) cur = (int)i;
+        if (combo_core(item_row(it), &cur, nullptr, it.options, w, false, &opened) && cur >= 0 && cur < (int)it.values.size()) {
+            sv = it.values[cur];
+            fire_changed(it.s);
+        }
+    } else if (it.type == IT_Multi) {
+        if (combo_core(item_row(it), nullptr, (uint64_t*)it.s->ptr(), it.options, w, false, &opened)) fire_changed(it.s);
+    } else {
+        if (combo_core(item_row(it), (int*)it.s->ptr(), nullptr, it.options, w, false, &opened)) fire_changed(it.s);
+    }
+    if (opened) it.rescan.epoch = -1;
+}
+
+static void draw_select(Item& it, float w) {
+    Context& c = ctx();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    label_text(dl, it, p, 20_dp, 0.f, w);
+    int rows = std::min((int)it.options.size(), it.rows);
+    const float step = 30_dp, rh = 28_dp;
+    ImVec2 la(p.x, p.y + 24_dp), lb(p.x + w, la.y + rows * step + 8_dp);
+    dl->AddRectFilled(la, lb, col(T().raised), 8_dp);
+    dl->AddRect(la, lb, col(T().border), 8_dp);
+    ImGui::SetCursorScreenPos(la + ImVec2(4_dp, 4_dp));
+    bool scroll = (int)it.options.size() > rows;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2_dp));
+    ImGui::BeginChild("##sel", ImVec2(w - 8_dp, rows * step), 0, ImGuiWindowFlags_NoBackground);
+    ImDrawList* cdl = ImGui::GetWindowDrawList();
+    int& v = *(int*)it.s->ptr();
+    float rw = w - 8_dp - (scroll ? 10_dp : 0.f);
+    for (size_t i = 0; i < it.options.size(); i++) {
+        ImGui::PushID((int)i);
+        ImVec2 ra = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##r", ImVec2(rw, rh))) { v = (int)i; fire_changed(it.s); }
+        float rhv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
+        float rs = anim(ImGui::GetID("s"), v == (int)i ? 1.f : 0.f, 18.f);
+        if (rs > 0.f) cdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().accent, 0.14f * rs), 6_dp);
+        if (rhv > 0.f && rs < 1.f) cdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().hover, rhv * 0.6f * (1.f - rs)), 6_dp);
+        if (rs > 0.f) cdl->AddRectFilled(ra + ImVec2(0, 8_dp), ra + ImVec2(3_dp, 20_dp), col(T().accent, rs), 2_dp);
+        text_in(cdl, c.body, c.fs - 0.5_dp, Box(ra + ImVec2(12_dp, 0.f), ra + ImVec2(rw - 8_dp, rh)), col(mix(mix(T().muted, T().text, 0.6f + 0.4f * rhv), T().accent_text, rs)), it.options[i].c_str());
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, item_height(it, w)));
+}
+
+static void draw_color_row(Item& it, float w) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - 48_dp), K_FIELD));
+    bool hov = ImGui::IsItemHovered();
+    tooltip_for(it, hov);
+    label_text(dl, it, p, K_FIELD, hov ? 1.f : 0.f, w - 48_dp);
+    color_button(it, it.s, ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp), it.alpha);
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, K_FIELD));
+}
+
+// Key row: label, and a chip on the right (click to capture; right-click picks hold / toggle / always).
+bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool labelled = has_label(r) || r.item;
+    bool hov = false;
+    if (labelled) {
+        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - 110_dp), K_FIELD));
+        hov = ImGui::IsItemHovered();
+        row_tip(r, hov);
+    }
+    bool changed = false;
+    float kw = key_chip_ex(*k, id, ImVec2(p.x + w, p.y + 3_dp), 26_dp, false, &changed);
+    if (labelled) row_label(dl, r, p, K_FIELD, hov ? 1.f : 0.f, w - kw - 8_dp);
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, K_FIELD));
+    return changed;
+}
+
+static void draw_key_row(Item& it, float w) {
+    Setting* s = it.s;
+    if (key_row_core(item_row(it), (Keybind*)s->ptr(), s, w)) { s->latch = false; fire_changed(s); }
+}
+
+static int input_resize(ImGuiInputTextCallbackData* d) {
+    if (d->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+        std::string* s = (std::string*)d->UserData;
+        s->resize((size_t)d->BufTextLen);
+        d->Buf = (char*)s->c_str();
+    }
+    return 0;
+}
+
+// Text field row: label on the left (if any), the field on the right; without a label the field spans the row.
+bool input_core(const RowSpec& r, std::string* sp, const char* hint, float w) {
+    Context& c = ctx();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool labelled = has_label(r);
+    float fw = labelled ? std::min(std::max(w * 0.52f, 120_dp), 220_dp) : w;
+    if (labelled) row_label(dl, r, p, K_FIELD, 0.f, w - fw - 8_dp);
+    ImVec2 fa(p.x + w - fw, p.y);
+    ImGuiID id = ImGui::GetID("##in");
+    bool act = ImGui::GetActiveID() == id;
+    float ac = anim(ImGui::GetID("a"), act ? 1.f : 0.f, 18.f);
+    field_frame(dl, fa, fa + ImVec2(fw, K_FIELD), 0.f, ac);
+    std::string& s = *sp;
+    ImGui::SetCursorScreenPos(ImVec2(fa.x + 1_dp, text_top_for(c.body, c.fs, fa.y + K_FIELD * 0.5f) - 7_dp));
+    ImGui::SetNextItemWidth(fw - 2_dp);
+    push_text_colors(T().text, T().faint);
+    bool changed = ImGui::InputTextWithHint("##in", hint ? hint : "", (char*)s.c_str(), s.capacity() + 1, ImGuiInputTextFlags_CallbackResize, input_resize, &s);
+    ImGui::PopStyleColor(2);
+    row_tip(r, ImGui::IsItemHovered());
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, K_FIELD));
+    return changed;
+}
+
+static void draw_input(Item& it, float w) {
+    if (input_core(item_row(it), (std::string*)it.s->ptr(), it.hint.c_str(), w)) fire_changed(it.s);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Validation: values from configs, the clipboard or value binds stay inside what the widget allows
+// ---------------------------------------------------------------------------------------------
+void clamp_value(Setting* s, Value& v) {
+    Item* it = s ? s->owner : nullptr;
+    if (!it || it->s != s || v.kind != s->kind) return;   // companions (colour, key, binds) have no range
+    auto opt_count = [&] { return (int)it->options.size(); };
+    switch (it->type) {
+    case IT_SliderF: {
+        float lo = std::min(it->fmin, it->fmax), hi = std::max(it->fmin, it->fmax);
+        v.f = std::isfinite(v.f) ? clampf(v.f, lo, hi) : s->def.f;
+        break;
+    }
+    case IT_SliderI: v.i = std::max(std::min(it->imin, it->imax), std::min(v.i, std::max(it->imin, it->imax))); break;
+    case IT_Range: {
+        float lo = std::min(it->fmin, it->fmax), hi = std::max(it->fmin, it->fmax);
+        if (!std::isfinite(v.v.x) || !std::isfinite(v.v.y)) { v.v = s->def.v; break; }
+        v.v.x = clampf(v.v.x, lo, hi);
+        v.v.y = clampf(v.v.y, lo, hi);
+        if (v.v.x > v.v.y) std::swap(v.v.x, v.v.y);
+        break;
+    }
+    case IT_Combo: case IT_Select: case IT_Segmented:
+        if (opt_count() > 0) v.i = std::max(0, std::min(v.i, opt_count() - 1));
+        break;
+    case IT_Multi: if (opt_count() < 64) v.m &= (1ull << opt_count()) - 1ull; break;
+    case IT_Curve: normalize_curve(v.cv); break;
+    case IT_Color:
+        v.c = ImVec4(saturate(v.c.x), saturate(v.c.y), saturate(v.c.z), saturate(v.c.w));
+        break;
+    default: break;
+    }
+}
+
+void sanitize(Setting* s) {
+    Value v = s->stored();
+    clamp_value(s, v);
+    if (!stored_equals(s, v)) store_value(s, v);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Right-click menu (reset / copy / paste / key binds) and the "changed" marker
+// ---------------------------------------------------------------------------------------------
+// IT_Control: the control column's width
+static float control_width(Item& it, float w) {
+    if (it.control_opts.full_width || it.label.empty()) return w;
+    if (it.control_opts.control_width > 0.f) return std::min(w, std::round(dp(it.control_opts.control_width)));
+    return std::min(std::max(w * 0.52f, 120_dp), 220_dp);
+}
+
+// A host-drawn control: Tessera carves the row and draws the label, the host draws the control.
+static void draw_control(Item& it, float w) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float h = item_height(it, w);
+    float cw = control_width(it, w);
+    bool labelled = !it.label.empty() && !it.control_opts.full_width;
+    Box row = Box::at(p, ImVec2(w, h));
+    Box control(ImVec2(p.x + w - cw, p.y), row.max);
+    Box label = labelled ? Box(p, ImVec2(std::max(p.x, control.min.x - 8_dp), p.y + h)) : Box(p, ImVec2(p.x, p.y + h));
+    bool disabled = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+    bool row_hov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(row.min, row.max);
+    if (labelled) {
+        ImGui::SetCursorScreenPos(p);
+        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, label.w()), h));
+        tooltip_for(it, ImGui::IsItemHovered());
+    } else tooltip_for(it, row_hov);   // the control's own tooltips (drawn after) win
+    float hv = anim(ImGui::GetID("h"), row_hov ? 1.f : 0.f, 18.f);
+    float en = anim(ImGui::GetID("en"), disabled ? 0.f : 1.f, 16.f);
+    if (labelled) label_text(dl, it, p, h, hv, label.w());
+    ControlCtx cx;
+    cx.row = row;
+    cx.label = label;
+    cx.control = control;
+    cx.hover = hv;
+    cx.enabled = en;
+    cx.disabled = disabled;
+    cx.dl = dl;
+    ImGui::SetCursorScreenPos(control.min);
+    ImGui::PushID("##control");
+    ImGui::BeginGroup();
+    bool changed = it.control_fn && it.control_fn(cx, it.s ? it.s->ptr() : nullptr);
+    ImGui::EndGroup();
+    ImGui::PopID();
+    if (changed && it.s) fire_changed(it.s);
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, h));
+}
+
+bool item_modified(Item& it) {
+    auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
+    return mod(it.s) || mod(it.color) || mod(it.bind);
+}
+
+static float label_center_y(Item& it, float w) {
+    switch (it.type) {
+    case IT_Toggle: case IT_Checkbox: return K_ROW * 0.5f;
+    case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Select: case IT_Curve: case IT_List: return 10_dp;
+    case IT_Combo: case IT_Multi: case IT_Color: case IT_Key: case IT_Input: case IT_ComboText: return K_FIELD * 0.5f;
+    case IT_Segmented: return segmented_height(it, w) > K_FIELD + 1.f ? 10_dp : K_FIELD * 0.5f;
+    case IT_Control: return it.control_opts.full_width ? -1.f : item_height(it, w) * 0.5f;
+    default: return -1.f;
+    }
+}
+
+static void item_context(Item& it, ImVec2 p, float w, float h) {
+    Context& c = ctx();
+    if (!it.s) return;
+    ImVec2& menu_pos = c.ctx_menu_at;
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && c.right_consumed_frame != ImGui::GetFrameCount() &&
+        ImGui::IsMouseHoveringRect(p, p + ImVec2(w, h)) && ImGui::IsWindowHovered()) {
+        popup_open("##ctx", false);
+        menu_pos = ImGui::GetIO().MousePos;
+        c.right_consumed_frame = ImGui::GetFrameCount();
+        // the menu acts on what was right-clicked: the colour swatch, or else the setting's value
+        it.ctx_color = it.color && it.swatch_max.x > it.swatch_min.x && ImGui::IsMouseHoveringRect(it.swatch_min, it.swatch_max);
+    }
+    bool on_color = it.ctx_color && it.color;
+    Setting* target = on_color ? it.color : it.s;
+    bool can_bind = !on_color && bindable(it) && it.s->vb;
+    int extra = on_color ? 0 : (int)it.menu.size();
+    float est = (can_bind ? 4 : 3) * 32_dp - 2_dp + (extra ? 9_dp + extra * 32_dp : 0.f);
+    if (!begin_popup_anim("##ctx", menu_pos + ImVec2(2_dp, 2_dp), 212_dp, 6_dp, est)) {
+        value_binds_popup(it);
+        return;
+    }
+    const float rw = 200_dp;
+    auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
+    bool modified = on_color ? mod(it.color) : mod(it.s) || mod(it.bind);
+    if (menu_row("##reset", TS_ICON_ROTATE_CCW, ui_text("ui.reset_default"), nullptr, modified, rw)) {
+        auto rs = [](Setting* s) {
+            if (!s) return;
+            s->reset(); fire_changed(s);
+            if (s->fx) { s->fx->reset(); fire_changed(s->fx); }
+            if (s->vb) { s->vb->reset(); fire_changed(s->vb); }
+        };
+        if (on_color) rs(it.color);
+        else { rs(it.s); rs(it.bind); }
+        popup_close_current();
+    }
+    std::string v = value_to_text(target->stored());
+    std::string shown = v.size() > 14 ? v.substr(0, 13) + "..." : v;
+    for (char& ch : shown) if (ch == '\n') ch = ',';
+    if (menu_row("##copy", TS_ICON_COPY, ui_text(on_color ? "ui.copy_color" : "ui.copy_value"), shown.c_str(), true, rw)) { ImGui::SetClipboardText(v.c_str()); popup_close_current(); }
+    if (menu_row("##paste", TS_ICON_CLIPBOARD_PASTE, ui_text(on_color ? "ui.paste_color" : "ui.paste_value"), nullptr, true, rw)) {
+        const char* clip = ImGui::GetClipboardText();
+        Value nv;
+        if (clip && value_from_text(target->kind, clip, nv)) { clamp_value(target, nv); store_value(target, nv); fire_changed(target); }
+        else notify(ui_text("ui.cant_paste"), clip && *clip ? ui_text("ui.cant_paste_kind") : ui_text("ui.clipboard_empty"), Toast::Warning, 3.f);
+        popup_close_current();
+    }
+    bool open_binds = false;
+    if (can_bind) {
+        char n[16];
+        int count = (int)it.s->vbinds.size() + (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None ? 1 : 0);
+        snprintf(n, sizeof n, "%d", count);
+        if (menu_row("##binds", TS_ICON_KEYBOARD, ui_text("ui.key_binds"), count ? n : nullptr, true, rw)) {
+            popup_close_current();
+            open_binds = true;
+        }
+    }
+    int run = -1;
+    if (extra) {
+        ImVec2 sp = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(rw, 7_dp));
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(sp.x + 6_dp, std::floor(sp.y + 3_dp) + 0.5f), ImVec2(sp.x + rw - 6_dp, std::floor(sp.y + 3_dp) + 0.5f), col(T().border));
+        for (int i = 0; i < extra; i++) {
+            ImGui::PushID(i);
+            const Item::MenuEntry& m = it.menu[(size_t)i];
+            if (menu_row("##host", m.icon.empty() ? TS_ICON_CHEVRON_RIGHT : m.icon.c_str(), m.label.c_str(), nullptr, true, rw)) { run = i; popup_close_current(); }
+            ImGui::PopID();
+        }
+    }
+    end_popup_anim();
+    if (run >= 0 && it.menu[(size_t)run].fn) it.menu[(size_t)run].fn();   // outside the menu, so it may open popups of its own
+    if (open_binds) open_value_binds(menu_pos);   // outside the menu window, so the id is the item's
+    value_binds_popup(it);
+}
+
+void draw_item(Item& it, float w) {
+    Context& c = ctx();
+    c.in_widget = true;
+    ImGui::PushID((int)it.uid);
+    it.swatch_min = it.swatch_max = ImVec2(0, 0);   // set again if the swatch is drawn this frame
+    bool disabled = !is_enabled(it);
+    bool group_off = it.group && it.group->header_ && !*(bool*)it.group->header_->ptr();
+    if (disabled) ImGui::BeginDisabled();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    switch (it.type) {
+    case IT_Toggle: draw_toggle(it, w, false); break;
+    case IT_Checkbox: draw_toggle(it, w, true); break;
+    case IT_SliderF: case IT_SliderI: case IT_Range: draw_slider(it, w); break;
+    case IT_Combo: case IT_Multi: case IT_ComboText: draw_combo(it, w); break;
+    case IT_Select: draw_select(it, w); break;
+    case IT_Color: draw_color_row(it, w); break;
+    case IT_Key: draw_key_row(it, w); break;
+    case IT_Input: draw_input(it, w); break;
+    case IT_Segmented: draw_segmented(it, w); break;
+    case IT_Curve: draw_curve(it, w); break;
+    case IT_List: draw_list(it, w); break;
+    case IT_Preview: draw_preview(it, w); break;
+    case IT_Control: draw_control(it, w); break;
+    case IT_Button: {
+        if (small_button("##b", it.icon.c_str(), it.label.c_str(), ImVec2(w, 34_dp), it.primary) && it.action) it.action();
+        tooltip_for(it, ImGui::IsItemHovered());
+        break;
+    }
+    case IT_Text: {
+        add_text(ImGui::GetWindowDrawList(), c.body, c.fs - 1_dp, p, col(T().muted), it.label.c_str(), nullptr, w);
+        ImGui::Dummy(ImVec2(w, item_height(it, w)));
+        break;
+    }
+    case IT_Separator: {
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + 4.5_dp), ImVec2(p.x + w, p.y + 4.5_dp), col(T().border));
+        ImGui::Dummy(ImVec2(w, 9_dp));
+        break;
+    }
+    case IT_Custom: {
+        ImGui::BeginGroup();
+        ImGui::PushItemWidth(w);
+        if (it.custom) it.custom(w);
+        ImGui::PopItemWidth();
+        ImGui::EndGroup();
+        it.last_h = std::max(1.f, ImGui::GetItemRectSize().y);
+        break;
+    }
+    }
+    if (disabled) ImGui::EndDisabled();
+    float h = item_height(it, w);
+    // disabled rows explain themselves on hover
+    if ((disabled || group_off) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(p, p + ImVec2(w, h))) {
+        const char* why = group_off ? ui_text("ui.group_off") : (it.reason.empty() ? nullptr : it.reason.c_str());
+        if (why) tip(true, &it.reason, why, true);   // clicking a disabled row does nothing, so the reason stays up
+    }
+    // a small accent dot right after the label marks values that differ from their defaults
+    float ly = label_center_y(it, w);
+    if (ly >= 0.f && !it.label.empty()) {
+        float m = anim(ImGui::GetID("mod"), item_modified(it) ? 1.f : 0.f, 16.f);
+        if (m > 0.01f) {
+            float lx = (it.type == IT_Checkbox ? 28_dp : 0.f) + text_w(c.body, c.fs, it.label.c_str()) + label_tail(it);
+            // stays clear of the control on the right (checkboxes have none, toggles a switch and swatch)
+            float cap = it.type == IT_Checkbox ? w - 10_dp : it.type == IT_Toggle ? w - 56_dp - (it.color ? 30_dp : 0.f) : it.type == IT_Control ? w - control_width(it, w) - 8_dp : w * 0.5f;
+            if (lx + 9_dp <= cap)   // when the label is clipped there's no free spot for it
+                ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + lx + 9_dp, p.y + ly), 2.5_dp * ease_out(m), col(T().accent, m * (disabled || group_off ? 0.4f : 0.9f)));
+        }
+    }
+    if (!disabled && !group_off) item_context(it, p, w, h);
+    ImGui::PopID();
+    c.in_widget = false;
+}
+
+} // namespace ts
+// ---- ui/controls_more.cpp ----------------------------------------------------------------------
+// Tessera widgets, part two: segmented control, curve editor, list editor, preview canvas.
+
+#include <algorithm>
+#include <cfloat>
+#include <cstdio>
+
+namespace ts {
+
+
+// ---------------------------------------------------------------------------------------------
+// Segmented control: equal segments with a highlight that slides to the selection.
+// The highlight offset is relative to the control, so moving or scrolling never animates it.
+// ---------------------------------------------------------------------------------------------
+int segment_control(const char* id, const char* const* labels, int n, int sel, ImVec2 pos, ImVec2 size, float fs) {
+    Context& c = ctx();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::PushID(id);
+    const float pad = 3_dp;
+    pos = ImVec2(std::round(pos.x), std::round(pos.y));
+    dl->AddRectFilled(pos, pos + size, col(T().raised), 8_dp);
+    float sw = (size.x - pad * 2.f) / std::max(1, n);
+    // highlight first (under the labels), eased toward the selection
+    // the highlight is kept as a fraction (selection index), so a width change never animates it;
+    // only a new selection slides
+    ImGuiID ix = ImGui::GetID("##ind");
+    float target = (float)sel;
+    auto it = c.anims.find(ix);
+    if (it == c.anims.end() || reduced_motion()) it = c.anims.insert_or_assign(ix, target).first;
+    ease_toward(it->second, target, anim_k(18.f));
+    ImVec2 ha(std::round(pos.x + pad + it->second * sw), pos.y + pad), hb(std::round(ha.x + sw), pos.y + size.y - pad);
+    bool dark = raw(c.dark);
+    if (!dark) dl->AddRectFilled(ha + ImVec2(0, 1_dp), hb + ImVec2(0, 1.5_dp), col(T().shadow, 0.6f), 6_dp);
+    dl->AddRectFilled(ha, hb, col(dark ? T().hover : T().surface), 6_dp);
+    int result = sel;
+    for (int i = 0; i < n; i++) {
+        ImVec2 a(pos.x + pad + sw * i, pos.y + pad);
+        ImGui::SetCursorScreenPos(a);
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("##seg", ImVec2(sw, size.y - pad * 2.f))) result = i;
+        float hv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
+        float at = anim(ImGui::GetID("a"), i == sel ? 1.f : 0.f, 16.f);
+        ImGui::PopID();
+        text_in(dl, c.body, fs, Box(ImVec2(a.x + 4_dp, pos.y), ImVec2(a.x + sw - 4_dp, pos.y + size.y)), col(mix(mix(T().muted, T().text, hv * 0.6f), T().text, at)), labels[i], AlignCenter);
+    }
+    ImGui::PopID();
+    return result;
+}
+
+static float seg_need(const std::vector<std::string>& options) {
+    Context& c = ctx();
+    float mw = 0.f;
+    for (auto& o : options) mw = std::max(mw, text_w(c.body, c.fs - 0.5_dp, o.c_str()));
+    return std::round((mw + 22_dp) * (float)options.size() + 6_dp);
+}
+
+// beside the label when both fit, else under it
+static bool seg_inline(const RowSpec& r, const std::vector<std::string>& options, float w) {
+    Context& c = ctx();
+    bool labelled = r.label && *r.label;
+    float lw = text_w(c.body, c.fs, labelled ? r.label : "") + (r.tooltip && *r.tooltip ? 18_dp : 0.f) + 16_dp;
+    return !labelled || lw + seg_need(options) <= w;
+}
+
+float segmented_core_height(const RowSpec& r, const std::vector<std::string>& options, float w) { return seg_inline(r, options, w) ? 32_dp : 20_dp + 4_dp + 32_dp; }
+
+// Segmented row: 2-5 options in a pill with a sliding highlight, beside the label (or under it when narrow).
+bool segmented_core(const RowSpec& r, int* vp, const std::vector<std::string>& options, float w) {
+    Context& c = ctx();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool inl = seg_inline(r, options, w);
+    bool labelled = r.label && *r.label;
+    std::vector<const char*> labels;
+    for (auto& o : options) labels.push_back(o.c_str());
+    int& v = *vp;
+    ImVec2 sp;
+    ImVec2 ss;
+    if (inl) {
+        float need = std::min(seg_need(options), w);
+        ss = ImVec2(labelled ? need : w, 30_dp);
+        sp = ImVec2(p.x + w - ss.x, p.y + 1_dp);
+        ImGui::SetCursorScreenPos(p);
+        if (labelled || r.item) {
+            ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - ss.x - 8_dp), 32_dp));
+            if (r.tooltip && *r.tooltip) tip(ImGui::IsItemHovered(), r.key, r.tooltip);
+            if (labelled) row_label(dl, r, p, 32_dp, ImGui::IsItemHovered() ? 1.f : 0.f, w - ss.x - 8_dp);
+        }
+    } else {
+        row_label(dl, r, p, 20_dp, 0.f, w);
+        sp = ImVec2(p.x, p.y + 24_dp);
+        ss = ImVec2(w, 32_dp);
+    }
+    bool changed = false;
+    if (!labels.empty()) {
+        int nv = segment_control("##segc", labels.data(), (int)labels.size(), std::min(std::max(v, 0), (int)labels.size() - 1), sp, ss, c.fs - 0.5_dp);
+        if (nv != v) { v = nv; changed = true; }
+    }
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, segmented_core_height(r, options, w)));
+    return changed;
+}
+
+static RowSpec seg_row(Item& it) {
+    RowSpec r;
+    r.label = it.label.c_str();
+    r.tooltip = it.tooltip.c_str();
+    r.key = &it;
+    r.item = &it;
+    return r;
+}
+float segmented_height(Item& it, float w) { return segmented_core_height(seg_row(it), it.options, w); }
+void draw_segmented(Item& it, float w) {
+    if (segmented_core(seg_row(it), (int*)it.s->ptr(), it.options, w)) fire_changed(it.s);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Curve editor: points joined by a smooth monotone line. Click empty space to add a point, drag a
+// point to move it, double-click (or hover + Delete) to remove it. The end points only move up and down.
+// ---------------------------------------------------------------------------------------------
+void draw_curve(Item& it, float w) {
+    Context& c = ctx();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    Curve& cv = *(Curve*)it.s->ptr();
+    if (cv.points.size() < 2) normalize_curve(cv);
+    std::vector<ImVec2>& pts = cv.points;
+    const float label_h = 20_dp, bh = 132_dp, pad = 12_dp, grab = 9_dp;
+
+    ImVec2 a(p.x, p.y + label_h + 6_dp), b(p.x + w, a.y + bh);
+    ImVec2 ia = a + ImVec2(pad, pad), ib = b - ImVec2(pad, pad);
+    auto map = [&](ImVec2 q) { return ImVec2(ia.x + (ib.x - ia.x) * q.x, ib.y - (ib.y - ia.y) * q.y); };
+    auto unmap = [&](ImVec2 m) {
+        return ImVec2(std::round(saturate((m.x - ia.x) / (ib.x - ia.x)) * 100.f) / 100.f, std::round(saturate((ib.y - m.y) / (ib.y - ia.y)) * 100.f) / 100.f);
+    };
+
+    // interaction
+    ImGui::SetCursorScreenPos(a);
+    ImGui::InvisibleButton("##curve", b - a);
+    bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+    ImVec2 m = ImGui::GetIO().MousePos;
+    int near = -1;
+    float best = grab * grab;
+    for (int i = 0; i < (int)pts.size(); i++) {
+        float d = ImLengthSqr(m - map(pts[i]));
+        if (d <= best) { best = d; near = i; }
+    }
+    bool changed = false;
+    auto removable = [&](int i) { return i > 0 && i < (int)pts.size() - 1; };
+    if (ImGui::IsItemActivated()) {
+        it.handle = near;
+        if (near < 0 && (int)pts.size() < Curve::kMaxPoints) {   // add a point here and start dragging it
+            ImVec2 q = unmap(m);
+            size_t at = 1;
+            while (at < pts.size() - 1 && pts[at].x < q.x) at++;
+            if (q.x - pts[at - 1].x >= 0.01f && pts[at].x - q.x >= 0.01f) {
+                pts.insert(pts.begin() + (long)at, q);
+                it.handle = (int)at;
+                changed = true;
+            }
+        }
+    }
+    if (hov && near >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && removable(near)) {
+        pts.erase(pts.begin() + near);
+        it.handle = -1;
+        near = -1;
+        changed = true;
+    } else if (act && it.handle >= 0 && it.handle < (int)pts.size()) {
+        int i = it.handle;
+        ImVec2 q = unmap(m);
+        if (i == 0) q.x = 0.f;
+        else if (i == (int)pts.size() - 1) q.x = 1.f;
+        else q.x = clampf(q.x, pts[i - 1].x + 0.01f, pts[i + 1].x - 0.01f);   // points keep their order
+        if (q.x != pts[i].x || q.y != pts[i].y) { pts[i] = q; changed = true; }
+    }
+    if (!act) it.handle = -1;
+    if (hov && !act && near >= 0 && removable(near) && !ImGui::GetIO().WantTextInput &&
+        (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
+        pts.erase(pts.begin() + near);
+        near = -1;
+        changed = true;
+    }
+    if (changed) fire_changed(it.s);
+    tip(hov && !act, &it, it.tooltip.empty() ? ui_text("ui.curve_hint") : it.tooltip.c_str());
+    if (hov || act) ImGui::SetMouseCursor(near >= 0 || it.handle >= 0 ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
+
+    // label row: the point under the cursor (or being dragged) reads out its position
+    int focus = it.handle >= 0 ? it.handle : (hov ? near : -1);
+    char val[48] = "";
+    if (focus >= 0 && focus < (int)pts.size()) snprintf(val, sizeof val, "%.2f, %.2f", pts[focus].x, pts[focus].y);
+    else snprintf(val, sizeof val, "%d", (int)pts.size());
+    float vw = text_w(c.body, c.fs - 2_dp, val);
+    float need = text_w(c.body, c.fs, it.label.c_str()) + 40_dp + (it.badge.empty() ? 0.f : 40_dp) + (it.tooltip.empty() ? 0.f : 18_dp);
+    bool show_val = need + vw <= w || focus >= 0;
+    label_text(dl, it, p, label_h, 0.f, show_val ? w - vw - 12_dp : w);
+    if (show_val) {
+        float inset = focus < 0 ? 6_dp : 0.f;   // the count pill's padding stays inside the row
+        Box vb(ImVec2(p.x + w - vw - inset, p.y), ImVec2(p.x + w - inset, p.y + label_h));
+        if (focus < 0) {   // a point count in a small pill
+            Box pill = vb.inset(-6_dp, 1_dp);
+            dl->AddRectFilled(pill.min, pill.max, col(T().raised), 9_dp);
+        }
+        text_in(dl, c.body, c.fs - 2_dp, vb, col(focus >= 0 ? T().accent_text : T().muted), val, AlignRight);
+    }
+
+    // canvas
+    dl->AddRectFilled(a, b, col(T().raised), 8_dp);
+    dl->AddRect(a, b, col(mix(T().border, T().faint, hov ? 0.4f : 0.f)), 8_dp);
+    for (int i = 1; i < 4; i++) {   // quarter grid
+        float gx = std::floor(ia.x + (ib.x - ia.x) * i / 4.f) + 0.5f, gy = std::floor(ia.y + (ib.y - ia.y) * i / 4.f) + 0.5f;
+        dl->AddLine(ImVec2(gx, ia.y), ImVec2(gx, ib.y), col(T().border));
+        dl->AddLine(ImVec2(ia.x, gy), ImVec2(ib.x, gy), col(T().border));
+    }
+    dl->AddLine(map(ImVec2(0, 0)), map(ImVec2(1, 1)), col(T().faint, 0.35f), 1_dp);
+
+    // the curve, with a soft fill under it
+    const int samples = 72;
+    ImVec2 line[samples + 1];
+    for (int i = 0; i <= samples; i++) { float x = (float)i / samples; line[i] = map(ImVec2(x, cv.eval(x))); }
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    ImU32 top = col(T().accent, 0.16f), bot = col(T().accent, 0.f);
+    dl->PrimReserve(samples * 6, samples * 4);
+    for (int i = 0; i < samples; i++) {
+        ImDrawIdx idx = (ImDrawIdx)dl->_VtxCurrentIdx;
+        dl->PrimWriteVtx(line[i], uv, top);
+        dl->PrimWriteVtx(line[i + 1], uv, top);
+        dl->PrimWriteVtx(ImVec2(line[i + 1].x, ib.y), uv, bot);
+        dl->PrimWriteVtx(ImVec2(line[i].x, ib.y), uv, bot);
+        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 1)); dl->PrimWriteIdx((ImDrawIdx)(idx + 2));
+        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 2)); dl->PrimWriteIdx((ImDrawIdx)(idx + 3));
+    }
+    polyline(dl, line, samples + 1, col(T().accent), 2_dp);
+
+    // a dot running along the curve previews the timing
+    if (!reduced_motion()) {
+        float x = std::fmod((float)c.time * 0.6f, 1.4f);
+        if (x <= 1.f) dl->AddCircleFilled(map(ImVec2(x, cv.eval(x))), 3.5_dp, col(T().text, 0.8f));
+    }
+    // a ghost of where a click would add a point
+    if (hov && !act && near < 0 && (int)pts.size() < Curve::kMaxPoints) {
+        ImVec2 q = unmap(m);
+        dl->AddCircle(map(ImVec2(q.x, cv.eval(q.x))), 5_dp, col(T().accent, 0.5f), 0, 1.5_dp);
+    }
+    // points: ends are smaller (they only move vertically)
+    for (int i = 0; i < (int)pts.size(); i++) {
+        ImVec2 hc = map(pts[i]);
+        bool end = !removable(i);
+        float hh = anim(it.uid ^ (0xC0u + (ImGuiID)i * 7919u), (i == near && hov) || i == it.handle ? 1.f : 0.f, 18.f);
+        float r = end ? 4.5_dp : 6_dp;
+        dl->AddCircleFilled(hc, r + 4_dp * hh, col(T().accent, 0.15f * hh));
+        dl->AddCircleFilled(hc, r, col(T().accent));
+        dl->AddCircleFilled(hc, r - 2.5_dp, col(ImVec4(1, 1, 1, 1)));
+    }
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, label_h + 6_dp + bh));
+}
+
+// ---------------------------------------------------------------------------------------------
+// List editor: rows with a grip (drag to reorder) and a remove button, plus an add field.
+// Rows animate: new ones grow in, removed ones collapse out, and the rest slide to their places.
+// A dragged row lifts out of the list and follows the cursor while the others make room, then
+// settles into its new place when dropped.
+// ---------------------------------------------------------------------------------------------
+static const float kListRow = 30.f;
+
+float list_height(Item& it) {
+    return 20_dp + 4_dp + std::max(1.f, it.list_rows_shown) * dp(kListRow) + 6_dp + 6_dp + 32_dp;
+}
+
+static int add_cb(ImGuiInputTextCallbackData* d) {
+    if (d->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+        std::string* s = (std::string*)d->UserData;
+        s->resize((size_t)d->BufTextLen);
+        d->Buf = (char*)s->c_str();
+    }
+    return 0;
+}
+
+// match the animated rows to the entries (by text; repeated entries by occurrence)
+static void list_sync(Item& it, const std::vector<std::string>& v) {
+    std::vector<Item::ListRow>& rows = it.list_rows;
+    for (auto& r : rows) if (r.alive) { r.alive = false; r.order -= 0.5f; }   // leaving rows hold their spot
+    std::unordered_map<std::string, int> seen;
+    for (size_t i = 0; i < v.size(); i++) {
+        int dup = seen[v[i]]++;
+        Item::ListRow* row = nullptr;
+        for (auto& r : rows) if (!r.alive && r.key == v[i] && r.dup == dup && r.t > 0.f) { row = &r; break; }
+        if (!row) {
+            Item::ListRow n;
+            n.key = v[i]; n.dup = dup;
+            n.t = it.list_init ? 0.f : 1.f;   // the first time the list is shown, rows are just there
+            n.y = (float)i;
+            rows.push_back(n);
+            row = &rows.back();
+        }
+        row->alive = true;
+        row->order = (float)i;
+    }
+    it.list_init = true;
+    std::stable_sort(rows.begin(), rows.end(), [](const Item::ListRow& a, const Item::ListRow& b) { return a.order < b.order; });
+}
+
+void draw_list(Item& it, float w) {
+    Context& c = ctx();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    auto& v = *(std::vector<std::string>*)it.s->ptr();
+    const float rstep = dp(kListRow), rh = rstep - 2_dp;
+    label_text(dl, it, p, 20_dp, 0.f, w - 30_dp);
+    char n[16];
+    snprintf(n, sizeof n, "%d", (int)v.size());
+    float nw = std::max(18_dp, text_w(c.body, c.fs - 2.5_dp, n) + 12_dp);
+    Box badge = Box::at(ImVec2(p.x + w - nw, p.y + 1_dp), ImVec2(nw, 18_dp));
+    dl->AddRectFilled(badge.min, badge.max, col(T().raised), 9_dp);
+    text_in(dl, c.body, c.fs - 2.5_dp, badge, col(T().muted), n, AlignCenter);
+
+    list_sync(it, v);
+    std::vector<Item::ListRow>& rows = it.list_rows;
+    float k = anim_k(18.f), ky = reduced_motion() ? 1.f : anim_k(22.f);
+    // the box is as tall as the rows it shows (in row units, eased)
+    float shown = 0.f;
+    for (auto& r : rows) { ease_toward(r.t, r.alive ? 1.f : 0.f, k); shown += r.t; }
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Item::ListRow& r) { return !r.alive && r.t <= 0.f; }), rows.end());   // done leaving
+    it.list_rows_shown = shown;
+    float box_rows = std::max(1.f, shown);
+    ImVec2 la(p.x, p.y + 24_dp), lb(p.x + w, la.y + box_rows * rstep + 6_dp);
+    dl->AddRectFilled(la, lb, col(T().raised), 8_dp);
+    dl->AddRect(la, lb, col(T().border), 8_dp);
+    float empty = anim(ImGui::GetID("empty"), v.empty() ? 1.f : 0.f, 18.f);
+    if (empty > 0.01f) text_in(dl, c.body, c.fs - 1_dp, Box(la, ImVec2(lb.x, la.y + rstep + 6_dp)), col(T().faint, empty), ui_text("ui.list_empty"), AlignCenter);
+
+    // targets: each row's slot, in row units, below the rows (growing or shrinking) before it
+    float acc = 0.f;
+    for (auto& r : rows) {
+        float target = acc;
+        acc += r.t;
+        ease_toward(r.y, target, ky, 0.001f);
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) it.drag_row = -1;
+
+    bool changed = false;
+    int remove = -1;
+    const float x0 = la.x + 3_dp, y0 = la.y + 3_dp, rw = w - 6_dp;
+    float drag_y = 0.f;        // its free position (pixels from y0)
+    int drawn_drag = -1;       // index into rows
+    // a row: a = appear (it grows in from its centre), lift_t = raised card, h_t / x_t = hover
+    auto draw_row = [&](const std::string& key, float y, float a, float lift_t, float h_t, float x_t) {
+        float hh = rh * std::min(1.f, a * 1.15f);
+        ImVec2 ra(x0, std::round(y + (rh - hh) * 0.5f)), rb(x0 + rw, ra.y + hh);
+        int vtx0 = dl->VtxBuffer.Size;
+        if (lift_t > 0.01f) {   // lifted: a raised card with a soft shadow
+            for (int s = 4; s >= 1; s--) {
+                float e = s * 2_dp * lift_t;
+                dl->AddRectFilled(ra - ImVec2(e, e - 3_dp * lift_t), rb + ImVec2(e, e + 3_dp * lift_t), col(T().shadow, 0.10f * lift_t * a), 6_dp + e);
+            }
+            dl->AddRectFilled(ra, rb, col(mix(T().raised, raw(c.dark) ? T().hover : T().surface, lift_t), a), 6_dp);
+            stroke_rect(dl, ra, rb, col(T().accent, 0.6f * lift_t * a), 6_dp, 1.f);
+        } else if (h_t > 0.f) dl->AddRectFilled(ra, rb, col(T().hover, h_t * 0.5f * a), 6_dp);
+        Box row = Box(ra, rb).inset(8_dp, 0.f);
+        icon_in(dl, row.take_left(14_dp, 8_dp), 13_dp, col(mix(T().faint, lift_t > 0.5f ? T().accent_text : T().muted, std::max(h_t, lift_t)), a), TS_ICON_GRIP_VERTICAL);
+        row.take_right(26_dp, 4_dp);
+        text_in(dl, c.body, c.fs - 0.5_dp, row, col(T().text, a), key.c_str());
+        if (h_t > 0.01f && lift_t < 0.5f) {
+            ImVec2 xa(x0 + rw - 26_dp, ra.y + (hh - 22_dp) * 0.5f);
+            if (x_t > 0.f) dl->AddRectFilled(xa, xa + ImVec2(22_dp, 22_dp), col(with_alpha(T().danger, 0.14f), x_t * a), 6_dp);
+            icon_centered(dl, xa + ImVec2(11_dp, 11_dp), 13_dp, col(mix(T().faint, T().danger, x_t), h_t * a), TS_ICON_X);
+        }
+        float sc = 1.f + 0.025f * lift_t;   // comes forward a little
+        if (sc > 1.0005f && !reduced_motion()) scale_verts(dl, vtx0, (ra + rb) * 0.5f, sc, false);
+    };
+    dl->PushClipRect(la, lb, true);
+    for (size_t ri = 0; ri < rows.size(); ri++) {
+        Item::ListRow& r = rows[ri];
+        if (r.t <= 0.f) continue;
+        int i = r.alive ? (int)r.order : -1;
+        float ry = y0 + r.y * rstep;
+        bool lifted = r.alive && it.drag_row == i;
+        float lift = anim(ImHashStr(r.key.c_str(), 0, it.uid ^ (ImGuiID)r.dup), lifted ? 1.f : 0.f, 20.f);
+        r.lift = lift;
+        ImGui::PushID(r.key.c_str());
+        ImGui::PushID(r.dup);
+        bool rhov = false, xhov = false;
+        if (r.alive) {
+            // the row (minus its remove button) is the drag handle
+            ImGui::SetCursorScreenPos(ImVec2(x0, ry));
+            ImGui::InvisibleButton("##row", ImVec2(rw - 30_dp, rh));
+            rhov = ImGui::IsItemHovered();
+            bool ract = ImGui::IsItemActive();
+            if (ImGui::IsItemActivated()) it.drag_grab = ImGui::GetIO().MousePos.y - ry;
+            if (ract && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3_dp)) it.drag_row = i;
+            if (it.drag_row == i) {
+                // follows the cursor freely; the entry moves to whichever slot its centre is over
+                float maxy = (float)(v.size() - 1) * rstep;
+                drag_y = clampf(ImGui::GetIO().MousePos.y - it.drag_grab - y0, 0.f, std::max(0.f, maxy));
+                int target = std::min(std::max((int)std::floor((drag_y + rstep * 0.5f) / rstep), 0), (int)v.size() - 1);
+                if (target != i) {
+                    std::string moved = v[i];
+                    v.erase(v.begin() + i);
+                    v.insert(v.begin() + target, moved);
+                    // the rows it passed move one slot the other way (so none of them is
+                    // mistaken for the dragged row later in this loop)
+                    for (auto& o : rows) {
+                        if (&o == &r || !o.alive) continue;
+                        int oi = (int)o.order;
+                        if (target > i && oi > i && oi <= target) o.order -= 1.f;
+                        else if (target < i && oi >= target && oi < i) o.order += 1.f;
+                    }
+                    it.drag_row = target;
+                    i = target;
+                    r.order = (float)target;
+                    changed = true;
+                }
+                drawn_drag = (int)ri;
+                r.y = drag_y / rstep;   // when it's dropped it eases from here into its slot
+            }
+            ImVec2 xa(x0 + rw - 26_dp, ry + (rh - 22_dp) * 0.5f);
+            ImGui::SetCursorScreenPos(xa);
+            if (ImGui::InvisibleButton("##x", ImVec2(22_dp, 22_dp))) remove = i;
+            xhov = ImGui::IsItemHovered();
+            if (ract || rhov) ImGui::SetMouseCursor(it.drag_row == i ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
+        }
+        float hv = anim(ImGui::GetID("h"), (rhov || xhov) && it.drag_row < 0 ? 1.f : 0.f, 20.f);
+        float xh = anim(ImGui::GetID("xh"), xhov ? 1.f : 0.f, 20.f);
+        ImGui::PopID();
+        ImGui::PopID();
+        if ((int)ri == drawn_drag) continue;   // drawn last, above the others
+        draw_row(r.key, ry, r.t, lift, hv, xh);
+    }
+    dl->PopClipRect();
+    // the lifted row, above the rest (and not clipped by the box, so it can float over its edge)
+    if (drawn_drag >= 0) draw_row(rows[drawn_drag].key, y0 + drag_y, 1.f, std::max(rows[drawn_drag].lift, 0.01f), 0.f, 0.f);
+    if (remove >= 0) { v.erase(v.begin() + remove); changed = true; }
+
+    // add row
+    ImVec2 fa(p.x, lb.y + 6_dp);
+    const float fh = 32_dp, bw = 32_dp;
+    float fw = w - bw - 6_dp;
+    ImGuiID iid = ImGui::GetID("##add");
+    bool act = ImGui::GetActiveID() == iid;
+    float ac = anim(ImGui::GetID("addf"), act ? 1.f : 0.f, 18.f);
+    field_frame(dl, fa, fa + ImVec2(fw, fh), 0.f, ac);
+    ImGui::SetCursorScreenPos(ImVec2(fa.x + 1_dp, text_top_for(c.body, c.fs, fa.y + fh * 0.5f) - 7_dp));
+    ImGui::SetNextItemWidth(fw - 2_dp);
+    push_text_colors(T().text, T().faint);
+    bool enter = ImGui::InputTextWithHint("##add", it.hint.empty() ? ui_text("ui.list_add_hint") : it.hint.c_str(), (char*)it.add_buf.c_str(), it.add_buf.capacity() + 1,
+                                          ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_EnterReturnsTrue, add_cb, &it.add_buf);
+    ImGui::PopStyleColor(2);
+    ImGui::SetCursorScreenPos(ImVec2(fa.x + fw + 6_dp, fa.y));
+    bool add = small_button("##addb", TS_ICON_PLUS, nullptr, ImVec2(bw, fh), true);
+    tip(ImGui::IsItemHovered(), &it.add_buf, ui_text("ui.list_add"));
+    if ((add || enter) && !it.add_buf.empty()) {
+        std::string s = it.add_buf.c_str();
+        if (std::find(v.begin(), v.end(), s) == v.end()) { v.push_back(s); changed = true; }
+        it.add_buf.clear();
+        if (enter) ImGui::SetKeyboardFocusHere(-1);
+    }
+    if (changed) fire_changed(it.s);
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, list_height(it)));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Preview: an inset canvas with a faint dot grid; the app draws into it.
+// ---------------------------------------------------------------------------------------------
+void draw_preview(Item& it, float w) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float h = dp(it.height);
+    ImVec2 b = p + ImVec2(w, h);
+    dl->AddRectFilled(p, b, col(raw(ctx().dark) ? mix(T().bg, T().sidebar, 0.5f) : T().raised), 8_dp);
+    const float step = 14_dp;
+    for (float y = p.y + step; y < b.y - 2_dp; y += step)
+        for (float x = p.x + step; x < b.x - 2_dp; x += step)
+            dl->AddRectFilled(ImVec2(x, y), ImVec2(x + 1_dp, y + 1_dp), col(T().faint, 0.35f));
+    dl->PushClipRect(p + ImVec2(1, 1), b - ImVec2(1, 1), true);
+    if (it.draw) it.draw(dl, p, b);
+    dl->PopClipRect();
+    dl->AddRect(p, b, col(T().border), 8_dp);
+    ImGui::Dummy(ImVec2(w, h));
+}
+
+} // namespace ts
+// ---- ui/tooltip.cpp ----------------------------------------------------------------------------
+// Tessera tooltips: one style for every hint.
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+// ---------------------------------------------------------------------------------------------
+// Tooltips: one style for every hint, a short delay, a quick fade
+// ---------------------------------------------------------------------------------------------
+void tip(bool hovered, const void* key, const char* text, bool keep_on_click) {
+    if (!hovered || !text || !*text) return;
+    Context& c = ctx();
+    if (key != c.tip_key) { c.tip_key = key; c.tip_t = 0.f; }
+    c.tip_text = text;
+    c.tip_frame = ImGui::GetFrameCount();
+    c.tip_keep = keep_on_click;
+    c.tip_late = c.tips_done_frame == c.tip_frame;   // a host window drawn after ts::render(): shown next frame
+}
+
+void tips_frame() {
+    Context& c = ctx();
+    int now = ImGui::GetFrameCount();
+    c.tips_done_frame = now;
+    bool live = c.tip_frame == now || (c.tip_late && c.tip_frame == now - 1);
+    bool pressed = ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right);
+    if (!live || (pressed && !c.tip_keep)) {
+        c.tip_t = 0.f;
+        c.tip_key = nullptr;
+        return;
+    }
+    c.tip_t += c.dt;
+    float a = ease_out((c.tip_t - 0.4f) / 0.14f);
+    if (a < 1.f) keep_animating();   // the delay and the fade need frames
+    if (a <= 0.f) return;
+    const Theme& t = c.theme;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const float fs = c.fs - 1_dp, wrap = 240_dp;
+    ImVec2 ts = c.body->CalcTextSizeA(fs, FLT_MAX, wrap, c.tip_text.c_str());
+    ImVec2 size(std::ceil(ts.x) + 20_dp, std::ceil(ts.y) + 14_dp);
+    ImVec2 m = ImGui::GetIO().MousePos, disp = ImGui::GetIO().DisplaySize;
+    ImVec2 p(m.x + 12_dp, m.y + 20_dp + motion_px((1.f - a) * 4_dp));
+    if (p.x + size.x > disp.x - 8_dp) p.x = disp.x - 8_dp - size.x;
+    if (p.y + size.y > disp.y - 8_dp) p.y = m.y - 10_dp - size.y;
+    p = ImVec2(std::floor(p.x), std::floor(p.y));
+    push_panel_fade(a);
+    draw_card(dl, p, p + size, 1.f, 8_dp);
+    add_text(dl, c.body, fs, p + ImVec2(10_dp, 7_dp), col(t.text), c.tip_text.c_str(), nullptr, wrap);
+    pop_fade();
+}
+
+} // namespace ts
+// ---- ui/ui.cpp ---------------------------------------------------------------------------------
+// Tessera ts::ui: controls on plain values, tooltips, popovers, menus.
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+// ---------------------------------------------------------------------------------------------
+// ui: tooltips, popovers, menus
+// ---------------------------------------------------------------------------------------------
+namespace ui {
+
+// "Label##id": the part shown
+static std::string shown_label(const char* label) {
+    const char* end = strstr(label, "##");
+    return end ? std::string(label, end) : std::string(label);
+}
+
+// A control drawn outside ts::render() (in a host window) gets Tessera's font and ImGui style
+// while it draws, so ImGui's own parts (text fields, popups) look the same as in the menu.
+struct Scope {
+    bool pushed = false;
+    Scope() {
+        Context& c = ctx();
+        if (c.in_render) return;
+        if (c.body) ImGui::PushFont(c.body, c.fs);
+        push_style();
+        c.in_render = pushed = true;
+    }
+    ~Scope() {
+        if (!pushed) return;
+        Context& c = ctx();
+        pop_style();
+        if (c.body) ImGui::PopFont();
+        c.in_render = false;
+    }
+    Scope(const Scope&) = delete;
+    Scope& operator=(const Scope&) = delete;
+};
+
+static ControlState& state(ImGuiID id) { return ctx().control_states[id]; }
+
+// A labelled control spans the content region; a bare one has its natural width (or ImGui's item
+// width). SetNextItemWidth() wins over both.
+static float row_width(bool labelled, float natural) {
+    ImGuiContext& g = *GImGui;
+    if (g.NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) return std::max(1.f, ImGui::CalcItemWidth());
+    if (labelled) return std::max(1.f, ImGui::GetContentRegionAvail().x);
+    return natural > 0.f ? natural : std::max(1.f, ImGui::CalcItemWidth());
+}
+
+// Runs a control's body inside its id scope and one item group.
+template <class F> static bool control(const char* label, F&& body) {
+    Scope scope;
+    std::string shown = shown_label(label);
+    RowSpec r;
+    r.label = shown.c_str();
+    ImGui::PushID(label);
+    ImGui::BeginGroup();
+    bool changed = body(r, !shown.empty());
+    ImGui::EndGroup();
+    ImGui::PopID();
+    return changed;
+}
+
+bool button(const char* label, const ButtonOpts& o) {
+    Scope scope;
+    Context& c = ctx();
+    std::string shown = shown_label(label);
+    bool has_icon = o.icon && *o.icon, has_text = !shown.empty();
+    float h = o.size.y > 0.f ? dp(o.size.y) : 32_dp;
+    float natural = has_text ? (has_icon ? 16_dp + 7_dp : 0.f) + text_w(c.body, c.fs - 0.5_dp, shown.c_str()) + 28_dp : h;
+    float w = o.size.x > 0.f ? dp(o.size.x) : o.size.x < 0.f ? ImGui::GetContentRegionAvail().x : std::ceil(natural);
+    return small_button(label, o.icon, shown.c_str(), ImVec2(std::max(1.f, w), h), o.primary, o.danger);
+}
+
+bool icon_button(const char* id, const char* icon, const IconButtonOpts& o) {
+    Scope scope;
+    const Theme& t = ctx().theme;
+    float s = o.size > 0.f ? dp(o.size) : 32_dp;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton(id, ImVec2(s, s));
+    ImGuiID iid = ImGui::GetItemID();   // keyed by this button, so neighbours don't share a hover
+    bool hov = ImGui::IsItemHovered();
+    float hv = anim(ImHashStr("h", 0, iid), hov ? 1.f : 0.f, 18.f);
+    float pr = anim(ImHashStr("p", 0, iid), ImGui::IsItemActive() ? 1.f : 0.f, 30.f);
+    float lit = anim(ImHashStr("l", 0, iid), o.lit ? 1.f : 0.f, 16.f);
+    ImVec2 in(pr, pr);
+    float rounding = o.round ? s * 0.5f : 9_dp;
+    ImVec4 base = o.flat ? with_alpha(t.hover, t.hover.w * hv) : mix(t.raised, t.hover, hv);
+    ImVec4 bg = mix(base, with_alpha(t.accent, 0.16f + 0.08f * hv), lit);
+    if (bg.w > 0.f) dl->AddRectFilled(p + in, p + ImVec2(s, s) - in, col(bg), rounding);
+    icon_centered(dl, p + ImVec2(s * 0.5f, s * 0.5f), std::round(s * 0.5f), col(mix(mix(t.muted, t.text, hv), t.accent_text, lit)), icon);
+    if (o.tooltip) tip(hov, (const void*)(uintptr_t)iid, o.tooltip);
+    return clicked;
+}
+
+bool toggle(const char* label, bool* v) {
+    return control(label, [&](RowSpec& r, bool labelled) { return toggle_core(r, v, row_width(labelled, 36_dp), false); });
+}
+bool checkbox(const char* label, bool* v) {
+    return control(label, [&](RowSpec& r, bool labelled) { return toggle_core(r, v, row_width(labelled, 18_dp), true); });
+}
+bool slider(const char* label, float* v, float min, float max, const char* fmt) {
+    return control(label, [&](RowSpec& r, bool labelled) {
+        return slider_core(r, SliderFloat, v, min, max, fmt, state(ImGui::GetID("##st")), row_width(labelled, 0.f), !labelled);
+    });
+}
+bool slider(const char* label, int* v, int min, int max, const char* fmt) {
+    return control(label, [&](RowSpec& r, bool labelled) {
+        return slider_core(r, SliderInt, v, (float)min, (float)max, fmt, state(ImGui::GetID("##st")), row_width(labelled, 0.f), !labelled);
+    });
+}
+bool range(const char* label, ImVec2* lo_hi, float min, float max, const char* fmt) {
+    return control(label, [&](RowSpec& r, bool labelled) {
+        return slider_core(r, SliderRange, lo_hi, min, max, fmt, state(ImGui::GetID("##st")), row_width(labelled, 0.f), !labelled);
+    });
+}
+bool segmented(const char* label, int* sel, const std::vector<std::string>& options) {
+    return control(label, [&](RowSpec& r, bool labelled) { return segmented_core(r, sel, options, row_width(labelled, 0.f)); });
+}
+bool segmented(const char* label, int* sel, std::initializer_list<const char*> options) {
+    std::vector<std::string> o(options.begin(), options.end());
+    return segmented(label, sel, o);
+}
+bool combo(const char* label, int* sel, const std::vector<std::string>& options) {
+    return control(label, [&](RowSpec& r, bool labelled) { return combo_core(r, sel, nullptr, options, row_width(labelled, 0.f), !labelled); });
+}
+bool multi(const char* label, uint64_t* mask, const std::vector<std::string>& options) {
+    return control(label, [&](RowSpec& r, bool labelled) { return combo_core(r, nullptr, mask, options, row_width(labelled, 0.f), !labelled); });
+}
+bool input(const char* label, std::string* text, const char* hint) {
+    return control(label, [&](RowSpec& r, bool labelled) { return input_core(r, text, hint, row_width(labelled, 0.f)); });
+}
+bool color(const char* label, ImVec4* c, bool alpha) {
+    return control(label, [&](RowSpec& r, bool labelled) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float w = row_width(labelled, 38_dp);
+        if (labelled) {
+            ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - 48_dp), 32_dp));
+            row_label(dl, r, p, 32_dp, ImGui::IsItemHovered() ? 1.f : 0.f, w - 48_dp);
+        }
+        ColorEdit e;
+        e.v = c;
+        e.c2_default = e.show0 = e.show1 = *c;
+        e.alpha = alpha;
+        int changed = color_button_core(e, state(ImGui::GetID("##st")), "##color", ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp));
+        ImGui::SetCursorScreenPos(p);
+        ImGui::Dummy(ImVec2(w, 32_dp));
+        return (changed & ColorEdit::Value) != 0;
+    });
+}
+bool keybind(const char* label, Keybind* k) {
+    return control(label, [&](RowSpec& r, bool labelled) {
+        const void* id = (const void*)(uintptr_t)ImGui::GetID("##key");
+        return key_row_core(r, k, id, row_width(labelled, 110_dp));
+    });
+}
+void badge(const char* text) {
+    Scope scope;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    const float h = 16_dp;
+    float w = draw_badge(ImGui::GetWindowDrawList(), ImVec2(p.x, p.y + h * 0.5f), text);
+    ImGui::Dummy(ImVec2(w, h));
+}
+
+void tooltip(const char* text) {
+    if (!ImGui::IsItemHovered()) return;
+    ImGuiID id = ImGui::GetItemID();
+    if (!id) id = ImHashData(&GImGui->LastItemData.Rect, sizeof(ImRect), 0x7177u);   // text and other id-less items
+    tip(true, (const void*)(uintptr_t)id, text);
+}
+void tooltip(bool hovered, const void* key, const char* text) { tip(hovered, key, text); }
+
+static bool unset(const Box& b) { return b.min.x == 0.f && b.min.y == 0.f && b.max.x == 0.f && b.max.y == 0.f; }
+
+void open_popover(const char* id) { popup_open(id, true); }
+void toggle_popover(const char* id) { popup_toggle(id); }
+void close_popover(const char* id) {
+    if (!id) { popup_close_current(); return; }
+    auto& p = ctx().popups;
+    auto it = p.find(ImGui::GetID(id));
+    if (it != p.end()) it->second.open = false;
+}
+bool popover_open(const char* id) { return popup_is_open(id); }
+
+bool begin_popover(const char* id, const PopoverOpts& o) {
+    Context& c = ctx();
+    ImGuiID gid = ImGui::GetID(id);
+    auto found = c.popups.find(gid);
+    if (found == c.popups.end()) return false;
+    PopupState& st = found->second;
+    if (st.scale != c.scale) { st.measured = false; st.scale = c.scale; }
+    // the first time it opens its size is unknown: one invisible frame measures the content, so
+    // it never shows at a guessed size or on the wrong side
+    bool measuring = st.open && !st.measured;
+    if (measuring) keep_animating();
+    if (!measuring) {
+        ease_toward(st.t, st.open ? 1.f : 0.f, anim_k(22.f));
+        if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
+    }
+    const float pad = dp(o.padding), gap = dp(o.gap), margin = 4_dp, slide = 8_dp;
+    float w = std::round(o.width > 0.f ? dp(o.width) : (measuring ? 480_dp : std::max(st.fit_w, 1.f)));
+    float h = measuring ? 120_dp : std::max(st.h, 1.f);
+    Box a = unset(o.anchor) ? st.anchor : o.anchor;
+    ImVec2 disp = ImGui::GetIO().DisplaySize;
+
+    // the side: the one asked for, or the opposite one when it has no room there and more room
+    auto room = [&](Side s) {
+        switch (s) {
+        case Side::Below: return disp.y - margin - (a.max.y + gap);
+        case Side::Above: return a.min.y - gap - margin;
+        case Side::Right: return disp.x - margin - (a.max.x + gap);
+        case Side::Left: return a.min.x - gap - margin;
+        }
+        return 0.f;
+    };
+    auto opposite = [](Side s) { return s == Side::Below ? Side::Above : s == Side::Above ? Side::Below : s == Side::Right ? Side::Left : Side::Right; };
+    Side side = o.side;
+    bool vertical = side == Side::Below || side == Side::Above;
+    if (room(side) < (vertical ? h : w) && room(opposite(side)) > room(side)) side = opposite(side);
+
+    ImVec2 pos, from;
+    switch (side) {
+    case Side::Below: pos.y = a.max.y + gap; from = ImVec2(0.f, -slide); break;
+    case Side::Above: pos.y = a.min.y - gap - h; from = ImVec2(0.f, slide); break;
+    case Side::Right: pos.x = a.max.x + gap; from = ImVec2(-slide, 0.f); break;
+    case Side::Left: pos.x = a.min.x - gap - w; from = ImVec2(slide, 0.f); break;
+    }
+    // along the anchor: aligned as asked, mirrored when that leaves the screen, then kept on it
+    auto cross = [&](float lo, float len, float size, float limit) {
+        float v = lo + (len - size) * o.align;
+        if (v < margin || v + size > limit - margin) {
+            float m = lo + (len - size) * (1.f - o.align);
+            if (m >= margin && m + size <= limit - margin) v = m;
+        }
+        return clampf(v, margin, std::max(margin, limit - margin - size));
+    };
+    if (vertical) {
+        pos.x = cross(a.min.x, a.w(), w, disp.x);
+        pos.y = clampf(pos.y, margin, std::max(margin, disp.y - margin - h));
+    } else {
+        pos.y = cross(a.min.y, a.h(), h, disp.y);
+        pos.x = clampf(pos.x, margin, std::max(margin, disp.x - margin - w));
+    }
+    if (!c.in_render && !st.style_pushed) {   // in a host window: Tessera's font and style for the content
+        if (c.body) ImGui::PushFont(c.body, c.fs);
+        push_style();
+        st.style_pushed = true;
+    }
+    return popup_window(gid, st, pos, ImVec2(w, h), pad, from, measuring);
+}
+void end_popover() { end_popup_anim(); }
+
+void open_context_menu(const char* id) { popup_open(id, false); }
+bool begin_context_menu(const char* id, float width) {
+    PopoverOpts o;
+    o.width = width;
+    o.gap = 2.f;
+    return begin_popover(id, o);
+}
+void end_context_menu() { end_popup_anim(); }
+
+// menu rows span the popover: they keep out of its width measurement and report what they need
+static void report_width(float natural) {
+    Context& c = ctx();
+    if (c.current_popup) { PopupState& st = c.popups[c.current_popup]; st.report_w = std::max(st.report_w, natural); }
+}
+
+void menu_header(const char* title, const char* hint) {
+    Context& c = ctx();
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x;
+    const float h = 30_dp;
+    bool has_hint = hint && *hint;
+    float hint_w = has_hint ? text_w(c.body, c.fs - 2_dp, hint) : 0.f;
+    report_width(std::ceil(12_dp + text_w(c.bold, c.fs - 0.5_dp, title) + (has_hint ? 16_dp + hint_w : 0.f) + 12_dp));
+    float max_x = win->DC.CursorMaxPos.x;
+    ImGui::Dummy(ImVec2(w, h));
+    win->DC.CursorMaxPos.x = max_x;
+    Box r(ImVec2(p.x + 12_dp, p.y), ImVec2(p.x + w - 12_dp, p.y + h));
+    if (has_hint) text_in(dl, c.body, c.fs - 2_dp, r.take_right(hint_w, 8_dp), col(T().faint), hint, AlignRight);
+    text_in(dl, c.bold, c.fs - 0.5_dp, r, col(T().text), title);
+    menu_separator();
+}
+
+bool menu_item(const char* label, const MenuItemOpts& o) {
+    Context& c = ctx();
+    bool reserve = o.checked;
+    if (c.current_popup) {   // one row checked: every row keeps room for the mark, so hints line up
+        PopupState& st = c.popups[c.current_popup];
+        if (o.checked) st.checks_next = true;
+        reserve = reserve || st.checks;
+    }
+    std::string shown = shown_label(label);
+    bool clicked = menu_item_ex(label, o.icon, shown.c_str(), o.hint, o.enabled, ImGui::GetContentRegionAvail().x, o.checked, o.danger, reserve);
+    if (clicked && !o.keep_open) popup_close_current();
+    return clicked;
+}
+
+void menu_separator() {
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x;
+    float max_x = win->DC.CursorMaxPos.x;
+    ImGui::Dummy(ImVec2(w, 7_dp));
+    win->DC.CursorMaxPos.x = max_x;
+    float y = std::floor(p.y + 3_dp) + 0.5f;
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + 6_dp, y), ImVec2(p.x + w - 6_dp, y), col(T().border));
+}
+} // namespace ui
+
+} // namespace ts
+// ---- overlays/overlays.cpp ---------------------------------------------------------------------
+// Tessera overlay widgets (watermark, graph, keybinds, spectators, custom) and notifications.
+
+#include <algorithm>
+#include <cfloat>
+#include <cstdio>
+#include <ctime>
+
+namespace ts {
+
+
+static void card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) { draw_card(dl, a, b, alpha, rounding); }
+
+// ---------------------------------------------------------------------------------------------
+// Row animation shared by lists
+// ---------------------------------------------------------------------------------------------
+RowAnim::Row* RowAnim::find(const std::string& key) {
+    for (auto& r : rows) if (r.key == key) return &r;
+    return nullptr;
+}
+
+void RowAnim::update(const std::vector<std::string>& keys) {
+    for (auto& r : rows) r.alive = false;
+    for (size_t i = 0; i < keys.size(); i++) {
+        if (Row* r = find(keys[i])) { r->alive = true; r->order = (int)i; }
+        else { Row n; n.key = keys[i]; n.order = (int)i; rows.push_back(n); }
+    }
+    int frame = ImGui::GetFrameCount();
+    if (frame - last_frame > 1) {   // was hidden: show the current state as-is
+        rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Row& r) { return !r.alive; }), rows.end());
+        for (auto& r : rows) r.t = 1.f;
+        empty_t = keys.empty() ? 1.f : 0.f;
+    }
+    last_frame = frame;
+    float k = anim_k(20.f);
+    for (auto& r : rows) ease_toward(r.t, r.alive ? 1.f : 0.f, k, 0.003f);
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Row& r) { return !r.alive && r.t < 0.01f; }), rows.end());
+    // live rows keep the caller's order; leaving rows stay where they were
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.order < b.order; });
+    ease_toward(empty_t, keys.empty() ? 1.f : 0.f, k, 0.003f);
+}
+
+// header shared by list overlays: icon, title, count badge, divider
+static void list_header(ImDrawList* dl, ImVec2 p, float w, float head, const char* icon, const char* title, int count, float a) {
+    Context& c = ctx();
+    Box header = Box::at(p, ImVec2(w, head)).inset(14_dp, 0.f);
+    char n[8];
+    snprintf(n, sizeof n, "%d", count);
+    float cw = std::max(18_dp, std::round(text_w(c.body, c.fs - 2.5_dp, n) + 12_dp));
+    Box badge = header.take_right(cw, 8_dp).right(cw, 18_dp);
+    dl->AddRectFilled(badge.min, badge.max, col(T().raised, a), 9_dp);
+    text_in(dl, c.body, c.fs - 2.5_dp, badge, col(T().muted, a), n, AlignCenter);
+    icon_in(dl, header.take_left(16_dp, 8_dp), 15_dp, col(T().accent_text, a), icon);
+    text_in(dl, c.bold, c.fs - 0.5_dp, header, col(T().text, a), title);
+    dl->AddLine(ImVec2(p.x + 12_dp, p.y + head - 0.5f), ImVec2(p.x + w - 12_dp, p.y + head - 0.5f), col(T().border, a));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Watermark: logo, title, then segments (user, fps, ping, clock)
+// ---------------------------------------------------------------------------------------------
+ImVec2 Watermark::draw(ImDrawList* dl, ImVec2 p, float a) {
+    Context& c = ctx();
+    struct Seg { const char* icon; std::string text; ImVec4 color; };
+    std::vector<Seg> segs;
+    if (c.watermark_fn) for (auto& s : c.watermark_fn()) segs.push_back({nullptr, s, T().muted});
+    else {
+        char fps[32], clock[16];
+        snprintf(fps, sizeof fps, "%.0f fps", ImGui::GetIO().Framerate);
+        std::time_t now = std::time(nullptr);
+        std::strftime(clock, sizeof clock, "%H:%M", std::localtime(&now));
+        segs.push_back({TS_ICON_USER, c.user_name, T().muted});
+        segs.push_back({TS_ICON_ACTIVITY, fps, T().muted});
+        if (c.ping_fn) {
+            float ms = c.ping_fn();
+            if (ms >= 0.f) {
+                char ping[32];
+                snprintf(ping, sizeof ping, "%.0f ms", ms);
+                // green / amber / red, softened so it reads as information rather than an alert
+                ImVec4 pc = ms < 60.f ? T().success : ms < 120.f ? T().warning : T().danger;
+                segs.push_back({TS_ICON_WIFI, ping, mix(T().muted, pc, 0.85f)});
+            }
+        }
+        segs.push_back({TS_ICON_CLOCK, clock, T().muted});
+    }
+    const float h = 34_dp, fs = c.fs - 0.5_dp, logo_s = 20_dp, gap = 12_dp, iw = 13_dp, igap = 6_dp;
+    float title_w = text_w(c.bold, fs, c.opt.title.c_str());
+    float w = gap + logo_s + 8_dp + title_w + gap;
+    for (auto& s : segs) w += 1.f + gap + (s.icon ? iw + igap : 0.f) + text_w(c.body, fs, s.text.c_str()) + gap;
+    w = std::round(w);
+    Box row = Box::at(p, ImVec2(w, h));
+    card(dl, row.min, row.max, a, 9_dp);
+    row = row.inset(gap, 0.f);
+    Box logo = row.take_left(logo_s, 8_dp).left(logo_s, logo_s);
+    dl->AddRectFilled(logo.min, logo.max, col(T().accent, a), 6_dp);
+    icon_in(dl, logo, 12_dp, col(T().on_accent, a), c.opt.logo_icon);
+    text_in(dl, c.bold, fs, row.take_left(title_w, gap), col(T().text, a), c.opt.title.c_str());
+    for (auto& s : segs) {
+        Box div = row.take_left(1.f, gap);
+        dl->AddRectFilled(ImVec2(div.min.x, p.y + 11_dp), ImVec2(div.min.x + 1.f, p.y + h - 11_dp), col(T().border, a));
+        if (s.icon) icon_in(dl, row.take_left(iw, igap), 13_dp, col(s.color, a * 0.85f), s.icon);
+        text_in(dl, c.body, fs, row.take_left(text_w(c.body, fs, s.text.c_str()), gap), col(s.color, a), s.text.c_str());
+    }
+    return ImVec2(w, h);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Keybind list: toggles with a key, standalone keybinds and value binds
+// ---------------------------------------------------------------------------------------------
+static void collect_binds(std::vector<BindRow>& out) {
+    Context& c = ctx();
+    char kb[48];
+    for (auto& tab : c.tabs)
+        for (auto& sub : tab->subs_)
+            for (auto& g : sub->groups_)
+                for (auto& it : g->items_) {
+                    if (it->bind && it->s->stored().b && ((Keybind*)it->bind->ptr())->key != ImGuiKey_None) {
+                        key_label(*(Keybind*)it->bind->ptr(), kb, sizeof kb);
+                        out.push_back({it->bind->path, it->label, kb, detail::active(it->s)});
+                    } else if (it->type == IT_Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {
+                        key_label(*(Keybind*)it->s->ptr(), kb, sizeof kb);
+                        out.push_back({it->s->path, it->label, kb, detail::active(it->s)});
+                    }
+                    if (it->s && it->s->vb) {
+                        for (size_t i = 0; i < it->s->vbinds.size(); i++) {
+                            const ValueBind& b = it->s->vbinds[i];
+                            if (b.key.key == ImGuiKey_None) continue;
+                            key_label(b.key, kb, sizeof kb);
+                            std::string label = it->label;
+                            if (b.action != VB_Cycle) label += "  " + format_value(*it, b.value);
+                            out.push_back({it->s->path + "#" + std::to_string(i), label, kb, b.active});
+                        }
+                    }
+                }
+}
+
+ImVec2 KeybindList::draw(ImDrawList* dl, ImVec2 p, float a) {
+    Context& c = ctx();
+    std::vector<BindRow> binds;
+    collect_binds(binds);
+    bool any_bound = !binds.empty();
+    // by default only what's in effect right now; rows slide in and out as keys activate
+    if (!show_all.valid() || !raw(show_all)) binds.erase(std::remove_if(binds.begin(), binds.end(), [](const BindRow& b) { return !b.on; }), binds.end());
+    std::vector<std::string> keys;
+    for (auto& b : binds) keys.push_back(b.key);
+    anim.update(keys);
+    for (auto& b : binds) last[b.key] = b;
+
+    const float w = 232_dp, head = 38_dp, row = 28_dp;
+    float rows_h = row * ease_out(anim.empty_t);
+    for (auto& r : anim.rows) rows_h += row * ease_out(r.t);
+    float h = std::round(head + rows_h + 8_dp);
+    card(dl, p, p + ImVec2(w, h), a, 10_dp);
+    list_header(dl, p, w, head, TS_ICON_KEYBOARD, ui_text("ui.keybinds"), (int)binds.size(), a);
+
+    dl->PushClipRect(p + ImVec2(0, head), p + ImVec2(w, h - 2_dp), true);
+    float y = p.y + head + 4_dp;
+    if (anim.empty_t > 0.01f) {
+        float ea = a * ease_out(anim.empty_t);
+        text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), col(T().faint, ea), any_bound ? ui_text("ui.no_active_binds") : ui_text("ui.nothing_bound"));
+        y += row * ease_out(anim.empty_t);
+    }
+    for (auto& r : anim.rows) {
+        const BindRow& b = last[r.key];
+        float et = ease_out(r.t);
+        float ra = a * et;
+        float slide = motion_px((1.f - et) * 10_dp);
+        float on = ts::anim(ImHashStr(r.key.c_str()), b.on ? 1.f : 0.f, 14.f);
+        float ry = y - row * (1.f - et) * 0.5f;   // rows grow from their centre
+        float cy = ry + row * 0.5f;
+        dl->AddCircleFilled(ImVec2(p.x + 18_dp + slide, cy), 3_dp, col(mix(T().faint, T().accent, on), ra));
+        if (on > 0.01f) dl->AddCircleFilled(ImVec2(p.x + 18_dp + slide, cy), 3_dp + 3_dp * on, col(T().accent, ra * 0.18f * on));
+        Box line(ImVec2(p.x + 30_dp + slide, ry), ImVec2(p.x + w - 14_dp + slide, ry + row));
+        float kw = std::round(text_w(c.body, c.fs - 2.5_dp, b.chip.c_str()) + 12_dp);
+        Box chip = line.take_right(kw, 8_dp).right(kw, 18_dp);
+        dl->AddRectFilled(chip.min, chip.max, col(mix(T().raised, T().accent, on * 0.18f), ra), 5_dp);
+        text_in(dl, c.body, c.fs - 2.5_dp, chip, col(mix(T().muted, T().accent_text, on), ra), b.chip.c_str(), AlignCenter);
+        text_in(dl, c.body, c.fs - 1_dp, line, col(mix(T().muted, T().text, on), ra), b.label.c_str());
+        y += row * et;
+    }
+    dl->PopClipRect();
+    for (auto it = last.begin(); it != last.end();) it = anim.find(it->first) ? std::next(it) : last.erase(it);
+    return ImVec2(w, h);
+}
+
+ImVec2 KeybindList::default_pos(ImVec2 display, ImVec2 size) const { (void)size; return ImVec2(16_dp, display.y * 0.35f); }
+
+// ---------------------------------------------------------------------------------------------
+// Spectators
+// ---------------------------------------------------------------------------------------------
+ImVec2 SpectatorList::draw(ImDrawList* dl, ImVec2 p, float a) {
+    Context& c = ctx();
+    std::vector<Spectator> now = fn ? fn() : std::vector<Spectator>();
+    std::vector<std::string> keys;
+    for (auto& s : now) { keys.push_back(s.name); last[s.name] = s; }
+    anim.update(keys);
+
+    const float w = 232_dp, head = 38_dp, row = 30_dp;
+    float rows_h = row * ease_out(anim.empty_t);
+    for (auto& r : anim.rows) rows_h += row * ease_out(r.t);
+    float h = std::round(head + rows_h + 8_dp);
+    card(dl, p, p + ImVec2(w, h), a, 10_dp);
+    list_header(dl, p, w, head, TS_ICON_EYE, ui_text("ui.spectators"), (int)now.size(), a);
+
+    dl->PushClipRect(p + ImVec2(0, head), p + ImVec2(w, h - 2_dp), true);
+    float y = p.y + head + 4_dp;
+    if (anim.empty_t > 0.01f) {
+        float ea = a * ease_out(anim.empty_t);
+        text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), col(T().faint, ea), ui_text("ui.nobody_watching"));
+        y += row * ease_out(anim.empty_t);
+    }
+    for (auto& r : anim.rows) {
+        const Spectator& s = last[r.key];
+        float et = ease_out(r.t);
+        float ra = a * et;
+        float slide = motion_px((1.f - et) * 10_dp);
+        float ry = y - row * (1.f - et) * 0.5f;
+        Box line(ImVec2(p.x + 12_dp + slide, ry), ImVec2(p.x + w - 14_dp + slide, ry + row));
+        Box av = line.take_left(20_dp, 8_dp).left(20_dp, 20_dp);
+        initials_disc(dl, av.center(), 10_dp, s.name, mix(T().raised, T().accent, 0.2f), T().accent_text, ra);
+        if (!s.detail.empty()) {
+            float dw = std::round(text_w(c.body, c.fs - 2.5_dp, s.detail.c_str()) + 12_dp);
+            Box chip = line.take_right(dw, 8_dp).right(dw, 18_dp);
+            dl->AddRectFilled(chip.min, chip.max, col(T().raised, ra), 5_dp);
+            text_in(dl, c.body, c.fs - 2.5_dp, chip, col(T().muted, ra), s.detail.c_str(), AlignCenter);
+        }
+        text_in(dl, c.body, c.fs - 1_dp, line, col(T().text, ra), s.name.c_str());
+        y += row * et;
+    }
+    dl->PopClipRect();
+    for (auto it = last.begin(); it != last.end();) it = anim.find(it->first) ? std::next(it) : last.erase(it);
+    return ImVec2(w, h);
+}
+
+ImVec2 SpectatorList::default_pos(ImVec2 display, ImVec2 size) const { return ImVec2(display.x - size.x - 16_dp, display.y * 0.35f); }
+
+// ---------------------------------------------------------------------------------------------
+// Graph
+// ---------------------------------------------------------------------------------------------
+void Graph::push(float v) {
+    if (samples.empty()) return;
+    samples[head] = v;
+    head = (head + 1) % (int)samples.size();
+    count = std::min(count + 1, (int)samples.size());
+}
+
+ImVec2 Graph::default_pos(ImVec2 display, ImVec2 sz) const { return ImVec2((display.x - sz.x) * 0.5f, display.y - sz.y - 28_dp); }
+
+ImVec2 Graph::draw(ImDrawList* dl, ImVec2 p, float a) {
+    Context& c = ctx();
+    ImVec2 sz(dp(size.x), dp(size.y));
+    ImVec2 b = p + sz;
+    card(dl, p, b, a, 10_dp);
+    int n = (int)samples.size();
+    float cur = count ? samples[(head - 1 + n) % n] : 0.f;
+
+    // title, value and unit share one baseline
+    char val[32];
+    snprintf(val, sizeof val, fmt, cur);
+    float base = std::round(p.y + 14_dp + cap_height(c.bold, c.fs + 2_dp));
+    float uw = unit.empty() ? 0.f : text_w(c.body, c.fs - 2_dp, unit.c_str()) + 4_dp;
+    float vw = text_w(c.bold, c.fs + 2_dp, val);
+    text_on_baseline(dl, c.body, c.fs - 1.5_dp, p.x + 14_dp, base, col(T().muted, a), title.c_str());
+    text_on_baseline(dl, c.bold, c.fs + 2_dp, b.x - 14_dp - uw - vw, base, col(T().text, a), val);
+    if (!unit.empty()) text_on_baseline(dl, c.body, c.fs - 2_dp, b.x - 14_dp - uw + 4_dp, base, col(T().faint, a), unit.c_str());
+
+    // auto range eases so the curve doesn't jump
+    float hi = max, lo = min;
+    if (max <= min) {
+        float m = 1e-3f;
+        for (int i = 0; i < count; i++) m = std::max(m, samples[(head - count + i + n) % n]);
+        float target = m * 1.15f;
+        shown_max += (target - shown_max) * (1.f - std::exp(-4.f * c.dt));
+        hi = shown_max;
+    }
+    ImVec2 pa(p.x + 14_dp, p.y + 38_dp), pb(b.x - 14_dp, b.y - 12_dp);
+    for (int i = 1; i <= 2; i++) {
+        float gy = std::floor(pa.y + (pb.y - pa.y) * i / 3.f) + 0.5f;
+        for (float x = pa.x; x < pb.x; x += 6_dp) dl->AddLine(ImVec2(x, gy), ImVec2(std::min(x + 2_dp, pb.x), gy), col(T().border, a));
+    }
+    if (count < 2) return sz;
+
+    std::vector<ImVec2> pts((size_t)count);
+    for (int i = 0; i < count; i++) {
+        float v = samples[(head - count + i + n) % n];
+        float t = saturate((v - lo) / std::max(1e-6f, hi - lo));
+        pts[i] = ImVec2(pa.x + (pb.x - pa.x) * (float)(i + (n - count)) / (float)(n - 1), pb.y - (pb.y - pa.y) * t);
+    }
+    // gradient fill under the line
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    ImU32 bot = col(T().accent, 0.f);
+    dl->PrimReserve((count - 1) * 6, (count - 1) * 4);
+    for (int i = 0; i < count - 1; i++) {
+        ImDrawIdx idx = (ImDrawIdx)dl->_VtxCurrentIdx;
+        float t0 = (pb.y - pts[i].y) / (pb.y - pa.y), t1 = (pb.y - pts[i + 1].y) / (pb.y - pa.y);
+        ImU32 c0 = col(T().accent, a * 0.28f * t0 + 0.02f * a), c1 = col(T().accent, a * 0.28f * t1 + 0.02f * a);
+        dl->PrimWriteVtx(pts[i], uv, c0);
+        dl->PrimWriteVtx(pts[i + 1], uv, c1);
+        dl->PrimWriteVtx(ImVec2(pts[i + 1].x, pb.y), uv, bot);
+        dl->PrimWriteVtx(ImVec2(pts[i].x, pb.y), uv, bot);
+        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 1)); dl->PrimWriteIdx((ImDrawIdx)(idx + 2));
+        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 2)); dl->PrimWriteIdx((ImDrawIdx)(idx + 3));
+    }
+    polyline(dl, pts.data(), count, col(T().accent, a), 1.75_dp);
+    dl->AddCircleFilled(pts.back(), 3_dp, col(T().accent, a));
+    dl->AddCircleFilled(pts.back(), 6_dp, col(T().accent, a * 0.2f));
+    return sz;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Registry, dragging
+// ---------------------------------------------------------------------------------------------
+// Settings > Overlays exists only while there's an overlay to list. It's created with the first
+// one, in the place it had when init() ran (hosts may add their own Settings subtabs afterwards).
+static Subtab& overlays_subtab() {
+    Context& c = ctx();
+    Tab* t = c.settings_tab;
+    std::string slug = slugify("Overlays");
+    for (auto& s : t->subs_) if (s->slug_ == slug) return *s;
+    Subtab* active = t->subs_.empty() ? nullptr : t->subs_[(size_t)std::min(std::max(t->active_, 0), (int)t->subs_.size() - 1)].get();
+    Subtab& sub = t->subtab("Overlays");
+    int at = c.overlays_sub_at;
+    if (at >= 0 && at < (int)t->subs_.size() - 1) std::rotate(t->subs_.begin() + at, t->subs_.end() - 1, t->subs_.end());
+    for (size_t i = 0; i < t->subs_.size(); i++) if (t->subs_[i].get() == active) t->active_ = (int)i;   // keep the open subtab open
+    sub.group("Widgets", 0);
+    Group& g = sub.group("Layout", 1);
+    g.text("Open the menu and drag any widget to move it. Hold Shift while dragging to snap it to the grid.");
+    g.button("Reset positions", [] {
+        for (auto& o : ctx().overlays) o->pos.set(ImVec2(-1, -1));
+    }, TS_ICON_ROTATE_CCW);
+    return sub;
+}
+
+static Group* overlays_group() { return &overlays_subtab().group("Widgets", 0); }
+
+static void register_overlay(Overlay* o, std::string_view id, std::string_view name, bool enabled, bool listed = true) {
+    o->id = std::string(id);
+    o->name = std::string(name);
+    Setting* en = make_setting("overlays." + o->id + ".enabled", Kind::Bool);
+    en->cur.b = en->def.b = enabled;
+    if (!listed) { en->transient = true; en->history = false; }   // the host's to show and hide
+    // where it sits, as a fraction of the free space (x10000), so a resolution change keeps it in
+    // the same place relative to the screen: right-edge widgets stay on the right edge, centred stay centred
+    Setting* pos = make_setting("overlays." + o->id + ".anchor", Kind::Vec2);
+    pos->cur.v = pos->def.v = ImVec2(-1, -1);
+    pos->local = true;
+    o->enabled = Var<bool>(en);
+    o->pos = Var<ImVec2>(pos);
+    o->alpha_ = enabled ? 1.f : 0.f;
+    o->opts.listed = listed;
+    if (!listed) return;
+    // a toggle for it in Settings > Overlays
+    Item* it = overlays_group()->add(IT_Toggle, id, name);
+    it->s = en;
+    en->owner = it;
+    pos->owner = it;
+    pos->role = "position";
+    if (!ctx().first_frame) apply_language();   // registered after the language was applied
+}
+
+// The keybind list sits right after the watermark (in the overlay order and in Settings), however
+// late it's registered, so it looks the same as when it was always there.
+static void register_keybind_list(bool late) {
+    Context& c = ctx();
+    if (c.keybinds_registered) return;
+    c.keybinds_registered = true;
+    size_t first_setting = c.settings.size();
+    Group* g = overlays_group();
+    size_t first_item = g->items_.size();
+    auto* kb = new KeybindList();
+    register_overlay(kb, "keybinds", "Keybind list", false);
+    Var<bool> kb_on = kb->enabled;
+    kb->show_all = g->toggle("keybinds_all", "Show inactive binds", false).local()
+        .tooltip("List every bound key, not just the ones in effect. Handy while you learn your binds.")
+        .visible_if([kb_on] { return raw(kb_on); });
+    size_t at = 0;
+    for (size_t i = 0; i < c.overlays.size(); i++) if (c.overlays[i]->id == "watermark") at = i + 1;
+    c.overlays.emplace(c.overlays.begin() + (std::ptrdiff_t)at, kb);
+    size_t item_at = 0;
+    for (size_t i = 0; i < first_item; i++) if (g->items_[i]->id == "watermark") item_at = i + 1;
+    std::rotate(g->items_.begin() + (std::ptrdiff_t)item_at, g->items_.begin() + (std::ptrdiff_t)first_item, g->items_.end());
+    if (late) {
+        std::vector<Setting*> fresh;
+        for (size_t i = first_setting; i < c.settings.size(); i++) fresh.push_back(&c.settings[i]);
+        config_load_late(fresh);
+    }
+    if (!c.first_frame) apply_language();
+}
+
+// Anything for the keybind list to show: a key slot on a toggle, a keybind row (other than the
+// menu key) or a value bind.
+static bool app_has_binds() {
+    Context& c = ctx();
+    Setting* menu = c.menu_key.setting();
+    for (Setting& s : c.settings) {
+        if (s.kind == Kind::Key && &s != menu) return true;
+        if (s.vb && !((std::string*)s.vb->ptr())->empty()) return true;
+    }
+    return false;
+}
+
+void overlays_init() {
+    Context& c = ctx();
+    c.overlays_sub_at = (int)c.settings_tab->subs_.size();
+    if (c.opt.watermark) {
+        auto* wm = new Watermark();
+        register_overlay(wm, "watermark", "Watermark", true);
+        c.overlays.emplace_back(wm);
+    }
+    if (c.opt.keybind_list == KeybindListMode::Always) register_keybind_list(false);
+}
+
+void overlays_poll(bool late) {
+    Context& c = ctx();
+    if (c.keybinds_registered || c.opt.keybind_list != KeybindListMode::Auto) return;
+    if (app_has_binds()) register_keybind_list(late);
+}
+
+Graph& overlay::graph(std::string_view id, std::string_view title, std::string_view unit, float mn, float mx, int n) {
+    Context& c = ctx();
+    std::string reg_id(id);
+    for (auto& o : c.overlays) {
+        if (o->id != reg_id) continue;
+        if (Graph* g = dynamic_cast<Graph*>(o.get())) return *g;
+        IM_ASSERT(false && "overlay id already used by another kind of overlay");
+        reg_id += ".graph";   // release builds: register it under a distinct id instead
+    }
+    auto* g = new Graph();
+    g->title = g->title_src = std::string(title);
+    g->unit = g->unit_src = std::string(unit);
+    g->min = mn;
+    g->max = mx;
+    g->samples.assign((size_t)std::max(2, n), 0.f);
+    register_overlay(g, reg_id, title, true);
+    c.overlays.emplace_back(g);
+    return *g;
+}
+
+Overlay& overlay::custom(std::string_view id, std::string_view name, std::function<ImVec2(ImDrawList*, ImVec2, float)> fn, bool enabled) {
+    Context& c = ctx();
+    std::string reg_id(id);
+    for (auto& e : c.overlays) {
+        if (e->id != reg_id) continue;
+        if (auto* co = dynamic_cast<CustomOverlay*>(e.get())) { co->fn = std::move(fn); return *co; }   // same id: replace its drawing
+        IM_ASSERT(false && "overlay id already used by another kind of overlay");
+        reg_id += ".custom";
+    }
+    auto* o = new CustomOverlay();
+    o->fn = std::move(fn);
+    register_overlay(o, reg_id, name, enabled);
+    c.overlays.emplace_back(o);
+    return *o;
+}
+
+Overlay& overlay::custom(std::string_view id, std::string_view name, std::function<ImVec2(ImDrawList*, ImVec2, float)> fn, const OverlayOpts& opts) {
+    Context& c = ctx();
+    std::string reg_id(id);
+    for (auto& e : c.overlays) {
+        if (e->id != reg_id) continue;
+        if (auto* co = dynamic_cast<CustomOverlay*>(e.get())) {   // same id: replace its drawing and options
+            co->fn = std::move(fn);
+            co->style_fade = true;
+            bool listed = co->opts.listed;
+            co->opts = opts;
+            co->opts.listed = listed;   // fixed at registration
+            return *co;
+        }
+        IM_ASSERT(false && "overlay id already used by another kind of overlay");
+        reg_id += ".custom";
+    }
+    auto* o = new CustomOverlay();
+    o->fn = std::move(fn);
+    o->style_fade = true;
+    o->opts = opts;
+    register_overlay(o, reg_id, name, opts.visible, opts.listed);
+    c.overlays.emplace_back(o);
+    return *o;
+}
+
+Overlay& overlay::spectators(std::function<std::vector<Spectator>()> fn, bool enabled) {
+    Context& c = ctx();
+    for (auto& o : c.overlays)
+        if (auto* sl = dynamic_cast<SpectatorList*>(o.get())) { sl->fn = std::move(fn); return *sl; }
+    auto* s = new SpectatorList();
+    s->fn = std::move(fn);
+    std::string reg_id = "spectators";
+    for (auto& o : c.overlays) if (o->id == reg_id) { IM_ASSERT(false && "overlay id already used by another kind of overlay"); reg_id += ".list"; }
+    register_overlay(s, reg_id, "Spectators", enabled);
+    c.overlays.emplace_back(s);
+    return *s;
+}
+
+void overlay::watermark_segments(std::function<std::vector<std::string>()> fn) { ctx().watermark_fn = std::move(fn); }
+void overlay::watermark_ping(std::function<float()> fn) { ctx().ping_fn = std::move(fn); }
+
+// An anchored position: left / centre / right and top / middle / bottom of the display, the offset
+// (design px) in from the anchored edges, so it lands in the same place at any resolution.
+static ImVec2 anchored_pos(const OverlayOpts& o, ImVec2 disp, ImVec2 sz) {
+    int col_ = 0, row_ = 0;
+    switch (o.anchor) {
+    case Anchor::None: case Anchor::TopLeft: break;
+    case Anchor::Top: col_ = 1; break;
+    case Anchor::TopRight: col_ = 2; break;
+    case Anchor::Left: row_ = 1; break;
+    case Anchor::Center: col_ = 1; row_ = 1; break;
+    case Anchor::Right: col_ = 2; row_ = 1; break;
+    case Anchor::BottomLeft: row_ = 2; break;
+    case Anchor::Bottom: col_ = 1; row_ = 2; break;
+    case Anchor::BottomRight: col_ = 2; row_ = 2; break;
+    }
+    ImVec2 off(dp(o.offset.x), dp(o.offset.y));
+    float x = col_ == 0 ? off.x : col_ == 1 ? (disp.x - sz.x) * 0.5f + off.x : disp.x - sz.x - off.x;
+    float y = row_ == 0 ? off.y : row_ == 1 ? (disp.y - sz.y) * 0.5f + off.y : disp.y - sz.y - off.y;
+    return ImVec2(std::round(x), std::round(y));
+}
+
+// While dragging, widgets snap to a grid (either edge of the widget can land on a line) and to
+// the screen's centre lines. The widget eases to its snapped spot.
+static float grid() { return 16_dp; }
+
+static float snap_axis(float raw, float size, float disp, float& guide) {
+    float centre = disp * 0.5f, g = grid();
+    if (std::fabs(raw + size * 0.5f - centre) < 10_dp) { guide = centre; return centre - size * 0.5f; }
+    float lead = std::round(raw / g) * g;
+    float trail = std::round((raw + size) / g) * g - size;
+    float v = std::fabs(lead - raw) <= std::fabs(trail - raw) ? lead : trail;
+    // keep a grid-aligned margin from the screen edges
+    return clampf(v, g, std::max(g, disp - size - g));
+}
+
+static void draw_grid(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
+    Context& c = ctx();
+    const Theme& th = c.theme;
+    float a = ease_out(t), g = grid();
+    dl->AddRectFilled(ImVec2(0, 0), disp, col(ImVec4(0, 0, 0, 1), 0.38f * a));
+    // cells, with heavier lines and little squares every 4 cells so you can count at a glance
+    float minor = (0.05f + 0.05f * snap_t) * a, major = (0.10f + 0.10f * snap_t) * a;
+    int i = 1;
+    for (float x = g; x < disp.x; x += g, i++) dl->AddRectFilled(ImVec2(std::floor(x), 0), ImVec2(std::floor(x) + 1.f, disp.y), col(ImVec4(1, 1, 1, 1), i % 4 == 0 ? major : minor));
+    i = 1;
+    for (float y = g; y < disp.y; y += g, i++) dl->AddRectFilled(ImVec2(0, std::floor(y)), ImVec2(disp.x, std::floor(y) + 1.f), col(ImVec4(1, 1, 1, 1), i % 4 == 0 ? major : minor));
+    float sq = 2_dp;
+    for (float x = g * 4.f; x < disp.x; x += g * 4.f)
+        for (float y = g * 4.f; y < disp.y; y += g * 4.f)
+            dl->AddRectFilled(ImVec2(std::floor(x) - sq + 0.5f, std::floor(y) - sq + 0.5f), ImVec2(std::floor(x) + sq + 0.5f, std::floor(y) + sq + 0.5f), col(ImVec4(1, 1, 1, 1), (0.30f + 0.25f * snap_t) * a));
+    // centre guides light up when a widget snaps to them
+    float gx = anim(ImHashStr("tessera_guide_x"), c.snap_guides.x >= 0.f ? 1.f : 0.f, 20.f);
+    float gy = anim(ImHashStr("tessera_guide_y"), c.snap_guides.y >= 0.f ? 1.f : 0.f, 20.f);
+    float cx = std::floor(disp.x * 0.5f), cy = std::floor(disp.y * 0.5f);
+    dl->AddRectFilled(ImVec2(cx, 0), ImVec2(cx + 1.f, disp.y), col(th.accent, (0.10f + 0.7f * gx) * a));
+    dl->AddRectFilled(ImVec2(0, cy), ImVec2(disp.x, cy + 1.f), col(th.accent, (0.10f + 0.7f * gy) * a));
+}
+
+// "Hold Shift to snap" pill at the top of the screen while dragging
+static void draw_drag_hint(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
+    Context& c = ctx();
+    const Theme& th = c.theme;
+    float a = ease_out(t), ca = 1.f;
+    push_panel_fade(a);
+    const char* text = snap_t > 0.5f ? ui_text("ui.snapping") : ui_text("ui.hold_shift");
+    const float h = 34_dp, fs = c.fs - 1_dp;
+    float tw = text_w(c.body, fs, text);
+    float w = std::round(14_dp + 16_dp + 8_dp + tw + 14_dp);
+    Box pill = Box::at(ImVec2(std::round((disp.x - w) * 0.5f), std::round(18_dp - motion_px((1.f - a) * 8_dp))), ImVec2(w, h));
+    draw_card(dl, pill.min, pill.max, 1.f, h * 0.5f);
+    Box row = pill.inset(14_dp, 0.f);
+    ImVec4 ic = mix(th.muted, th.accent_text, snap_t);
+    icon_in(dl, row.take_left(16_dp, 8_dp), 15_dp, col(ic, ca), snap_t > 0.5f ? TS_ICON_MAGNET : TS_ICON_ARROW_BIG_UP);
+    text_in(dl, c.body, fs, row, col(mix(th.text, th.accent_text, snap_t), ca), text);
+    pop_fade();
+}
+
+void overlays_frame() {
+    Context& c = ctx();
+    ImGuiIO& io = ImGui::GetIO();
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    ImVec2 disp = io.DisplaySize;
+    bool editing = c.open && c.open_t > 0.5f;
+    bool over_window = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) || ImGui::IsAnyItemActive();
+
+    if (c.dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { fire_changed(c.dragging->pos.setting()); c.dragging = nullptr; }
+    if (!editing || (c.dragging && !c.dragging->opts.draggable)) c.dragging = nullptr;
+    ease_toward(c.grid_t, c.dragging ? 1.f : 0.f, anim_k(14.f), 0.001f);   // also drives the menu's fade (draw_menu)
+    c.snap_guides = ImVec2(-1, -1);
+
+    // positions first (so the grid can show guides), then the grid, then the widgets
+    std::vector<ImVec2> target(c.overlays.size());
+    for (size_t i = 0; i < c.overlays.size(); i++) {
+        Overlay& o = *c.overlays[i];
+        ImVec2 sz = o.size_.x > 0.f ? o.size_ : ImVec2(200_dp, 60_dp);
+        ImVec2 room(std::max(0.f, disp.x - sz.x), std::max(0.f, disp.y - sz.y));
+        ImVec2 n = raw(o.pos), p;
+        if ((n.x < 0.f && n.y < 0.f) || !o.opts.draggable)   // not moved by the user (or can't be): its anchor or default
+            p = o.opts.anchor != Anchor::None ? anchored_pos(o.opts, disp, sz) : o.default_pos(disp, sz);
+        else p = ImVec2(n.x / 10000.f * room.x, n.y / 10000.f * room.y);
+        if (c.dragging == &o) {
+            ImVec2 want = io.MousePos - c.drag_offset;
+            if (io.KeyShift) p = ImVec2(snap_axis(want.x, sz.x, disp.x, c.snap_guides.x), snap_axis(want.y, sz.y, disp.y, c.snap_guides.y));
+            else p = want;   // free move; Shift snaps
+            raw(o.pos) = ImVec2(room.x > 0.f ? std::round(saturate(p.x / room.x) * 10000.f) : 0.f, room.y > 0.f ? std::round(saturate(p.y / room.y) * 10000.f) : 0.f);
+        }
+        p.x = clampf(p.x, 0.f, std::max(0.f, disp.x - sz.x));
+        p.y = clampf(p.y, 0.f, std::max(0.f, disp.y - sz.y));
+        target[i] = p;
+    }
+    float snap_t = anim(ImHashStr("tessera_snap"), c.dragging && io.KeyShift ? 1.f : 0.f, 18.f);
+    if (c.grid_t > 0.01f) {
+        draw_grid(dl, disp, c.grid_t, snap_t);
+        draw_drag_hint(ImGui::GetForegroundDrawList(), disp, c.grid_t, snap_t);
+    }
+
+    Overlay* hovered = nullptr;
+    float k = 1.f - std::exp(-40.f * c.dt);   // snaps settle quickly; the outline is drawn from the same position
+    for (size_t i = 0; i < c.overlays.size(); i++) {
+        Overlay& o = *c.overlays[i];
+        ease_toward(o.alpha_, raw(o.enabled) ? 1.f : 0.f, anim_k(20.f));
+        if (o.shown_.x < 0.f) o.shown_ = target[i];
+        if ((c.dragging == &o && !io.KeyShift) || reduced_motion()) o.shown_ = target[i];
+        else {
+            o.shown_ = o.shown_ + (target[i] - o.shown_) * k;
+            if (ImLengthSqr(target[i] - o.shown_) < 0.01f) o.shown_ = target[i];
+            else keep_animating();
+        }
+        if (o.alpha_ < 0.01f) { o.shown_ = target[i]; continue; }
+        ImVec2 p(std::round(o.shown_.x), std::round(o.shown_.y));
+        // fade + a slight scale from the centre: the motion keeps card and content reading as one piece
+        float e = ease_out(o.alpha_);
+        // built-in overlays fade through the style alpha (uniformly, see style_alpha_for); others get it as `alpha`
+        bool styled = o.fades_with_style();
+        bool drag_target = editing && o.opts.draggable;   // menu open: a draggable overlay is moved, not used
+        ImDrawList* odl;
+        if (o.opts.interactive) {
+            // its own borderless window exactly over it, so ImGui items in it take clicks; kept just
+            // behind the menu. While it's a drag target (or fading out) it ignores input.
+            char name[96];
+            snprintf(name, sizeof name, "##tsov_%s", o.id.c_str());
+            ImGui::SetNextWindowPos(p);
+            ImGui::SetNextWindowSize(ImVec2(std::max(o.size_.x, 1.f), std::max(o.size_.y, 1.f)));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
+            ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse;
+            if (drag_target || !raw(o.enabled)) flags |= ImGuiWindowFlags_NoInputs;
+            ImGui::Begin(name, nullptr, flags);
+            if (ImGuiWindow* menu = ImGui::FindWindowByName("##tessera")) ImGui::BringWindowToDisplayBehind(ImGui::GetCurrentWindow(), menu);
+            odl = ImGui::GetWindowDrawList();
+            odl->PushClipRectFullScreen();   // shadows reach outside the window
+            ImGui::SetCursorScreenPos(p);
+            if (styled) push_panel_fade(e);
+            o.size_ = o.draw(odl, p, styled ? 1.f : e);
+            if (styled) pop_fade();
+            odl->PopClipRect();
+            ImGui::End();
+            ImGui::PopStyleVar(3);
+        } else {
+            // the lifted widget draws above everything, menu included
+            odl = c.dragging == &o ? ImGui::GetForegroundDrawList() : dl;
+            int vtx0 = odl->VtxBuffer.Size;
+            if (styled) push_panel_fade(e);
+            o.size_ = o.draw(odl, p, styled ? 1.f : e);
+            if (styled) pop_fade();
+            float sc = reduced_motion() ? 1.f : 0.94f + 0.06f * e;   // (interactive ones don't scale: their items must stay under the mouse)
+            if (sc < 0.999f) scale_verts(odl, vtx0, p + o.size_ * 0.5f, sc, false);
+        }
+        bool hov = drag_target && !over_window && ImGui::IsMouseHoveringRect(p, p + o.size_, false);
+        if (hov) hovered = &o;
+        if (o.opts.draggable) {
+            float hl = anim(ImHashStr(o.id.c_str()), (hov || c.dragging == &o) ? 1.f : 0.f, 16.f);
+            if (hl > 0.01f) stroke_rect(odl, p - ImVec2(3_dp, 3_dp), p + o.size_ + ImVec2(3_dp, 3_dp), col(c.theme.accent, 0.8f * hl), 12_dp, 1.5_dp);
+            tip(hov && !c.dragging, &o, ui_text("ui.drag_to_move"));
+        }
+    }
+    if (hovered && !c.dragging && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        c.dragging = hovered;
+        c.drag_offset = io.MousePos - hovered->shown_;
+    }
+    if (hovered || c.dragging) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    c.overlay_hovered = hovered != nullptr;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------------------------
+void shell::notify(std::string_view title, std::string_view body, Toast type, float seconds) {
+    Context& c = ctx();
+    ToastItem t;
+    t.title = std::string(title);
+    t.body = std::string(body);
+    t.type = type;
+    t.duration = seconds;
+    t.id = ++c.toast_counter;
+    c.toasts.insert(c.toasts.begin(), std::move(t));
+    int live = 0;
+    for (auto& x : c.toasts) if (!x.closing && ++live > 4) x.closing = true;
+}
+
+void toasts_frame() {
+    Context& c = ctx();
+    ImGuiIO& io = ImGui::GetIO();
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const float w = 320_dp, pad = 14_dp, gap = 10_dp, icon_r = 16_dp;
+    const float title_fs = c.fs, body_fs = c.fs - 1_dp;
+    float bottom = io.DisplaySize.y - 20_dp;
+    float k = anim_k(14.f);
+    c.toast_hovered = false;
+    if (!c.toasts.empty()) keep_animating();   // they age, slide and fade
+
+    for (size_t i = 0; i < c.toasts.size(); i++) {
+        ToastItem& t = c.toasts[i];
+        // layout: [icon disc] [title / body]  [x]
+        const float text_x = pad + icon_r * 2.f + 12_dp;
+        const float text_w_max = w - text_x - pad - 18_dp;
+        float title_h = title_fs + 2_dp;
+        float body_h = t.body.empty() ? 0.f : c.body->CalcTextSizeA(body_fs, FLT_MAX, text_w_max, t.body.c_str()).y;
+        float block_h = title_h + (body_h > 0.f ? 3_dp + body_h : 0.f);
+        float h = std::round(std::max(icon_r * 2.f, block_h) + pad * 2.f);
+        float target_y = bottom - h;
+        if (t.y < 0.f) t.y = target_y;
+        t.y += (target_y - t.y) * k;
+        t.in += ((t.closing ? 0.f : 1.f) - t.in) * k;
+        float e = ease_out(t.in);
+        float x = io.DisplaySize.x - 20_dp - w + motion_px((1.f - e) * 40_dp);
+        ImVec2 a(std::round(x), std::round(t.y)), b(a.x + w, a.y + h);
+        bool hov = ImGui::IsMouseHoveringRect(a, b, false);
+        if (hov) c.toast_hovered = true;
+        float hv = anim(ImHashStr("tessera_toast") ^ t.id, hov ? 1.f : 0.f, 16.f);
+        if (!hov && !t.closing) t.age += c.dt;
+        if (hov && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) t.closing = true;
+        if (t.age >= t.duration) t.closing = true;
+
+        const Theme& th = T();
+        ImVec4 tint = t.type == Toast::Success ? th.success : t.type == Toast::Warning ? th.warning : t.type == Toast::Error ? th.danger : th.info;
+        const char* icon = t.type == Toast::Success ? TS_ICON_CHECK : t.type == Toast::Warning ? TS_ICON_TRIANGLE_ALERT : t.type == Toast::Error ? TS_ICON_X : TS_ICON_INFO;
+        push_panel_fade(e);   // card first, then its content (see push_panel_fade)
+        card(dl, a, b, 1.f, 12_dp);
+        const float ce = 1.f;
+
+        // icon in a tinted disc, centred on the text block (near the title when the body is long)
+        float block_top = a.y + (h - block_h) * 0.5f;
+        ImVec2 ic(a.x + pad + icon_r, std::round(block_top + block_h * 0.5f));
+        if (block_h > icon_r * 2.f + 16_dp) ic.y = std::round(block_top + title_h * 0.5f + icon_r * 0.5f);
+        dl->AddCircleFilled(ic, icon_r, col(tint, 0.15f * ce));
+        icon_centered(dl, ic, 15_dp, col(tint, ce), icon);
+
+        // time left: a full-width bar flush with the bottom edge, following the card's corners
+        float left = 1.f - saturate(t.age / t.duration);
+        const float bar_h = 3_dp;
+        fill_clipped(dl, ImVec2(a.x, b.y - bar_h), b, a, b, 12_dp, col(tint, 0.14f * ce));
+        fill_clipped(dl, ImVec2(a.x, b.y - bar_h), ImVec2(a.x + w * left, b.y), a, b, 12_dp, col(tint, 0.9f * ce));
+
+        Box title(ImVec2(a.x + text_x, block_top), ImVec2(a.x + text_x + text_w_max, block_top + title_h));
+        text_in(dl, c.bold, title_fs, title, col(th.text, ce), t.title.c_str());
+        if (!t.body.empty()) add_text(dl, c.body, body_fs, ImVec2(a.x + text_x, block_top + title_h + 3_dp), col(th.muted, ce), t.body.c_str(), nullptr, text_w_max);
+
+        // close affordance, only on hover
+        if (hv > 0.01f) {
+            ImVec2 xc(b.x - 16_dp, a.y + 16_dp);
+            dl->AddCircleFilled(xc, 9_dp, col(th.hover, hv * ce));
+            icon_centered(dl, xc, 12_dp, col(th.muted, hv * ce), TS_ICON_X);
+        }
+        pop_fade();
+        bottom -= (h + gap) * (t.closing ? e : 1.f);   // closing toasts hand their space back
+    }
+    for (const ToastItem& t : c.toasts)
+        if (t.closing && t.in < 0.02f) c.anims.erase(ImHashStr("tessera_toast") ^ t.id);   // its hover animation goes with it
+    c.toasts.erase(std::remove_if(c.toasts.begin(), c.toasts.end(), [](const ToastItem& t) { return t.closing && t.in < 0.02f; }), c.toasts.end());
+}
+
+} // namespace ts
+// ---- shell/content.cpp -------------------------------------------------------------------------
+// Tessera page content: group cards in masonry columns, search results.
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+// ---------------------------------------------------------------------------------------------
+// Content: groups in two masonry columns (one when narrow)
+// ---------------------------------------------------------------------------------------------
+struct CardSpec {
+    Group* group = nullptr;     // null for search cards
+    std::string title, crumb;   // search cards: tab label, subtab label
+    const char* icon = nullptr;
+    std::vector<Item*> items;
+    float* height;
+    int column;
+    Tab* jump_tab = nullptr;    // search results: click the title to jump
+    int jump_sub = 0;
+};
+
+void jump_to(Item* it) {
+    Context& c = ctx();
+    Group* g = it->group;
+    Tab* tab = g->parent_->parent_;
+    for (size_t i = 0; i < tab->subs_.size(); i++) if (tab->subs_[i].get() == g->parent_) tab->active_ = (int)i;
+    c.active_tab = tab;
+    c.search[0] = 0;
+    c.search_open = false;
+    c.flash_item = it;
+    c.flash_t = 1.6f;
+    c.flash_scroll = true;
+}
+
+static void header_switch(ImDrawList* dl, Setting* s, ImVec2 p) {
+    Context& c = ctx();
+    const Theme& t = c.theme;
+    bool& v = *(bool*)s->ptr();
+    const float w = 30_dp, h = 18_dp;
+    ImGui::SetCursorScreenPos(p);
+    ImGui::PushID(s);
+    if (ImGui::InvisibleButton("##hsw", ImVec2(w, h))) { v = !v; fire_changed(s); }
+    bool hov = ImGui::IsItemHovered();
+    float on = anim(ImGui::GetID("on"), v ? 1.f : 0.f, 16.f);
+    float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
+    tip(hov, s, v ? ui_text("ui.group_turn_off") : ui_text("ui.group_turn_on"));
+    ImGui::PopID();
+    ImVec4 off = raw(c.dark) ? mix(t.hover, t.faint, hv * 0.35f) : mix(ImVec4(0.82f, 0.84f, 0.87f, 1.f), ImVec4(0.74f, 0.76f, 0.80f, 1.f), hv);
+    dl->AddRectFilled(p, p + ImVec2(w, h), col(mix(off, t.accent, on)), h * 0.5f);
+    float kr = h * 0.5f - 3_dp;
+    ImVec2 kc(p.x + 3_dp + kr + (w - 6_dp - kr * 2.f) * on, p.y + h * 0.5f);
+    dl->AddCircleFilled(kc + ImVec2(0, 1_dp), kr, col(ImVec4(0, 0, 0, 0.22f)));
+    dl->AddCircleFilled(kc, kr, col(ImVec4(1, 1, 1, 1)));
+}
+
+static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float w) {
+    Context& c = ctx();
+    const Theme& t = c.theme;
+    const float pad = 14_dp;
+    ImDrawListSplitter split;
+    split.Split(dl, 2);
+    split.SetCurrentChannel(dl, 1);
+    float prev_h = std::max(*card.height, 40_dp);
+    bool card_hov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(pos, pos + ImVec2(w, prev_h));
+    Group* g = card.group;
+    bool group_on = !g || !g->header_ || *(bool*)g->header_->ptr();
+
+    float y = pos.y + pad - 1_dp;
+    bool has_title = !card.title.empty();
+    if (has_title) {
+        const float th = std::round(c.fs + 4_dp);
+        Box row = Box::at(ImVec2(pos.x + pad, y), ImVec2(w - pad * 2.f, th));
+        float title_fs = c.fs - 0.5_dp;
+        if (card.jump_tab) {   // search result: breadcrumb "icon Tab > Subtab", click to open the page
+            float tw = text_w(c.bold, title_fs, card.title.c_str());
+            float cw = card.crumb.empty() ? 0.f : text_w(c.body, title_fs, card.crumb.c_str()) + 22_dp;
+            ImGui::SetCursorScreenPos(row.min);
+            ImGui::PushID(card.title.c_str());
+            ImGui::PushID(card.crumb.c_str());
+            if (ImGui::InvisibleButton("##jump", ImVec2(std::min(row.w(), 22_dp + tw + cw + 20_dp), th))) {
+                c.active_tab = card.jump_tab;
+                card.jump_tab->active_ = card.jump_sub;
+                c.search[0] = 0;
+            }
+            bool hov = ImGui::IsItemHovered();
+            float ha = anim(ImGui::GetID("ha"), hov ? 1.f : 0.f, 18.f);
+            tip(hov, card.jump_tab, ui_text("ui.open_page"));
+            ImGui::PopID();
+            ImGui::PopID();
+            Box r = row;
+            icon_in(dl, r.take_left(16_dp, 6_dp), 14_dp, col(mix(t.muted, t.accent_text, ha)), card.icon && *card.icon ? card.icon : TS_ICON_CIRCLE);
+            text_in(dl, c.bold, title_fs, r.take_left(tw, 4_dp), col(mix(t.text, t.accent_text, ha)), card.title.c_str());
+            if (!card.crumb.empty()) {
+                icon_in(dl, r.take_left(14_dp, 4_dp), 12_dp, col(t.faint), TS_ICON_CHEVRON_RIGHT);
+                text_in(dl, c.body, title_fs, r.take_left(cw - 22_dp, 6_dp), col(mix(t.muted, t.text, ha)), card.crumb.c_str());
+            }
+            icon_in(dl, r.take_left(14_dp), 12_dp, col(mix(t.faint, t.accent_text, ha), ha), TS_ICON_ARROW_UP_RIGHT);
+        } else {
+            Box r = row;
+            // header controls on the right: switch, then the "..." menu (fades in on hover)
+            if (g && g->header_) {
+                header_switch(dl, g->header_, ImVec2(r.max.x - 30_dp, std::round(r.center().y - 9_dp)));
+                r.take_right(30_dp, 8_dp);
+            }
+            ImGui::PushID(g);
+            Box mb = r.take_right(22_dp, 6_dp).right(22_dp, 22_dp);
+            ImGui::SetCursorScreenPos(mb.min);
+            bool menu_open = popup_is_open("##gmenu");
+            ImVec2& menu_at = c.group_menu_at;
+            if (ImGui::InvisibleButton("##gm", mb.size())) { popup_toggle("##gmenu"); menu_at = ImVec2(mb.max.x - 224_dp, mb.max.y + 6_dp); }
+            bool mhov = ImGui::IsItemHovered();
+            tip(mhov, g, ui_text("ui.group_menu"));
+            // right-click anywhere on the header opens it too
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(pos.x, pos.y), ImVec2(pos.x + w, row.max.y + 4_dp))) {
+                popup_open("##gmenu", false);
+                menu_at = ImGui::GetIO().MousePos + ImVec2(2_dp, 2_dp);
+                c.right_consumed_frame = ImGui::GetFrameCount();
+            }
+            float vis = anim(ImGui::GetID("gmv"), (card_hov || menu_open) ? 1.f : 0.f, 16.f);
+            float mh = anim(ImGui::GetID("gmh"), (mhov || menu_open) ? 1.f : 0.f, 18.f);
+            if (mh > 0.01f) dl->AddRectFilled(mb.min, mb.max, col(t.hover, mh * 0.8f * vis), 6_dp);
+            if (vis > 0.01f) icon_in(dl, mb, 15_dp, col(mix(t.faint, t.text, mh), vis), TS_ICON_ELLIPSIS);
+            group_menu(g, menu_at);
+            ImGui::PopID();
+            text_in(dl, c.bold, title_fs, r, col(mix(t.faint, t.text, group_on ? 1.f : 0.6f)), card.title.c_str());
+        }
+        y += th + 8_dp;
+    }
+    const float inner = w - pad * 2.f;
+    if (!group_on) ImGui::BeginDisabled();
+    for (Item* it : card.items) {
+        // rows shown and hidden by visible_if grow / shrink and fade instead of popping; the rows
+        // below (and the card's height) follow, since y advances by the revealed height
+        bool shown = item_visible(*it);
+        ImGuiID reveal_id = it->uid ^ 0x7E7Eu;
+        float reveal = reduced_motion() ? (c.anims[reveal_id] = shown ? 1.f : 0.f) : anim(reveal_id, shown ? 1.f : 0.f, 16.f);
+        if (reveal <= 0.f) continue;
+        ImVec2 ip(pos.x + pad, y);
+        ImGui::SetCursorScreenPos(ip);
+        float h = item_height(*it, inner);
+        if (reveal < 1.f) {
+            float e = reveal;   // anim() already eases out; easing again made rows jump in
+            ImGui::PushClipRect(ImVec2(pos.x, ip.y - 3_dp), ImVec2(pos.x + w, ip.y + (h + 3_dp) * e), true);
+            push_fade(e);
+            if (!shown) ImGui::BeginDisabled();   // a row on its way out can't be clicked
+            draw_item(*it, inner);
+            if (!shown) ImGui::EndDisabled();
+            pop_fade();
+            ImGui::PopClipRect();
+            y += (h + 6_dp) * e;
+            continue;
+        }
+        // search: the keyboard-selected result gets a ring; a jumped-to setting pulses
+        bool selected = c.search[0] && c.search_sel >= 0 && c.search_sel < (int)c.search_items.size() && c.search_items[c.search_sel] == it;
+        float sel = anim(it->uid ^ 0x5E1u, selected ? 1.f : 0.f, 20.f);
+        if (sel > 0.01f) {
+            dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), col(t.accent, 0.07f * sel), 8_dp);
+            stroke_rect(dl, ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), col(t.accent, 0.7f * sel), 8_dp, 1.5_dp);
+        }
+        if (it == c.flash_item && c.flash_t > 0.f) {
+            if (c.flash_scroll) { ImGui::SetScrollHereY(0.35f); c.flash_scroll = false; }
+            float k = saturate(c.flash_t / 1.6f);
+            float pulse = 0.5f + 0.5f * std::cos((1.f - k) * IM_PI * 4.f);
+            dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), col(t.accent, 0.16f * k * pulse + 0.04f * k), 8_dp);
+        }
+        draw_item(*it, inner);
+        y += h + 6_dp;
+    }
+    if (!group_on) ImGui::EndDisabled();
+    y += pad - 6_dp;
+    float h = std::round(y - pos.y);
+    split.SetCurrentChannel(dl, 0);
+    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), col(t.surface), 10_dp);
+    dl->AddRect(pos, ImVec2(pos.x + w, pos.y + h), col(t.border), 10_dp);
+    split.Merge(dl);
+    return h;
+}
+
+static void draw_groups(std::vector<CardSpec>& cards, float w) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float gap = 14_dp;
+    bool one_column = w < 520_dp;
+    float colw = one_column ? w : std::floor((w - gap) * 0.5f);
+    ImVec2 origin = ImGui::GetCursorScreenPos();
+    float colh[2] = {0.f, 0.f};
+    for (auto& card : cards) {
+        int ci = card.column;
+        if (one_column) ci = 0;
+        else if (ci < 0 || ci > 1) ci = colh[1] < colh[0] - 1.f ? 1 : 0;
+        ImVec2 p(origin.x + ci * (colw + gap), origin.y + colh[ci]);
+        float h = draw_group(dl, card, p, colw);
+        *card.height = h;
+        colh[ci] += h + gap;
+    }
+    float total = std::max(colh[0], colh[1]);
+    ImGui::SetCursorScreenPos(origin);
+    ImGui::Dummy(ImVec2(w, std::max(1.f, total - gap)));
+}
+
+static bool has_word(const std::string& hay_lower, const std::string& w) { return hay_lower.find(w) != std::string::npos; }
+
+static bool item_matches(Item& it, Group& g, Subtab& sub, Tab& tab, const std::vector<std::string>& words) {
+    std::string hay = lower_utf8(it.label + " " + it.label_src + " " + it.id + " " + it.tooltip + " " + g.label_ + " " + sub.label_ + " " + tab.label_);
+    for (auto& o : it.options) hay += " " + lower_utf8(o);
+    for (auto& w : words) if (!has_word(hay, w)) return false;
+    return true;
+}
+
+void draw_content(float w) {
+    Context& c = ctx();
+    std::vector<CardSpec> cards;
+    c.search_items.clear();
+    if (c.search[0]) {
+        std::vector<std::string> words;
+        search_words(words);
+        for (auto& tab : c.tabs) {
+            for (size_t si = 0; si < tab->subs_.size(); si++) {
+                Subtab& sub = *tab->subs_[si];
+                CardSpec card;
+                card.title = tab->label_;
+                card.crumb = sub.label_;
+                card.icon = tab->icon_.c_str();
+                for (auto& g : sub.groups_)
+                    for (auto& it : g->items_) {
+                        if (it->type == IT_Text || it->type == IT_Separator || it->type == IT_Custom || it->type == IT_Preview || (it->type == IT_Control && !it->s)) continue;
+                        if (!item_visible(*it)) continue;
+                        if (item_matches(*it, *g, sub, *tab, words)) card.items.push_back(it.get());
+                    }
+                if (card.items.empty()) continue;
+                card.height = &c.search_heights[card.title + "/" + card.crumb];
+                card.column = -1;
+                card.jump_tab = tab.get();
+                card.jump_sub = (int)si;
+                cards.push_back(std::move(card));
+            }
+        }
+        for (auto& card : cards) for (Item* it : card.items) c.search_items.push_back(it);
+        c.search_count = (int)c.search_items.size();
+        if (c.search_sel >= c.search_count) c.search_sel = std::max(0, c.search_count - 1);
+        if (cards.empty()) {
+            const Theme& t = c.theme;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            char msg[160];
+            snprintf(msg, sizeof msg, ui_text("ui.no_results"), c.search);
+            dl->AddCircleFilled(ImVec2(p.x + w * 0.5f, p.y + 112_dp), 28_dp, col(t.raised));
+            icon_centered(dl, ImVec2(p.x + w * 0.5f, p.y + 112_dp), 24_dp, col(t.faint), TS_ICON_SEARCH_X);
+            text_in(dl, c.bold, c.fs, Box::at(ImVec2(p.x, p.y + 152_dp), ImVec2(w, 18_dp)), col(t.text), msg, AlignCenter);
+            text_in(dl, c.body, c.fs - 1_dp, Box::at(ImVec2(p.x, p.y + 174_dp), ImVec2(w, 16_dp)), col(t.muted), ui_text("ui.no_results_hint"), AlignCenter);
+            ImGui::Dummy(ImVec2(w, 210_dp));
+            return;
+        }
+    } else if (c.active_tab && !c.active_tab->subs_.empty()) {
+        Tab& tab = *c.active_tab;
+        tab.active_ = std::min(tab.active_, (int)tab.subs_.size() - 1);
+        for (auto& g : tab.subs_[tab.active_]->groups_) {
+            CardSpec card;
+            card.group = g.get();
+            card.title = g->label_;
+            for (auto& it : g->items_) card.items.push_back(it.get());
+            card.height = &g->height_;
+            card.column = g->column_;
+            cards.push_back(std::move(card));
+        }
+    }
+    draw_groups(cards, w);
+}
+
+} // namespace ts
+// ---- shell/host.cpp ----------------------------------------------------------------------------
+// Tessera host integration: needs_frame, wants_mouse / wants_keyboard, key names.
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+
+namespace ts {
+
+// ---------------------------------------------------------------------------------------------
+// Host integration
+// ---------------------------------------------------------------------------------------------
+bool shell::needs_frame() {
+    Context& c = ctx();
+    if (c.first_frame || c.busy_frame >= c.render_frame) return true;   // something moved in the last frame
+    if (!c.toasts.empty() || c.capture_id || c.flash_t > 0.f) return true;
+    if (ImGui::GetIO().WantTextInput) return true;                      // the text cursor blinks
+    if (c.time - c.last_change < 0.6) return true;                       // per-machine values save after a short pause
+    if (c.open_t > 0.f) {                                                // animated colours in the menu (rainbow, pulse)
+        for (Setting& s : c.settings)
+            if (s.fx && color_fx(&s).mode != 0 && color_fx(&s).mode != 3) return true;
+    }
+    return false;
+}
+bool input::wants_mouse() {
+    Context& c = ctx();
+    if (ImGui::GetIO().WantCaptureMouse || c.toast_hovered || c.overlay_hovered || c.dragging) return true;
+    for (auto& kv : c.popups) if (kv.second.open) return true;   // a click outside an open popover only closes it
+    return false;
+}
+std::string input::key_name(const Keybind& k) {
+    char b[64];
+    key_label(k, b, sizeof b);
+    return b;
+}
+bool input::wants_keyboard() { return ImGui::GetIO().WantTextInput || ctx().capture_id != nullptr; }
+
+} // namespace ts
+// ---- shell/init.cpp ----------------------------------------------------------------------------
+// Tessera setup: init, shutdown, fonts, navigation.
 
 #include <algorithm>
 #include <cctype>
@@ -14697,693 +23278,117 @@ static const unsigned char font_lucide_compressed_data[562101] =
 
 } // namespace fonts
 
-float g_dp = 1.f;
-static Context* g_ctx = nullptr;
-Context& ctx() { IM_ASSERT(g_ctx && "call ts::init() first"); return *g_ctx; }
-bool has_ctx() { return g_ctx != nullptr; }
-
 // ---------------------------------------------------------------------------------------------
-// Values
+// Init / fonts
 // ---------------------------------------------------------------------------------------------
-void* Value::ptr() {
-    switch (kind) {
-    case Kind::Bool: return &b;
-    case Kind::Int: return &i;
-    case Kind::Float: return &f;
-    case Kind::Color: return &c;
-    case Kind::Key: return &k;
-    case Kind::Mask: return &m;
-    case Kind::Text: return &s;
-    case Kind::Vec2: return &v;
-    case Kind::List: return &l;
-    case Kind::Curve: return &cv;
+void font::set(ImFont* b, ImFont* bd) { ctx().body = b; ctx().bold = bd ? bd : b; }
+ImFont* font::get(style::Weight w) { return w == style::Weight::Bold ? ctx().bold : ctx().body; }
+
+static ImFont* add_font(const unsigned char* data, unsigned int size, float px) {
+    ImGuiIO& io = ImGui::GetIO();
+    ImFontConfig cfg;
+#ifdef IMGUI_ENABLE_FREETYPE
+    cfg.FontLoaderFlags = ImGuiFreeTypeLoaderFlags_LightHinting;
+#endif
+    ImFont* f = io.Fonts->AddFontFromMemoryCompressedTTF(data, (int)size, px, &cfg);
+    ImFontConfig icfg;
+    icfg.MergeMode = true;
+    icfg.GlyphMinAdvanceX = px * 1.1f;
+    icfg.GlyphOffset = ImVec2(0.f, 1.5f);
+#ifdef IMGUI_ENABLE_FREETYPE
+    icfg.FontLoaderFlags = ImGuiFreeTypeLoaderFlags_LightHinting;
+#endif
+    static const ImWchar icon_ranges[] = {TS_ICON_MIN, TS_ICON_MAX, 0};
+    io.Fonts->AddFontFromMemoryCompressedTTF(fonts::font_lucide_compressed_data, (int)fonts::font_lucide_compressed_size, px, &icfg, icon_ranges);
+    return f;
+}
+
+void shell::init(const Options& o) {
+    IM_ASSERT(ImGui::GetCurrentContext() && "create the ImGui context first");
+    if (g_ctx) shutdown();
+    g_ctx = new Context();
+    Context& c = *g_ctx;
+    c.opt = o;
+    c.open = o.start_open;
+    c.open_t = 0.f;
+    c.scale = o.scale;
+    g_dp = o.scale;
+    c.fs = o.font_size * o.scale;
+    c.user_name = o.user_name;
+    c.user_status = o.user_status;
+    c.avatar = o.avatar;
+    if (o.load_fonts) {
+        c.body = add_font(fonts::font_inter_medium_compressed_data, fonts::font_inter_medium_compressed_size, o.font_size);
+        c.bold = add_font(fonts::font_inter_semibold_compressed_data, fonts::font_inter_semibold_compressed_size, o.font_size);
+        ImGui::GetIO().FontDefault = c.body;
+        c.fonts_loaded = true;
     }
-    return nullptr;
+    build_settings_tab();          // configs are core: always present, always last
+    apply_palettes_to_theme();
+    c.theme = c.target;
+    overlays_init();
 }
 
-static ImU32 rgba8(const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c); }
-
-// the value of `kind` stored at p (a Value field or a setting's storage) equals v
-static bool equal_at(Kind kind, const void* p, const Value& v) {
-    switch (kind) {
-    case Kind::Bool: return *(const bool*)p == v.b;
-    case Kind::Int: return *(const int*)p == v.i;
-    case Kind::Float: return *(const float*)p == v.f;
-    case Kind::Color: { const ImVec4& c = *(const ImVec4*)p; return c.x == v.c.x && c.y == v.c.y && c.z == v.c.z && c.w == v.c.w; }
-    case Kind::Key: return *(const Keybind*)p == v.k;
-    case Kind::Mask: return *(const uint64_t*)p == v.m;
-    case Kind::Text: return *(const std::string*)p == v.s;
-    case Kind::Vec2: { const ImVec2& q = *(const ImVec2*)p; return q.x == v.v.x && q.y == v.v.y; }
-    case Kind::List: return *(const std::vector<std::string>*)p == v.l;
-    case Kind::Curve: return *(const Curve*)p == v.cv;
-    }
-    return true;
-}
-
-bool same_value(const Value& a, const Value& b) {
-    return a.kind == b.kind && equal_at(a.kind, const_cast<Value&>(a).ptr(), b);
-}
-
-static std::string key_text(const Keybind& k) {
-    std::string r;
-    if (k.mods & ImGuiMod_Ctrl) r += "Ctrl+";
-    if (k.mods & ImGuiMod_Shift) r += "Shift+";
-    if (k.mods & ImGuiMod_Alt) r += "Alt+";
-    if (k.mods & ImGuiMod_Super) r += "Super+";
-    r += k.key != ImGuiKey_None ? ImGui::GetKeyName(k.key) : "None";
-    return r;
-}
-
-static bool parse_key_text(const std::string& str, Keybind& out) {
-    Keybind k;
-    size_t start = 0;
-    while (true) {
-        size_t plus = str.find('+', start);
-        std::string tok = str.substr(start, plus == std::string::npos ? std::string::npos : plus - start);
-        if (plus == std::string::npos) {
-            if (tok != "None" && !tok.empty()) {
-                for (int i = ImGuiKey_NamedKey_BEGIN; i < ImGuiKey_NamedKey_END; i++)
-                    if (tok == ImGui::GetKeyName((ImGuiKey)i)) { k.key = (ImGuiKey)i; break; }
-                if (k.key == ImGuiKey_None) return false;
-            }
-            break;
+void shell::shutdown() {
+    if (!g_ctx) return;
+    // fonts we added go with us, so init() again doesn't stack a second copy in the atlas
+    if (g_ctx->fonts_loaded && ImGui::GetCurrentContext()) {
+        ImGuiIO& io = ImGui::GetIO();
+        for (ImFont* f : {g_ctx->body, g_ctx->bold}) {
+            // another ImGui context may be current (multi-context hosts, a recreated context):
+            // only touch fonts that live in this atlas
+            if (!f || f->OwnerAtlas != io.Fonts || !io.Fonts->Fonts.contains(f)) continue;
+            if (io.FontDefault == f) io.FontDefault = nullptr;
+            io.Fonts->RemoveFont(f);
         }
-        if (tok == "Ctrl") k.mods |= ImGuiMod_Ctrl;
-        else if (tok == "Shift") k.mods |= ImGuiMod_Shift;
-        else if (tok == "Alt") k.mods |= ImGuiMod_Alt;
-        else if (tok == "Super" || tok == "Cmd") k.mods |= ImGuiMod_Super;
-        else return false;
-        start = plus + 1;
     }
-    out.key = k.key; out.mods = k.mods;
-    return true;
+    delete g_ctx;
+    g_ctx = nullptr;
+    g_dp = 1.f;
 }
-
-std::string value_to_text(const Value& v) {
-    char b[128];
-    switch (v.kind) {
-    case Kind::Bool: return v.b ? "true" : "false";
-    case Kind::Int: snprintf(b, sizeof b, "%d", v.i); return b;
-    case Kind::Float: snprintf(b, sizeof b, "%g", v.f); return b;
-    case Kind::Mask: snprintf(b, sizeof b, "%llu", (unsigned long long)v.m); return b;
-    case Kind::Color: { ImU32 u = rgba8(v.c); snprintf(b, sizeof b, "#%02X%02X%02X%02X", u & 0xFF, (u >> 8) & 0xFF, (u >> 16) & 0xFF, u >> 24); return b; }
-    case Kind::Key: return key_text(v.k) + ":" + std::to_string((int)v.k.mode);
-    case Kind::Text: return v.s;
-    case Kind::Vec2: snprintf(b, sizeof b, "%g,%g", v.v.x, v.v.y); return b;
-    case Kind::List: { std::string r; for (size_t i = 0; i < v.l.size(); i++) { if (i) r += '\n'; r += v.l[i]; } return r; }
-    case Kind::Curve: {   // "0,0; 0.3,0.6; 1,1"
-        std::string r;
-        for (const ImVec2& p : v.cv.points) { snprintf(b, sizeof b, "%s%g,%g", r.empty() ? "" : "; ", p.x, p.y); r += b; }
-        return r;
-    }
-    }
-    return {};
-}
-
-bool value_from_text(Kind kind, const char* t, Value& out) {
-    out.kind = kind;
-    switch (kind) {
-    case Kind::Bool: if (!strcmp(t, "true") || !strcmp(t, "1")) out.b = true; else if (!strcmp(t, "false") || !strcmp(t, "0")) out.b = false; else return false; return true;
-    case Kind::Int: { char* e; long v = strtol(t, &e, 10); if (e == t) return false; out.i = (int)v; return true; }
-    case Kind::Float: { char* e; float v = strtof(t, &e); if (e == t) return false; out.f = v; return true; }
-    case Kind::Mask: { char* e; unsigned long long v = strtoull(t, &e, 10); if (e == t) return false; out.m = v; return true; }
-    case Kind::Color: {
-        const char* h = t[0] == '#' ? t + 1 : t;
-        size_t n = strlen(h);
-        unsigned int r, g, bb, a = 255;
-        if ((n != 6 && n != 8) || sscanf(h, "%02x%02x%02x", &r, &g, &bb) != 3) return false;
-        if (n == 8) sscanf(h + 6, "%02x", &a);
-        out.c = ImVec4(r / 255.f, g / 255.f, bb / 255.f, a / 255.f);
-        return true;
-    }
-    case Kind::Key: {
-        std::string str(t);
-        size_t colon = str.rfind(':');
-        int mode = colon == std::string::npos ? 0 : atoi(str.c_str() + colon + 1);
-        if (!parse_key_text(str.substr(0, colon), out.k)) return false;
-        out.k.mode = (BindMode)std::min(std::max(mode, 0), 2);
-        return true;
-    }
-    case Kind::Text: out.s = t; return true;
-    case Kind::Vec2: return sscanf(t, "%f,%f", &out.v.x, &out.v.y) == 2;
-    case Kind::Curve: {
-        Curve c;
-        c.points.clear();
-        for (const char* p = t; *p;) {
-            float x, y;
-            int n = 0;
-            if (sscanf(p, " %f , %f%n", &x, &y, &n) != 2) return false;
-            c.points.push_back(ImVec2(x, y));
-            p += n;
-            while (*p == ' ' || *p == ';' || *p == '\n') p++;
+bool shell::is_open() { return ctx().open; }
+void shell::set_open(bool o) { ctx().open = o; }
+void shell::toggle() { ctx().open = !ctx().open; }
+bool shell::select(std::string_view name, int sub) {
+    Context& c = ctx();
+    for (auto& t : c.tabs)
+        if (t->name_ == name || t->slug_ == name || t->label_ == name) {
+            c.active_tab = t.get();
+            t->active_ = std::max(0, std::min(sub, (int)t->subs_.size() - 1));
+            c.search[0] = 0;
+            return true;
         }
-        if (c.points.size() < 2) return false;
-        normalize_curve(c);
-        out.cv = c;
-        return true;
-    }
-    case Kind::List: {
-        out.l.clear();
-        std::string cur;
-        for (const char* p = t;; p++) {
-            if (*p == '\n' || !*p) { if (!cur.empty()) out.l.push_back(cur); cur.clear(); if (!*p) break; }
-            else if (*p != '\r') cur += *p;
-        }
-        return true;
-    }
-    }
     return false;
 }
-
-// ---------------------------------------------------------------------------------------------
-// Settings store
-// ---------------------------------------------------------------------------------------------
-uint32_t path_key(std::string_view p) {
-    uint32_t h = 2166136261u;
-    for (char c : p) { h ^= (uint8_t)c; h *= 16777619u; }
-    return ((h >> 21) ^ h) & 0x1FFFFFu;
-}
-
-void* Setting::ptr() { return external ? external : cur.ptr(); }
-
-Value get_value(Setting* s) {
-    Value v;
-    v.kind = s->kind;
-    void* p = s->ptr();
-    switch (s->kind) {
-    case Kind::Bool: v.b = *(bool*)p; break;
-    case Kind::Int: v.i = *(int*)p; break;
-    case Kind::Float: v.f = *(float*)p; break;
-    case Kind::Color: v.c = *(ImVec4*)p; break;
-    case Kind::Key: v.k = *(Keybind*)p; break;
-    case Kind::Mask: v.m = *(uint64_t*)p; break;
-    case Kind::Text: v.s = *(std::string*)p; break;
-    case Kind::Vec2: v.v = *(ImVec2*)p; break;
-    case Kind::List: v.l = *(std::vector<std::string>*)p; break;
-    case Kind::Curve: v.cv = *(Curve*)p; break;
-    }
-    return v;
-}
-
-void set_value(Setting* s, const Value& v) {
-    if (v.kind != s->kind) return;
-    void* p = s->ptr();
-    switch (s->kind) {
-    case Kind::Bool: *(bool*)p = v.b; break;
-    case Kind::Int: *(int*)p = v.i; break;
-    case Kind::Float: *(float*)p = v.f; break;
-    case Kind::Color: *(ImVec4*)p = v.c; break;
-    case Kind::Key: *(Keybind*)p = v.k; break;
-    case Kind::Mask: *(uint64_t*)p = v.m; break;
-    case Kind::Text: *(std::string*)p = v.s; break;
-    case Kind::Vec2: *(ImVec2*)p = v.v; break;
-    case Kind::List: *(std::vector<std::string>*)p = v.l; break;
-    case Kind::Curve: *(Curve*)p = v.cv; break;
-    }
-}
-
-Value Setting::stored() { return overridden && !user_edit ? saved : get_value(this); }
-
-void store_value(Setting* s, const Value& v) {
-    if (s->overridden && !s->user_edit) { s->saved = v; return; }
-    set_value(s, v);
-    if (s->overridden) s->saved = v;   // the user's edit stays the live value
-}
-
-bool stored_equals(Setting* s, const Value& v) {
-    if (s->overridden && !s->user_edit) return same_value(s->saved, v);
-    return v.kind == s->kind && equal_at(s->kind, s->ptr(), v);
-}
-
-bool Setting::is_default() {
-    Value v = stored();
-    if (kind == Kind::Color) return rgba8(v.c) == rgba8(def.c);
-    return same_value(v, def);
-}
-
-void Setting::reset() {
-    store_value(this, def);
-    latch = false;
-}
-
-Setting* make_setting(const std::string& path, Kind kind) {
+void shell::set_search(std::string_view text) { snprintf(ctx().search, sizeof ctx().search, "%.*s", (int)text.size(), text.data()); }
+void shell::set_user(std::string_view name, std::string_view status, ImTextureID avatar) {
     Context& c = ctx();
-    auto it = c.by_path.find(path);
-    if (it != c.by_path.end()) {
-        IM_ASSERT(it->second->kind == kind && "setting re-registered with another type");
-        return it->second;
-    }
-    uint32_t key = path_key(path);
-    auto clash = c.by_key.find(key);
-    if (clash != c.by_key.end()) {
-        fprintf(stderr, "[tessera] config key collision: '%s' and '%s' - rename one of them\n", path.c_str(), clash->second->path.c_str());
-        IM_ASSERT(false && "config key collision, see stderr");
-    }
-    c.settings.emplace_back();
-    Setting* s = &c.settings.back();
-    s->path = path;
-    s->key = key;
-    s->kind = kind;
-    s->cur.kind = s->def.kind = kind;
-    s->index = (int)c.settings.size() - 1;
-    c.by_path[path] = s;
-    c.by_key[key] = s;
-    return s;
+    c.user_name = std::string(name);
+    c.user_status = std::string(status);
+    c.user_status_text = Text();
+    c.avatar = avatar;
 }
+void shell::set_user(std::string_view name, const Text& status, ImTextureID avatar) {
+    set_user(name, std::string_view(), avatar);
+    ctx().user_status_text = status;
+    ctx().app_strings[status.key] = status.fallback;
+}
+void theme::set_dark(bool d) { ctx().dark.set(d); }
+void theme::set_accent(ImVec4 a) { ctx().accent.set(a); }
+void shell::set_scale(float s) { ctx().scale_pct.set((int)std::lround(clampf(s, 0.75f, 2.f) * 100.f)); }
+float shell::scale() { return ctx().scale; }
 
-void fire_changed(Setting* s) {
-    if (has_ctx()) ctx().last_change = ctx().time;
-    // a widget wrote over the value a bind is holding: the user's edit wins (see value_binds_frame)
-    if (s->overridden && !s->user_edit && ctx().in_widget && !same_value(get_value(s), s->applied)) {
-        s->user_edit = true;
-        s->saved = get_value(s);
-    }
-    for (auto& fn : s->on_change) fn();
-}
+} // namespace ts
+// ---- shell/layout.cpp --------------------------------------------------------------------------
+// Tessera layout tree: tabs, subtabs, groups and their builders.
 
-std::string setting_label(Setting* s) {
-    std::string base;
-    if (s->owner && !s->owner->label.empty()) base = s->owner->label;
-    else {
-        size_t dot = s->path.rfind('.');
-        base = dot == std::string::npos ? s->path : s->path.substr(dot + 1);
-    }
-    if (s->role) base += std::string(" (") + s->role + ")";
-    return base;
-}
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
 
-// colour animation: "mode,speed,RRGGBBAA" (empty = static)
-const ColorFx& color_fx(Setting* s) {
-    static ColorFx none;
-    if (!s || !s->fx) return none;
-    const std::string& t = *(std::string*)s->fx->ptr();
-    if (t != s->fx_cache) {
-        s->fx_cache = t;
-        ColorFx fx;
-        unsigned int u = 0;
-        char hexs[16] = {};
-        int n = sscanf(t.c_str(), "%d,%f,%15s", &fx.mode, &fx.speed, hexs);
-        if (n >= 1) fx.mode = std::min(std::max(fx.mode, 0), 3);
-        if (n >= 2) fx.speed = clampf(fx.speed, 0.1f, 5.f);
-        if (n >= 3 && sscanf(hexs, "%08x", &u) == 1) {
-            fx.c2 = ImVec4(((u >> 24) & 0xFF) / 255.f, ((u >> 16) & 0xFF) / 255.f, ((u >> 8) & 0xFF) / 255.f, (u & 0xFF) / 255.f);
-            fx.has_c2 = true;
-        }
-        s->fxp = fx;
-    }
-    return s->fxp;
-}
-
-void set_color_fx(Setting* s, const ColorFx& fx) {
-    if (!s || !s->fx) return;
-    std::string t;
-    if (fx.mode != 0 || fx.has_c2) {
-        char b[48];
-        ImU32 u = rgba8(fx.c2);
-        unsigned int rgba = ((u & 0xFF) << 24) | (((u >> 8) & 0xFF) << 16) | (((u >> 16) & 0xFF) << 8) | (u >> 24);
-        if (fx.has_c2) snprintf(b, sizeof b, "%d,%g,%08X", fx.mode, std::round(fx.speed * 100.f) / 100.f, rgba);
-        else snprintf(b, sizeof b, "%d,%g", fx.mode, std::round(fx.speed * 100.f) / 100.f);
-        t = b;
-    }
-    std::string& cur = *(std::string*)s->fx->ptr();
-    if (cur != t) { cur = t; fire_changed(s->fx); }
-}
-
-static ImVec4 second_color(const ImVec4& c, const ColorFx& fx) {
-    if (fx.has_c2) return fx.c2;
-    float h, s, v;
-    ImGui::ColorConvertRGBtoHSV(c.x, c.y, c.z, h, s, v);
-    ImVec4 r(0, 0, 0, c.w);
-    ImGui::ColorConvertHSVtoRGB(std::fmod(h + 0.14f, 1.f), std::max(s, 0.5f), std::max(v, 0.5f), r.x, r.y, r.z);
-    return r;
-}
-
-ImVec4 fx_second_color(Setting* s) { return second_color(*(ImVec4*)s->ptr(), color_fx(s)); }
-
-namespace detail {
-ImVec4 live_color(Setting* s, float along) {
-    if (!s) return ImVec4(1, 1, 1, 1);
-    ImVec4 c = *(ImVec4*)s->ptr();
-    const ColorFx& fx = color_fx(s);
-    float t = (float)ctx().time;
-    switch (fx.mode) {
-    case 1: {   // rainbow: keep the user's alpha, sweep the hue (gradients spread it along their length)
-        float h, sat, v;
-        ImGui::ColorConvertRGBtoHSV(c.x, c.y, c.z, h, sat, v);
-        h = std::fmod(h + t * fx.speed * 0.2f + along * 0.35f, 1.f);
-        ImVec4 r(0, 0, 0, c.w);
-        ImGui::ColorConvertHSVtoRGB(h, std::max(sat, 0.6f), std::max(v, 0.7f), r.x, r.y, r.z);
-        return r;
-    }
-    case 2: { float k = 0.5f - 0.5f * std::cos(t * fx.speed * IM_PI); return mix(c, second_color(c, fx), k); }
-    case 3: return mix(c, second_color(c, fx), saturate(along));
-    default: return c;
-    }
-}
-} // namespace detail
-
-float animation::bezier(ImVec4 cv, float x) {
-    x = saturate(x);
-    auto bx = [&](float t) { float u = 1.f - t; return 3.f * u * u * t * cv.x + 3.f * u * t * t * cv.z + t * t * t; };
-    auto by = [&](float t) { float u = 1.f - t; return 3.f * u * u * t * cv.y + 3.f * u * t * t * cv.w + t * t * t; };
-    float lo = 0.f, hi = 1.f, t = x;
-    for (int i = 0; i < 24; i++) {   // bisection: x(t) is monotonic for x1, x2 in 0..1
-        float v = bx(t);
-        if (std::fabs(v - x) < 1e-5f) break;
-        if (v < x) lo = t; else hi = t;
-        t = (lo + hi) * 0.5f;
-    }
-    return by(t);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Curves
-// ---------------------------------------------------------------------------------------------
-void normalize_curve(Curve& c) {
-    std::vector<ImVec2>& p = c.points;
-    p.erase(std::remove_if(p.begin(), p.end(), [](const ImVec2& q) { return !std::isfinite(q.x) || !std::isfinite(q.y); }), p.end());
-    for (ImVec2& q : p) q = ImVec2(saturate(q.x), saturate(q.y));
-    std::stable_sort(p.begin(), p.end(), [](const ImVec2& a, const ImVec2& b) { return a.x < b.x; });
-    if (p.size() < 2) { c = Curve(); return; }
-    p.front().x = 0.f;
-    p.back().x = 1.f;
-    // keep points apart (the ends always stay)
-    const float gap = 0.01f - 1e-4f;   // the editor keeps points 0.01 apart; float rounding lands just under
-    for (size_t i = 1; i + 1 < p.size();) {
-        if (p[i].x - p[i - 1].x < gap || p.back().x - p[i].x < gap) p.erase(p.begin() + (long)i);
-        else i++;
-    }
-    while ((int)p.size() > Curve::kMaxPoints) p.erase(p.end() - 2);
-}
-
-Curve Curve::from_bezier(ImVec4 cv, int inner) {
-    Curve c;
-    c.points.clear();
-    int n = std::max(0, std::min(inner, kMaxPoints - 2));
-    for (int i = 0; i <= n + 1; i++) {
-        float x = (float)i / (float)(n + 1);
-        c.points.push_back(ImVec2(std::round(x * 100.f) / 100.f, std::round(bezier(cv, x) * 100.f) / 100.f));
-    }
-    normalize_curve(c);
-    return c;
-}
-
-// Monotone cubic Hermite interpolation (Fritsch-Carlson): smooth, passes through every point, and
-// never overshoots them, so a curve between 0 and 1 stays between 0 and 1.
-float Curve::eval(float x) const {
-    const std::vector<ImVec2>& p = points;
-    if (p.empty()) return saturate(x);
-    if (p.size() == 1) return p[0].y;
-    x = saturate(x);
-    if (x <= p.front().x) return p.front().y;
-    if (x >= p.back().x) return p.back().y;
-    size_t n = p.size();
-    size_t k = 0;
-    while (k + 2 < n && x > p[k + 1].x) k++;
-    auto secant = [&](size_t i) { float dx = p[i + 1].x - p[i].x; return dx > 1e-6f ? (p[i + 1].y - p[i].y) / dx : 0.f; };
-    auto tangent = [&](size_t i) {
-        if (i == 0) return secant(0);
-        if (i == n - 1) return secant(n - 2);
-        float a = secant(i - 1), b = secant(i);
-        if (a * b <= 0.f) return 0.f;   // a peak or a flat: level out, no overshoot
-        // harmonic mean of the neighbouring slopes (weighted by spacing): stays monotone
-        float h0 = p[i].x - p[i - 1].x, h1 = p[i + 1].x - p[i].x;
-        float w1 = 2.f * h1 + h0, w2 = h1 + 2.f * h0;
-        return (w1 + w2) / (w1 / a + w2 / b);
-    };
-    float h = p[k + 1].x - p[k].x;
-    if (h <= 1e-6f) return p[k + 1].y;
-    float d = secant(k), m0 = tangent(k), m1 = tangent(k + 1);
-    if (d == 0.f) { m0 = m1 = 0.f; }
-    else {   // keep each segment inside its endpoints
-        float a = m0 / d, b = m1 / d;
-        if (a < 0.f) m0 = 0.f;
-        if (b < 0.f) m1 = 0.f;
-        float s = a * a + b * b;
-        if (s > 9.f) { float t = 3.f / std::sqrt(s); m0 = t * a * d; m1 = t * b * d; }
-    }
-    float t = (x - p[k].x) / h, t2 = t * t, t3 = t2 * t;
-    float y = (2.f * t3 - 3.f * t2 + 1.f) * p[k].y + (t3 - 2.f * t2 + t) * h * m0 + (-2.f * t3 + 3.f * t2) * p[k + 1].y + (t3 - t2) * h * m1;
-    float lo = std::min(p[k].y, p[k + 1].y), hi = std::max(p[k].y, p[k + 1].y);
-    return clampf(y, lo, hi);
-}
-
-namespace detail {
-void* value(Setting* s) { IM_ASSERT(s && "invalid ts::Var"); return s->ptr(); }
-void changed(Setting* s) { fire_changed(s); }
-Setting* lookup(std::string_view path, Kind kind) {
-    auto it = ctx().by_path.find(std::string(path));
-    return (it != ctx().by_path.end() && it->second->kind == kind) ? it->second : nullptr;
-}
-void bind(Setting* s, void* ext) {
-    s->external = ext;
-    s->def = get_value(s);   // the bound variable's value becomes the default
-}
-void set_local(Setting* s) {
-    s->local = true;
-    if (s->fx) s->fx->local = true;
-    if (s->vb) s->vb->local = true;
-}
-void item_tooltip(Item* it, std::string_view t) { it->tooltip = it->tooltip_src = std::string(t); }
-void item_badge(Item* it, std::string_view t) { it->badge = it->badge_src = std::string(t); }
-void item_visible(Item* it, std::function<bool()> fn) { it->visible = std::move(fn); }
-void item_enabled(Item* it, std::function<bool()> fn, std::string_view reason) { it->enabled = std::move(fn); it->reason = std::string(reason); }
-void item_on_change(Item* it, std::function<void()> fn) { if (it->s) it->s->on_change.push_back(std::move(fn)); }
-static Setting* color_companion(Setting* s) {
-    s->fx = make_setting(s->path + ".fx", Kind::Text);
-    s->fx->owner = s->owner;
-    s->fx->role = "animation";
-    s->fx->local = s->local;
-    return s->fx;
-}
-Setting* item_color(Item* it, ImVec4 def, bool alpha) {
-    it->color = make_setting(it->s->path + ".color", Kind::Color);
-    it->color->cur.c = it->color->def.c = def;
-    it->color->owner = it;
-    it->color->role = "colour";
-    it->color_alpha = alpha;
-    color_companion(it->color);
-    return it->color;
-}
-Setting* item_keybind(Item* it, Keybind k) {
-    it->bind = make_setting(it->s->path + ".key", Kind::Key);
-    it->bind->cur.k = it->bind->def.k = k;
-    it->bind->owner = it;
-    it->bind->role = "key";
-    return it->bind;
-}
-Setting* item_color_setting(Item* it) { return it->color; }
-Setting* item_keybind_setting(Item* it) { return it->bind; }
-// Var::active(): in effect right now, i.e. what the menu shows as on and usable.
-bool active(Setting* s) {
-    IM_ASSERT(s && "invalid ts::Var");
-    Item* it = s->owner;
-    if (!it) return s->kind == Kind::Bool ? *(bool*)s->ptr() : s->kind == Kind::Key ? key_active(s) : true;
-    Group* g = it->group;
-    if (g && g->header_ == s) return *(bool*)s->ptr();   // a group's header switch is never greyed out itself
-    if (it->s != s) return active(it->s);                // attached colour, key, hotkey: follow the row
-    // greyed out (or hidden) rows are not in effect
-    if (g && g->header_ && !*(bool*)g->header_->ptr()) return false;
-    if (it->visible && !it->visible()) return false;
-    if (it->enabled && !it->enabled()) return false;
-    switch (s->kind) {
-    case Kind::Bool: return *(bool*)s->ptr() && (!it->bind || key_active(it->bind));
-    case Kind::Key: return key_active(s);
-    default: return true;
-    }
-}
-bool key_active(Setting* s) {
-    if (!s) return false;
-    const Keybind& k = *(Keybind*)s->ptr();
-    if (k.mode == BindMode::Always) return true;
-    if (k.key == ImGuiKey_None) return k.mode != BindMode::Toggle || s->latch;
-    if (ctx().capture_id == s) return false;
-    return k.mode == BindMode::Hold ? key_down(k) : s->latch;
-}
-bool key_pressed(Setting* s) {
-    if (!s) return false;
-    const Keybind& k = *(Keybind*)s->ptr();
-    return ctx().capture_id != s && key_pressed_kb(k);
-}
-} // namespace detail
-
-// ---------------------------------------------------------------------------------------------
-// Theme
-// ---------------------------------------------------------------------------------------------
-static ImVec4 hex(uint32_t rgb, float a = 1.f) {
-    return ImVec4(((rgb >> 16) & 0xFF) / 255.f, ((rgb >> 8) & 0xFF) / 255.f, (rgb & 0xFF) / 255.f, a);
-}
-
-static float luminance(ImVec4 c) {
-    auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
-    return 0.2126f * lin(c.x) + 0.7152f * lin(c.y) + 0.0722f * lin(c.z);
-}
-
-// Text and ticks drawn on the accent: white on deep accents, ink on light ones.
-static ImVec4 on_accent_for(ImVec4 a) { return luminance(a) > 0.36f ? hex(0x0B1712) : hex(0xFFFFFF); }
-
-// Ink neutrals with a slight cool cast. Depth, darkest to lightest:
-// sidebar < page < card < control < hover. Borders are translucent so they sit well on any layer.
-Palette palette_default(bool dark) {
-    Palette p;
-    if (dark) {
-        p.c[PAL_Sidebar] = hex(0x0B0C0F); p.c[PAL_Bg] = hex(0x0F1013); p.c[PAL_Surface] = hex(0x15161A);
-        p.c[PAL_Raised] = hex(0x1C1E23); p.c[PAL_Hover] = hex(0x25282E); p.c[PAL_Border] = ImVec4(1.f, 1.f, 1.f, 0.075f);
-        p.c[PAL_Text] = hex(0xEDEEF0); p.c[PAL_Muted] = hex(0x9298A4); p.c[PAL_Faint] = hex(0x5E646F);
-    } else {
-        p.c[PAL_Sidebar] = hex(0xF2F3F5); p.c[PAL_Bg] = hex(0xF9FAFB); p.c[PAL_Surface] = hex(0xFFFFFF);
-        p.c[PAL_Raised] = hex(0xF2F3F5); p.c[PAL_Hover] = hex(0xE8EAEE); p.c[PAL_Border] = ImVec4(0.06f, 0.08f, 0.12f, 0.09f);
-        p.c[PAL_Text] = hex(0x111318); p.c[PAL_Muted] = hex(0x5A606C); p.c[PAL_Faint] = hex(0x9AA0AA);
-    }
-    return p;
-}
-
-Theme make_theme(const Palette& p, bool dark, ImVec4 a, bool hc) {
-    Theme t;
-    t.bg = p.c[PAL_Bg]; t.sidebar = p.c[PAL_Sidebar]; t.surface = p.c[PAL_Surface]; t.raised = p.c[PAL_Raised];
-    t.hover = p.c[PAL_Hover]; t.border = p.c[PAL_Border]; t.text = p.c[PAL_Text]; t.muted = p.c[PAL_Muted]; t.faint = p.c[PAL_Faint];
-    t.accent = a;
-    t.on_accent = on_accent_for(a);
-    if (dark) {
-        t.accent_text = mix(a, hex(0xFFFFFF), 0.22f);   // a touch lighter so text and icons read on dark
-        t.shadow = hex(0x000000, 0.6f);
-        t.danger = hex(0xF87171); t.warning = hex(0xFBBF24); t.success = hex(0x34D399); t.info = hex(0x60A5FA);
-    } else {
-        t.accent_text = mix(a, hex(0x000000), 0.18f);   // a touch deeper so text reads on white
-        t.shadow = hex(0x101828, 0.12f);
-        t.danger = hex(0xDC2626); t.warning = hex(0xD97706); t.success = hex(0x059669); t.info = hex(0x2563EB);
-    }
-    if (hc) {   // high contrast: full-strength text, brighter secondary text, visible edges
-        ImVec4 ink = dark ? hex(0xFFFFFF) : hex(0x000000);
-        t.text = ink;
-        t.muted = mix(t.muted, ink, 0.45f);
-        t.faint = mix(t.faint, ink, 0.4f);
-        t.border = with_alpha(dark ? hex(0xFFFFFF) : hex(0x000000), dark ? 0.24f : 0.32f);
-        t.hover = mix(t.hover, ink, 0.06f);
-        t.accent_text = mix(a, ink, 0.32f);
-    }
-    return t;
-}
-
-Theme lerp(const Theme& a, const Theme& b, float t) {
-    Theme r;
-    const ImVec4* pa = &a.bg; const ImVec4* pb = &b.bg; ImVec4* pr = &r.bg;
-    for (size_t i = 0; i < sizeof(Theme) / sizeof(ImVec4); i++) pr[i] = mix(pa[i], pb[i], t);
-    return r;
-}
-
-void push_style() {
-    Context& c = ctx();
-    const Theme& t = c.theme;
-    ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-    ImGui::PushStyleColor(ImGuiCol_TextDisabled, t.faint);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, t.bg);
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, t.surface);
-    ImGui::PushStyleColor(ImGuiCol_Border, t.border);
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, with_alpha(t.accent, 0.30f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, t.hover);
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, t.faint);
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, t.muted);
-    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));   // our widgets draw their own focus states
-    ImGui::PushStyleColor(ImGuiCol_InputTextCursor, t.accent);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12_dp);
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 10_dp);
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8_dp);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10_dp, 7_dp));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8_dp, 6_dp));
-    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6_dp);
-    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 6_dp);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.f);
-}
-void pop_style() { ImGui::PopStyleVar(10); ImGui::PopStyleColor(16); }
-
-// ---------------------------------------------------------------------------------------------
-// Fades
-// ---------------------------------------------------------------------------------------------
-void push_fade(float f) {
-    Context& c = ctx();
-    f = saturate(f);
-    c.fade_stack.push_back(ImVec2(c.fade, c.panel));
-    c.fade *= f;
-    c.panel *= f;
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * f);
-}
-
-void push_panel_fade(float f) {
-    Context& c = ctx();
-    f = saturate(f);
-    float base = saturate(f * 2.f), content = saturate(f * 2.f - 1.f);
-    c.fade_stack.push_back(ImVec2(c.fade, c.panel));
-    c.panel = c.fade * base;
-    c.fade *= content;
-    // ImGui skips a window whose style alpha is 0, base and all: keep it a hair above. Tessera's own
-    // content still draws at 0 (style_alpha_for follows c.fade, not the style alpha)
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(ImGui::GetStyle().Alpha * content, base > 0.f ? 0.001f : 0.f));
-}
-
-void pop_fade() {
-    Context& c = ctx();
-    ImGui::PopStyleVar();
-    if (!c.fade_stack.empty()) { c.fade = c.fade_stack.back().x; c.panel = c.fade_stack.back().y; c.fade_stack.pop_back(); }
-}
-
-ImU32 panel_col(const ImVec4& v, float a) {
-    Context& c = ctx();
-    float rest = c.fade > 0.0001f ? std::min(1.f, ImGui::GetStyle().Alpha / c.fade) : 1.f;   // BeginDisabled and the like
-    return ImGui::ColorConvertFloat4ToU32(ImVec4(v.x, v.y, v.z, v.w * a * rest * c.panel));
-}
-
-float style_alpha_for(const ImVec4& col_) {
-    float sa = ImGui::GetStyle().Alpha;
-    if (!g_ctx) return sa;
-    float f = g_ctx->fade;
-    if (f >= 0.999f) return sa;
-    if (f <= 0.0001f) return 0.f;
-    float rest = std::min(1.f, sa / f);   // dimming that isn't a fade (BeginDisabled) stays linear
-    // contrast with the page background, weighted by the colour's own opacity
-    auto lum = [](const ImVec4& v) { return 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z; };
-    float d = std::fabs(lum(col_) - lum(g_ctx->theme.bg)) * saturate(col_.w);
-    return rest * std::pow(f, 1.f + 2.f * d);
-}
-
-void push_text_colors(ImVec4 text, ImVec4 hint) {
-    float sa = ImGui::GetStyle().Alpha;
-    auto adj = [sa](ImVec4 c) { if (sa > 0.0001f) c.w *= style_alpha_for(c) / sa; return c; };   // ImGui multiplies by sa itself
-    ImGui::PushStyleColor(ImGuiCol_Text, adj(text));
-    ImGui::PushStyleColor(ImGuiCol_TextDisabled, adj(hint));
-}
-
-// ---------------------------------------------------------------------------------------------
-// Animation
-// ---------------------------------------------------------------------------------------------
-float anim_k(float speed) {
-    Context& c = ctx();
-    float mul = c.anim_speed.valid() ? raw(c.anim_speed) : 1.f;
-    if (reduced_motion()) mul *= 2.5f;   // fewer moving parts and quicker fades
-    return 1.f - std::exp(-speed * mul * c.dt);
-}
-
-float ease_toward(float& v, float target, float k, float eps) {
-    v += (target - v) * k;
-    if (std::fabs(target - v) < eps) v = target;
-    else keep_animating();
-    return v;
-}
-
-float anim(ImGuiID id, float target, float speed, float init) {
-    Context& c = ctx();
-    auto it = c.anims.find(id);
-    if (it == c.anims.end()) it = c.anims.emplace(id, init < 0.f ? target : init).first;
-    return ease_toward(it->second, target, anim_k(speed), 0.0005f);
-}
-float anim(const char* str_id, float target, float speed) { return anim(ImGui::GetID(str_id), target, speed); }
+namespace ts {
 
 // ---------------------------------------------------------------------------------------------
 // Layout tree
@@ -15603,1234 +23608,17 @@ Group& Group::preview(float height, std::function<void(ImDrawList*, ImVec2, ImVe
     return *this;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Init / fonts
-// ---------------------------------------------------------------------------------------------
-void font::set(ImFont* b, ImFont* bd) { ctx().body = b; ctx().bold = bd ? bd : b; }
-ImFont* font::get(style::Weight w) { return w == style::Weight::Bold ? ctx().bold : ctx().body; }
+} // namespace ts
+// ---- shell/menu.cpp ----------------------------------------------------------------------------
+// Tessera menu window and the frame.
 
-static ImFont* add_font(const unsigned char* data, unsigned int size, float px) {
-    ImGuiIO& io = ImGui::GetIO();
-    ImFontConfig cfg;
-#ifdef IMGUI_ENABLE_FREETYPE
-    cfg.FontLoaderFlags = ImGuiFreeTypeLoaderFlags_LightHinting;
-#endif
-    ImFont* f = io.Fonts->AddFontFromMemoryCompressedTTF(data, (int)size, px, &cfg);
-    ImFontConfig icfg;
-    icfg.MergeMode = true;
-    icfg.GlyphMinAdvanceX = px * 1.1f;
-    icfg.GlyphOffset = ImVec2(0.f, 1.5f);
-#ifdef IMGUI_ENABLE_FREETYPE
-    icfg.FontLoaderFlags = ImGuiFreeTypeLoaderFlags_LightHinting;
-#endif
-    static const ImWchar icon_ranges[] = {TS_ICON_MIN, TS_ICON_MAX, 0};
-    io.Fonts->AddFontFromMemoryCompressedTTF(fonts::font_lucide_compressed_data, (int)fonts::font_lucide_compressed_size, px, &icfg, icon_ranges);
-    return f;
-}
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
 
-void shell::init(const Options& o) {
-    IM_ASSERT(ImGui::GetCurrentContext() && "create the ImGui context first");
-    if (g_ctx) shutdown();
-    g_ctx = new Context();
-    Context& c = *g_ctx;
-    c.opt = o;
-    c.open = o.start_open;
-    c.open_t = 0.f;
-    c.scale = o.scale;
-    g_dp = o.scale;
-    c.fs = o.font_size * o.scale;
-    c.user_name = o.user_name;
-    c.user_status = o.user_status;
-    c.avatar = o.avatar;
-    if (o.load_fonts) {
-        c.body = add_font(fonts::font_inter_medium_compressed_data, fonts::font_inter_medium_compressed_size, o.font_size);
-        c.bold = add_font(fonts::font_inter_semibold_compressed_data, fonts::font_inter_semibold_compressed_size, o.font_size);
-        ImGui::GetIO().FontDefault = c.body;
-        c.fonts_loaded = true;
-    }
-    build_settings_tab();          // configs are core: always present, always last
-    apply_palettes_to_theme();
-    c.theme = c.target;
-    overlays_init();
-}
-
-void shell::shutdown() {
-    if (!g_ctx) return;
-    // fonts we added go with us, so init() again doesn't stack a second copy in the atlas
-    if (g_ctx->fonts_loaded && ImGui::GetCurrentContext()) {
-        ImGuiIO& io = ImGui::GetIO();
-        for (ImFont* f : {g_ctx->body, g_ctx->bold}) {
-            // another ImGui context may be current (multi-context hosts, a recreated context):
-            // only touch fonts that live in this atlas
-            if (!f || f->OwnerAtlas != io.Fonts || !io.Fonts->Fonts.contains(f)) continue;
-            if (io.FontDefault == f) io.FontDefault = nullptr;
-            io.Fonts->RemoveFont(f);
-        }
-    }
-    delete g_ctx;
-    g_ctx = nullptr;
-    g_dp = 1.f;
-}
-bool shell::is_open() { return ctx().open; }
-void shell::set_open(bool o) { ctx().open = o; }
-void shell::toggle() { ctx().open = !ctx().open; }
-bool shell::select(std::string_view name, int sub) {
-    Context& c = ctx();
-    for (auto& t : c.tabs)
-        if (t->name_ == name || t->slug_ == name || t->label_ == name) {
-            c.active_tab = t.get();
-            t->active_ = std::max(0, std::min(sub, (int)t->subs_.size() - 1));
-            c.search[0] = 0;
-            return true;
-        }
-    return false;
-}
-void shell::set_search(std::string_view text) { snprintf(ctx().search, sizeof ctx().search, "%.*s", (int)text.size(), text.data()); }
-void shell::set_user(std::string_view name, std::string_view status, ImTextureID avatar) {
-    Context& c = ctx();
-    c.user_name = std::string(name);
-    c.user_status = std::string(status);
-    c.user_status_text = Text();
-    c.avatar = avatar;
-}
-void shell::set_user(std::string_view name, const Text& status, ImTextureID avatar) {
-    set_user(name, std::string_view(), avatar);
-    ctx().user_status_text = status;
-    ctx().app_strings[status.key] = status.fallback;
-}
-void theme::set_dark(bool d) { ctx().dark.set(d); }
-void theme::set_accent(ImVec4 a) { ctx().accent.set(a); }
-void shell::set_scale(float s) { ctx().scale_pct.set((int)std::lround(clampf(s, 0.75f, 2.f) * 100.f)); }
-float shell::scale() { return ctx().scale; }
-
-// ---------------------------------------------------------------------------------------------
-// Drawing helpers
-// ---------------------------------------------------------------------------------------------
-ImVec2 text_size(ImFont* f, float size, const char* s, const char* e) {
-    return f->CalcTextSizeA(size, FLT_MAX, 0.f, s, e);
-}
-float text_w(ImFont* f, float size, const char* s) { return f->CalcTextSizeA(size, FLT_MAX, 0.f, s).x; }
-
-// ImGui truncates text positions to whole *logical* pixels, which on a 2x screen moves glyphs by
-// up to a physical pixel. We snap to physical pixels ourselves and tell ImGui not to snap.
-static float px_scale() {
-    float d = ImGui::GetIO().DisplayFramebufferScale.x;
-    return d > 0.f ? d : 1.f;
-}
-static ImVec2 snap_px(ImVec2 p) {
-    float d = px_scale();
-    return ImVec2(std::round(p.x * d) / d, std::round(p.y * d) / d);
-}
-void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const char* s, const char* e, float wrap) {
-#if IMGUI_VERSION_NUM >= 19300
-    dl->PushDrawFlag(ImDrawFlags_TextNoPixelSnap, true);
-    dl->AddText(f, size, snap_px(p), c, s, e, wrap);
-    dl->PopDrawFlag();
-#else
-    dl->AddText(f, size, ImVec2(std::floor(p.x), std::floor(p.y)), c, s, e, wrap);
-#endif
-}
-
-void arc(ImDrawList* dl, ImVec2 center, float r, float a0, float a1, ImU32 c, float thickness) {
-    float span = a1 - a0;
-    if (std::fabs(span) < 0.001f) return;
-    int n = std::max(4, (int)(std::fabs(span) * r * 0.8f));
-    ImVector<ImVec2> pts;
-    pts.resize(n + 1);
-    for (int i = 0; i <= n; i++) {
-        float a = a0 + span * (float)i / (float)n;
-        pts[i] = ImVec2(center.x + std::cos(a) * r, center.y + std::sin(a) * r);
-    }
-    dl->PushDrawFlag(ImDrawFlags_AALineEnds, true);
-    polyline(dl, pts.Data, pts.Size, c, thickness);
-    dl->PopDrawFlag();
-}
-
-// Cap-height metrics per (font, size): the ink top/bottom of "H" relative to the text origin.
-static void cap_metrics(ImFont* f, float size, float& top, float& bottom) {
-    std::vector<CapMetrics>& cache = ctx().cap_cache;
-    for (auto& k : cache) if (k.f == f && k.size == size) { top = k.top; bottom = k.bottom; return; }
-    top = size * 0.25f; bottom = size * 0.95f;
-    if (ImFontBaked* b = f->GetFontBaked(size)) {
-        if (const ImFontGlyph* g = b->FindGlyph((ImWchar)'H')) {
-            float k = size / b->Size;
-            top = g->Y0 * k; bottom = g->Y1 * k;
-            // bitmap quads include a pixel of padding on each side; trim it back to ink
-            float pad = 1.f / std::max(1.f, b->RasterizerDensity);
-            top += pad; bottom -= pad;
-        }
-    }
-    if (cache.size() > 256) cache.clear();
-    cache.push_back({f, size, top, bottom});
-}
-
-float text_top_for(ImFont* f, float size, float cy) {
-    float top, bottom;
-    cap_metrics(f, size, top, bottom);
-    return cy - (top + bottom) * 0.5f;
-}
-
-float cap_height(ImFont* f, float size) { float t, b; cap_metrics(f, size, t, b); return b - t; }
-
-void text_on_baseline(ImDrawList* dl, ImFont* f, float size, float x, float baseline, ImU32 c, const char* s) {
-    float top, bottom;
-    cap_metrics(f, size, top, bottom);
-    add_text(dl, f, size, ImVec2(x, baseline - bottom), c, s);
-}
-
-static bool debug_guides() { static const bool d = getenv("TESSERA_DEBUG_ICONS") != nullptr; return d; }
-
-void text_in(ImDrawList* dl, ImFont* f, float size, const Box& b, ImU32 c, const char* s, Align align) {
-    float tw = text_w(f, size, s);
-    float x = align == AlignLeft ? b.min.x : align == AlignCenter ? b.min.x + (b.w() - tw) * 0.5f : b.max.x - tw;
-    float y = text_top_for(f, size, b.center().y);
-    bool clip = tw > b.w() + 0.5f;
-    if (clip) { dl->PushClipRect(ImVec2(b.min.x, b.min.y - size), ImVec2(b.max.x, b.max.y + size), true); x = b.min.x; }
-    add_text(dl, f, size, ImVec2(x, y), c, s);
-    if (clip) dl->PopClipRect();
-    if (debug_guides()) {   // box in cyan, cap-height band in yellow: the band should sit centred in the box
-        float top, bottom;
-        cap_metrics(f, size, top, bottom);
-        dl->AddRect(b.min, b.max, IM_COL32(0, 220, 255, 110));
-        dl->AddLine(ImVec2(x, y + top), ImVec2(x + tw, y + top), IM_COL32(255, 220, 0, 160));
-        dl->AddLine(ImVec2(x, y + bottom), ImVec2(x + tw, y + bottom), IM_COL32(255, 220, 0, 160));
-    }
-}
-
-// Centres an icon on its real ink bounds (not its advance box), so every glyph sits dead centre.
-void icon_centered(ImDrawList* dl, ImVec2 center, float size, ImU32 c, const char* icon) {
-    ImFont* f = ctx().body;
-    unsigned int cp = 0;
-    ImTextCharFromUtf8(&cp, icon, nullptr);
-    ImFontBaked* baked = f->GetFontBaked(size);
-    const ImFontGlyph* g = baked ? baked->FindGlyph((ImWchar)cp) : nullptr;
-    ImVec2 pos;
-    if (g && g->Codepoint == cp) {
-        float k = size / baked->Size;
-        pos = ImVec2(center.x - (g->X0 + g->X1) * 0.5f * k, center.y - (g->Y0 + g->Y1) * 0.5f * k);
-    } else {
-        ImVec2 ts = text_size(f, size, icon);
-        pos = ImVec2(center.x - ts.x * 0.5f, center.y - size * 0.5f);
-    }
-    add_text(dl, f, size, pos, c, icon);
-    if (debug_guides() && g && baked) {
-        float k = size / baked->Size;
-        ImVec2 sp = snap_px(pos);
-        dl->AddRect(sp + ImVec2(g->X0, g->Y0) * k, sp + ImVec2(g->X1, g->Y1) * k, IM_COL32(255, 0, 255, 90));
-        dl->AddLine(center - ImVec2(4, 0), center + ImVec2(4, 0), IM_COL32(255, 0, 255, 200));
-        dl->AddLine(center - ImVec2(0, 4), center + ImVec2(0, 4), IM_COL32(255, 0, 255, 200));
-    }
-}
-
-void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha, float spread) {
-    const Theme& t = ctx().theme;
-    const int layers = 14;
-    for (int i = layers; i >= 1; i--) {
-        float e = (float)i * 2.2_dp * spread;
-        float k = 1.f - (float)i / (float)(layers + 1);
-        dl->AddRectFilled(a - ImVec2(e, e - 6_dp * spread), b + ImVec2(e, e + 6_dp * spread), panel_col(t.shadow, alpha * k * k * 0.16f), rounding + e);
-    }
-}
-
-void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) {
-    const Theme& t = ctx().theme;
-    draw_shadow(dl, a, b, rounding, alpha * 0.7f, 0.5f);
-    dl->AddRectFilled(a, b, panel_col(mix(t.surface, t.raised, raw(ctx().dark) ? 0.35f : 0.f), alpha), rounding);
-    dl->AddRect(a, b, panel_col(t.border, alpha), rounding);
-}
-
-// Sutherland-Hodgman: clip a convex polygon against a convex polygon.
-static void clip_convex(std::vector<ImVec2>& poly, const ImVector<ImVec2>& clip, ImVec2 centroid) {
-    std::vector<ImVec2> out;
-    for (int i = 0; i < clip.Size && !poly.empty(); i++) {
-        ImVec2 e0 = clip[i], e1 = clip[(i + 1) % clip.Size];
-        ImVec2 ed = e1 - e0;
-        if (ImLengthSqr(ed) < 1e-8f) continue;
-        float side = ed.x * (centroid.y - e0.y) - ed.y * (centroid.x - e0.x);
-        auto inside = [&](ImVec2 q) { float c = ed.x * (q.y - e0.y) - ed.y * (q.x - e0.x); return side >= 0.f ? c >= 0.f : c <= 0.f; };
-        out.clear();
-        for (size_t j = 0; j < poly.size(); j++) {
-            ImVec2 p = poly[j], q = poly[(j + 1) % poly.size()];
-            bool pi = inside(p), qi = inside(q);
-            if (pi) out.push_back(p);
-            if (pi != qi) {
-                float d0 = ed.x * (p.y - e0.y) - ed.y * (p.x - e0.x);
-                float d1 = ed.x * (q.y - e0.y) - ed.y * (q.x - e0.x);
-                float t = d0 / (d0 - d1);
-                out.push_back(p + (q - p) * t);
-            }
-        }
-        poly.swap(out);
-    }
-}
-
-// Fill rect r, cut to the rounded rect (sa, sb, rounding). Used for bars that hug a card's edge.
-void fill_clipped(ImDrawList* dl, ImVec2 r0, ImVec2 r1, ImVec2 sa, ImVec2 sb, float rounding, ImU32 c) {
-    if (r1.x <= r0.x || r1.y <= r0.y) return;
-    dl->PathRect(sa, sb, rounding);
-    ImVector<ImVec2> shape;
-    shape.swap(dl->_Path);
-    dl->PathClear();
-    std::vector<ImVec2> poly = {r0, ImVec2(r1.x, r0.y), r1, ImVec2(r0.x, r1.y)};
-    clip_convex(poly, shape, (sa + sb) * 0.5f);
-    if (poly.size() >= 3) dl->AddConvexPolyFilled(poly.data(), (int)poly.size(), c);
-}
-
-// Recolour vertices added since `start` with a linear gradient p0 -> p1, keeping each vertex's own
-// alpha (AA fringes, style fade). Shapes drawn white first can be shaded into true rounded gradients.
-void shade_verts(ImDrawList* dl, int start, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1) {
-    ImVec2 d = p1 - p0;
-    float len2 = std::max(ImLengthSqr(d), 1e-6f);
-    for (ImDrawVert* v = dl->VtxBuffer.Data + start; v < dl->VtxBuffer.Data + dl->VtxBuffer.Size; v++) {
-        float t = saturate(ImDot(v->pos - p0, d) / len2);
-        ImVec4 c = mix(c0, c1, t);
-        c.w *= (float)((v->col >> IM_COL32_A_SHIFT) & 0xFF) / 255.f;
-        v->col = ImGui::ColorConvertFloat4ToU32(c);
-    }
-}
-
-void gradient_rect(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1) {
-    int start = dl->VtxBuffer.Size;
-    dl->PushDrawFlag(ImDrawFlags_UseTexForRoundCorners, false);   // real geometry, so every vertex can be shaded
-    dl->AddRectFilled(a, b, col(ImVec4(1, 1, 1, 1)), rounding);
-    dl->PopDrawFlag();
-    shade_verts(dl, start, p0, p1, c0, c1);
-}
-
-// A pill (fully rounded bar) whose colour follows fn(t) along its length: built column by column
-// so multi-stop gradients (hue) stay exact, with a soft 1px fringe for anti-aliasing.
-void gradient_pill(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::function<ImVec4(float)>& fn, int columns) {
-    float r = (b.y - a.y) * 0.5f, cy = (a.y + b.y) * 0.5f, w = b.x - a.x;
-    const float fringe = 1.f / std::max(1.f, ImGui::GetIO().DisplayFramebufferScale.y);
-    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
-    // columns: the round caps are sampled by angle (dense where the edge curves), the body evenly
-    std::vector<float> xs;
-    const int cap = 10;
-    for (int i = 0; i < cap; i++) xs.push_back(a.x + r - r * std::cos(IM_PI * 0.5f * (float)i / cap));
-    int body = std::max(2, columns);
-    for (int i = 0; i <= body; i++) xs.push_back(a.x + r + (w - r * 2.f) * (float)i / body);
-    for (int i = cap - 1; i >= 0; i--) xs.push_back(b.x - r + r * std::cos(IM_PI * 0.5f * (float)i / cap));
-    int n = (int)xs.size() - 1;
-    dl->PrimReserve(n * 18, (n + 1) * 4);
-    ImDrawIdx base = (ImDrawIdx)dl->_VtxCurrentIdx;
-    for (float x : xs) {
-        float dx = x < a.x + r ? a.x + r - x : (x > b.x - r ? x - (b.x - r) : 0.f);
-        float hh = std::sqrt(std::max(0.f, r * r - dx * dx));
-        ImVec4 c = fn(saturate((x - a.x) / w));
-        c.w *= style_alpha_for(c);
-        ImU32 ci = ImGui::ColorConvertFloat4ToU32(c), co = ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 0.f));
-        float f = fringe * 0.5f;
-        dl->PrimWriteVtx(ImVec2(x, cy - hh - f), uv, co);
-        dl->PrimWriteVtx(ImVec2(x, cy - std::max(0.f, hh - f)), uv, ci);
-        dl->PrimWriteVtx(ImVec2(x, cy + std::max(0.f, hh - f)), uv, ci);
-        dl->PrimWriteVtx(ImVec2(x, cy + hh + f), uv, co);
-    }
-    for (int i = 0; i < n; i++) {
-        ImDrawIdx q = (ImDrawIdx)(base + i * 4), nq = (ImDrawIdx)(q + 4);
-        for (int k = 0; k < 3; k++) {   // three bands: top fringe, body, bottom fringe
-            dl->PrimWriteIdx((ImDrawIdx)(q + k)); dl->PrimWriteIdx((ImDrawIdx)(nq + k)); dl->PrimWriteIdx((ImDrawIdx)(nq + k + 1));
-            dl->PrimWriteIdx((ImDrawIdx)(q + k)); dl->PrimWriteIdx((ImDrawIdx)(nq + k + 1)); dl->PrimWriteIdx((ImDrawIdx)(q + k + 1));
-        }
-    }
-}
-
-void checker(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float cell) {
-    dl->AddRectFilled(a, b, col(ImVec4(0.93f, 0.93f, 0.95f, 1.f)), rounding);
-    ImU32 dark = col(ImVec4(0.74f, 0.74f, 0.78f, 1.f));
-    rounding = std::min(rounding, std::min(b.x - a.x, b.y - a.y) * 0.5f);
-    dl->PathRect(a, b, rounding);
-    ImVector<ImVec2> shape;
-    shape.swap(dl->_Path);
-    dl->PathClear();
-    ImVec2 centroid = (a + b) * 0.5f;
-    std::vector<ImVec2> poly;
-    int row = 0;
-    for (float y = a.y; y < b.y - 0.01f; y += cell, row++) {
-        for (float x = a.x + (row % 2) * cell; x < b.x - 0.01f; x += cell * 2.f) {
-            ImVec2 c0(x, y), c1(std::min(x + cell, b.x), std::min(y + cell, b.y));
-            bool corner = (c0.x < a.x + rounding || c1.x > b.x - rounding) && (c0.y < a.y + rounding || c1.y > b.y - rounding);
-            if (!corner) { dl->AddRectFilled(c0, c1, dark); continue; }
-            poly = {c0, ImVec2(c1.x, c0.y), c1, ImVec2(c0.x, c1.y)};
-            clip_convex(poly, shape, centroid);
-            if (poly.size() >= 3) dl->AddConvexPolyFilled(poly.data(), (int)poly.size(), dark);
-        }
-    }
-}
-
-void draw_check(ImDrawList* dl, ImVec2 a, float s, float t, ImU32 c, float thickness) {
-    if (t <= 0.01f) return;
-    ImVec2 p0 = a + ImVec2(s * 0.25f, s * 0.52f), p1 = a + ImVec2(s * 0.43f, s * 0.69f), p2 = a + ImVec2(s * 0.76f, s * 0.33f);
-    const float split = 0.38f;
-    ImVec2 path[3] = {p0, p1, p2};
-    int n = 3;
-    if (t < split) { path[1] = p0 + (p1 - p0) * (t / split); n = 2; }
-    else path[2] = p1 + (p2 - p1) * ((t - split) / (1.f - split));
-    dl->PushDrawFlag(ImDrawFlags_AALineEnds, true);
-    polyline(dl, path, n, c, thickness * g_dp);
-    dl->PopDrawFlag();
-}
-
-void scale_verts(ImDrawList* dl, int vtx0, ImVec2 center, float s, bool clips) {
-    for (int i = vtx0; i < dl->VtxBuffer.Size; i++) dl->VtxBuffer[i].pos = center + (dl->VtxBuffer[i].pos - center) * s;
-    if (!clips) return;
-    for (ImDrawCmd& cmd : dl->CmdBuffer) {
-        ImVec2 a = center + (ImVec2(cmd.ClipRect.x, cmd.ClipRect.y) - center) * s;
-        ImVec2 b = center + (ImVec2(cmd.ClipRect.z, cmd.ClipRect.w) - center) * s;
-        cmd.ClipRect = ImVec4(a.x, a.y, b.x, b.y);
-    }
-}
-
-void initials_disc(ImDrawList* dl, ImVec2 center, float r, const std::string& name, ImVec4 bg, ImVec4 fg, float alpha) {
-    Context& c = ctx();
-    dl->AddCircleFilled(center, r, col(bg, alpha));
-    char ini[4] = {0};
-    int n = 0;
-    bool next = true;
-    for (char ch : name) {
-        if (ch == ' ' || ch == '_' || ch == '-' || ch == '.') { next = true; continue; }
-        if (next && n < 2 && std::isalnum((unsigned char)ch)) { ini[n++] = (char)std::toupper((unsigned char)ch); next = false; }
-    }
-    if (!n) ini[0] = '?';
-    float fs = std::max(8.f, r * 0.82f);
-    text_in(dl, c.bold, fs, Box(center - ImVec2(r, r), center + ImVec2(r, r)), col(fg, alpha), ini, AlignCenter);
-}
-
-float draw_badge(ImDrawList* dl, ImVec2 lc, const char* text, float alpha) {
-    Context& c = ctx();
-    const Theme& t = c.theme;
-    float fs = c.fs - 4_dp;
-    float w = std::round(text_w(c.bold, fs, text) + 10_dp), h = 16_dp;
-    Box b = Box::at(ImVec2(std::round(lc.x), std::round(lc.y - h * 0.5f)), ImVec2(w, h));
-    dl->AddRectFilled(b.min, b.max, col(t.accent, 0.16f * alpha), 5_dp);
-    text_in(dl, c.bold, fs, b, col(t.accent_text, alpha), text, AlignCenter);
-    return w;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Search helpers
-// ---------------------------------------------------------------------------------------------
-// Lower-case ASCII plus the two-byte UTF-8 letters the embedded font covers (Latin-1, Latin
-// Extended-A, Greek, Cyrillic). Every mapping keeps the byte length, so offsets into the result
-// still line up with the original text (search highlights rely on that).
-static unsigned lower_cp(unsigned cp) {
-    if (cp >= 0xC0 && cp <= 0xDE && cp != 0xD7) return cp + 0x20;
-    if (cp >= 0x100 && cp <= 0x137 && !(cp & 1)) return cp + 1;
-    if (cp >= 0x139 && cp <= 0x148 && (cp & 1)) return cp + 1;
-    if (cp >= 0x14A && cp <= 0x177 && !(cp & 1)) return cp + 1;
-    if (cp == 0x178) return 0xFF;
-    if (cp >= 0x179 && cp <= 0x17E && (cp & 1)) return cp + 1;
-    if (cp >= 0x391 && cp <= 0x3AB && cp != 0x3A2) return cp + 0x20;
-    if (cp >= 0x400 && cp <= 0x40F) return cp + 0x50;
-    if (cp >= 0x410 && cp <= 0x42F) return cp + 0x20;
-    return cp;
-}
-static std::string lower(std::string_view s) {
-    std::string r(s);
-    for (size_t i = 0; i < r.size(); i++) {
-        unsigned char b0 = (unsigned char)r[i];
-        if (b0 < 0x80) { r[i] = (char)std::tolower(b0); continue; }
-        if ((b0 & 0xE0) == 0xC0 && i + 1 < r.size() && ((unsigned char)r[i + 1] & 0xC0) == 0x80) {
-            unsigned cp = ((b0 & 0x1Fu) << 6) | ((unsigned char)r[i + 1] & 0x3Fu);
-            unsigned lc = lower_cp(cp);
-            if (lc != cp && lc < 0x800) { r[i] = (char)(0xC0 | (lc >> 6)); r[i + 1] = (char)(0x80 | (lc & 0x3F)); }
-            i++;
-        }
-    }
-    return r;
-}
-
-bool search_words(std::vector<std::string>& out) {
-    out.clear();
-    std::string cur;
-    for (const char* p = ctx().search;; p++) {
-        if (*p == ' ' || !*p) { if (!cur.empty()) out.push_back(lower(cur)); cur.clear(); if (!*p) break; }
-        else cur += *p;
-    }
-    return !out.empty();
-}
-
-void highlight_matches(ImDrawList* dl, ImFont* f, float size, const Box& tb, const char* text) {
-    Context& c = ctx();
-    if (!c.search[0]) return;
-    std::vector<std::string> words;
-    if (!search_words(words)) return;
-    std::string low = lower(text);
-    float cy = tb.center().y, h = std::round(size * 0.68f);
-    for (auto& w : words) {
-        size_t at = 0;
-        while ((at = low.find(w, at)) != std::string::npos) {
-            float x0 = tb.min.x + f->CalcTextSizeA(size, FLT_MAX, 0.f, text, text + at).x;
-            float x1 = tb.min.x + f->CalcTextSizeA(size, FLT_MAX, 0.f, text, text + at + w.size()).x;
-            x1 = std::min(x1, tb.max.x);
-            if (x1 > x0) dl->AddRectFilled(ImVec2(x0 - 2_dp, cy - h), ImVec2(x1 + 2_dp, cy + h), col(c.theme.accent, 0.24f), 4_dp);
-            at += w.size();
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Tooltips: one style for every hint, a short delay, a quick fade
-// ---------------------------------------------------------------------------------------------
-void tip(bool hovered, const void* key, const char* text, bool keep_on_click) {
-    if (!hovered || !text || !*text) return;
-    Context& c = ctx();
-    if (key != c.tip_key) { c.tip_key = key; c.tip_t = 0.f; }
-    c.tip_text = text;
-    c.tip_frame = ImGui::GetFrameCount();
-    c.tip_keep = keep_on_click;
-    c.tip_late = c.tips_done_frame == c.tip_frame;   // a host window drawn after ts::render(): shown next frame
-}
-
-void tips_frame() {
-    Context& c = ctx();
-    int now = ImGui::GetFrameCount();
-    c.tips_done_frame = now;
-    bool live = c.tip_frame == now || (c.tip_late && c.tip_frame == now - 1);
-    bool pressed = ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right);
-    if (!live || (pressed && !c.tip_keep)) {
-        c.tip_t = 0.f;
-        c.tip_key = nullptr;
-        return;
-    }
-    c.tip_t += c.dt;
-    float a = ease_out((c.tip_t - 0.4f) / 0.14f);
-    if (a < 1.f) keep_animating();   // the delay and the fade need frames
-    if (a <= 0.f) return;
-    const Theme& t = c.theme;
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const float fs = c.fs - 1_dp, wrap = 240_dp;
-    ImVec2 ts = c.body->CalcTextSizeA(fs, FLT_MAX, wrap, c.tip_text.c_str());
-    ImVec2 size(std::ceil(ts.x) + 20_dp, std::ceil(ts.y) + 14_dp);
-    ImVec2 m = ImGui::GetIO().MousePos, disp = ImGui::GetIO().DisplaySize;
-    ImVec2 p(m.x + 12_dp, m.y + 20_dp + motion_px((1.f - a) * 4_dp));
-    if (p.x + size.x > disp.x - 8_dp) p.x = disp.x - 8_dp - size.x;
-    if (p.y + size.y > disp.y - 8_dp) p.y = m.y - 10_dp - size.y;
-    p = ImVec2(std::floor(p.x), std::floor(p.y));
-    push_panel_fade(a);
-    draw_card(dl, p, p + size, 1.f, 8_dp);
-    add_text(dl, c.body, fs, p + ImVec2(10_dp, 7_dp), col(t.text), c.tip_text.c_str(), nullptr, wrap);
-    pop_fade();
-}
-
-// ---------------------------------------------------------------------------------------------
-// Scope menus: reset / copy / paste a whole card, subtab or tab
-// ---------------------------------------------------------------------------------------------
-static void group_settings(Group* g, std::vector<Setting*>& out) {
-    auto add = [&](Setting* s) { if (s) { out.push_back(s); if (s->fx) out.push_back(s->fx); if (s->vb) out.push_back(s->vb); } };
-    for (auto& it : g->items_) { add(it->s); add(it->color); add(it->bind); }
-}
-static void subtab_settings(Subtab* sub, std::vector<Setting*>& out) { for (auto& g : sub->groups_) group_settings(g.get(), out); }
-static void tab_settings(Tab* tab, std::vector<Setting*>& out) { for (auto& sub : tab->subs_) subtab_settings(sub.get(), out); }
-
-struct ScopeText { const char *reset, *copy, *paste, *copied, *pasted, *other; };
-static const ScopeText kGroupText  = {"ui.group_reset", "ui.group_copy", "ui.group_paste", "ui.group_copied", "ui.group_pasted", "ui.paste_other_group"};
-static const ScopeText kSubtabText = {"ui.subtab_reset", "ui.subtab_copy", "ui.subtab_paste", "ui.subtab_copied", "ui.subtab_pasted", "ui.paste_other_subtab"};
-static const ScopeText kTabText    = {"ui.tab_reset", "ui.tab_copy", "ui.tab_paste", "ui.tab_copied", "ui.tab_pasted", "ui.paste_other_tab"};
-
-// collect() fills the scope's settings; only called while the popup is showing
-static void scope_menu(const char* popup_id, ImVec2 at, const std::function<void(std::vector<Setting*>&)>& collect, const std::string& name, const ScopeText& k) {
-    if (!begin_popup_anim(popup_id, at, 224_dp, 6_dp, 3 * 32_dp - 2_dp)) return;
-    std::vector<Setting*> ss;
-    collect(ss);
-    auto in_scope = [&ss](Setting& s) { return std::find(ss.begin(), ss.end(), &s) != ss.end(); };
-    int modified = 0;
-    for (Setting* s : ss) if (!s->is_default()) modified++;
-    const float rw = 212_dp;
-    char hint[32];
-    snprintf(hint, sizeof hint, "%d", modified);
-    if (menu_row("##sreset", TS_ICON_ROTATE_CCW, ui_text(k.reset), modified ? hint : nullptr, modified > 0, rw)) {
-        for (Setting* s : ss) if (!s->is_default()) { s->reset(); fire_changed(s); }
-        popup_close_current();
-    }
-    if (menu_row("##scopy", TS_ICON_COPY, ui_text(k.copy), nullptr, true, rw)) {
-        // defaults included: the copy says exactly which settings it covers
-        std::string text = config::to_text(encode_filtered(in_scope, true));
-        ImGui::SetClipboardText(text.c_str());
-        char body[96];
-        snprintf(body, sizeof body, ui_text("ui.group_copied_body"), modified, (int)text.size());
-        notify(ui_text(k.copied), body, Toast::Success, 2.5f);
-        popup_close_current();
-    }
-    if (menu_row("##spaste", TS_ICON_CLIPBOARD_PASTE, ui_text(k.paste), nullptr, true, rw)) {
-        const char* clip = ImGui::GetClipboardText();
-        std::vector<uint8_t> blob;
-        std::string err;
-        int matched = 0, entries = 0;
-        // only settings both in the copy and in this scope change, so a subtab's copy pasted on its
-        // tab (or a tab's on one of its subtabs) leaves everything else alone
-        std::vector<Setting*> hit;
-        auto in_both = [&](Setting& s) { if (!in_scope(s)) return false; hit.push_back(&s); return true; };
-        if (!clip || !config::from_text(clip, blob)) notify(ui_text("ui.paste_failed"), ui_text("ui.clipboard_no_settings"), Toast::Warning, 3.f);
-        else if (!decode_filtered(blob.data(), blob.size(), &err, in_both, &matched, &entries)) notify(ui_text("ui.paste_failed"), err, Toast::Error, 3.f);
-        else if (entries > 0 && matched == 0) notify(ui_text("ui.paste_failed"), ui_text(k.other), Toast::Warning, 3.f);
-        else {
-            decode_filtered(blob.data(), blob.size(), nullptr, [&hit](Setting& s) { return std::find(hit.begin(), hit.end(), &s) != hit.end(); });
-            notify(ui_text(k.pasted), name, Toast::Success, 2.5f);
-        }
-        popup_close_current();
-    }
-    end_popup_anim();
-}
-
-static void group_menu(Group* g, ImVec2 at) {
-    scope_menu("##gmenu", at, [g](std::vector<Setting*>& out) { group_settings(g, out); }, g->label_, kGroupText);
-}
-
-// right-clicked tab or subtab: requested from the sidebar / top bar, opened and drawn at the
-// menu window's level so the popup id is the same wherever it was asked for
-static void request_scope_menu(Tab* tab, Subtab* sub) {
-    Context& c = ctx();
-    if (!tab || tab == c.settings_tab) return;   // the built-in Settings tab has no scope menu
-    c.scope_tab = tab;
-    c.scope_sub = sub;
-    c.scope_at = ImGui::GetIO().MousePos + ImVec2(2_dp, 2_dp);
-    c.scope_request = true;
-}
-static void scope_menu_frame() {
-    Context& c = ctx();
-    if (c.scope_request) { popup_open("##scope", false); c.scope_request = false; }
-    Tab* tab = c.scope_tab;
-    Subtab* sub = c.scope_sub;
-    if (!tab) return;
-    if (sub) scope_menu("##scope", c.scope_at, [sub](std::vector<Setting*>& out) { subtab_settings(sub, out); }, sub->label_, kSubtabText);
-    else scope_menu("##scope", c.scope_at, [tab](std::vector<Setting*>& out) { tab_settings(tab, out); }, tab->label_, kTabText);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Content: groups in two masonry columns (one when narrow)
-// ---------------------------------------------------------------------------------------------
-struct CardSpec {
-    Group* group = nullptr;     // null for search cards
-    std::string title, crumb;   // search cards: tab label, subtab label
-    const char* icon = nullptr;
-    std::vector<Item*> items;
-    float* height;
-    int column;
-    Tab* jump_tab = nullptr;    // search results: click the title to jump
-    int jump_sub = 0;
-};
-
-static void jump_to(Item* it) {
-    Context& c = ctx();
-    Group* g = it->group;
-    Tab* tab = g->parent_->parent_;
-    for (size_t i = 0; i < tab->subs_.size(); i++) if (tab->subs_[i].get() == g->parent_) tab->active_ = (int)i;
-    c.active_tab = tab;
-    c.search[0] = 0;
-    c.search_open = false;
-    c.flash_item = it;
-    c.flash_t = 1.6f;
-    c.flash_scroll = true;
-}
-
-static void header_switch(ImDrawList* dl, Setting* s, ImVec2 p) {
-    Context& c = ctx();
-    const Theme& t = c.theme;
-    bool& v = *(bool*)s->ptr();
-    const float w = 30_dp, h = 18_dp;
-    ImGui::SetCursorScreenPos(p);
-    ImGui::PushID(s);
-    if (ImGui::InvisibleButton("##hsw", ImVec2(w, h))) { v = !v; fire_changed(s); }
-    bool hov = ImGui::IsItemHovered();
-    float on = anim(ImGui::GetID("on"), v ? 1.f : 0.f, 16.f);
-    float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
-    tip(hov, s, v ? ui_text("ui.group_turn_off") : ui_text("ui.group_turn_on"));
-    ImGui::PopID();
-    ImVec4 off = raw(c.dark) ? mix(t.hover, t.faint, hv * 0.35f) : mix(ImVec4(0.82f, 0.84f, 0.87f, 1.f), ImVec4(0.74f, 0.76f, 0.80f, 1.f), hv);
-    dl->AddRectFilled(p, p + ImVec2(w, h), col(mix(off, t.accent, on)), h * 0.5f);
-    float kr = h * 0.5f - 3_dp;
-    ImVec2 kc(p.x + 3_dp + kr + (w - 6_dp - kr * 2.f) * on, p.y + h * 0.5f);
-    dl->AddCircleFilled(kc + ImVec2(0, 1_dp), kr, col(ImVec4(0, 0, 0, 0.22f)));
-    dl->AddCircleFilled(kc, kr, col(ImVec4(1, 1, 1, 1)));
-}
-
-static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float w) {
-    Context& c = ctx();
-    const Theme& t = c.theme;
-    const float pad = 14_dp;
-    ImDrawListSplitter split;
-    split.Split(dl, 2);
-    split.SetCurrentChannel(dl, 1);
-    float prev_h = std::max(*card.height, 40_dp);
-    bool card_hov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(pos, pos + ImVec2(w, prev_h));
-    Group* g = card.group;
-    bool group_on = !g || !g->header_ || *(bool*)g->header_->ptr();
-
-    float y = pos.y + pad - 1_dp;
-    bool has_title = !card.title.empty();
-    if (has_title) {
-        const float th = std::round(c.fs + 4_dp);
-        Box row = Box::at(ImVec2(pos.x + pad, y), ImVec2(w - pad * 2.f, th));
-        float title_fs = c.fs - 0.5_dp;
-        if (card.jump_tab) {   // search result: breadcrumb "icon Tab > Subtab", click to open the page
-            float tw = text_w(c.bold, title_fs, card.title.c_str());
-            float cw = card.crumb.empty() ? 0.f : text_w(c.body, title_fs, card.crumb.c_str()) + 22_dp;
-            ImGui::SetCursorScreenPos(row.min);
-            ImGui::PushID(card.title.c_str());
-            ImGui::PushID(card.crumb.c_str());
-            if (ImGui::InvisibleButton("##jump", ImVec2(std::min(row.w(), 22_dp + tw + cw + 20_dp), th))) {
-                c.active_tab = card.jump_tab;
-                card.jump_tab->active_ = card.jump_sub;
-                c.search[0] = 0;
-            }
-            bool hov = ImGui::IsItemHovered();
-            float ha = anim(ImGui::GetID("ha"), hov ? 1.f : 0.f, 18.f);
-            tip(hov, card.jump_tab, ui_text("ui.open_page"));
-            ImGui::PopID();
-            ImGui::PopID();
-            Box r = row;
-            icon_in(dl, r.take_left(16_dp, 6_dp), 14_dp, col(mix(t.muted, t.accent_text, ha)), card.icon && *card.icon ? card.icon : TS_ICON_CIRCLE);
-            text_in(dl, c.bold, title_fs, r.take_left(tw, 4_dp), col(mix(t.text, t.accent_text, ha)), card.title.c_str());
-            if (!card.crumb.empty()) {
-                icon_in(dl, r.take_left(14_dp, 4_dp), 12_dp, col(t.faint), TS_ICON_CHEVRON_RIGHT);
-                text_in(dl, c.body, title_fs, r.take_left(cw - 22_dp, 6_dp), col(mix(t.muted, t.text, ha)), card.crumb.c_str());
-            }
-            icon_in(dl, r.take_left(14_dp), 12_dp, col(mix(t.faint, t.accent_text, ha), ha), TS_ICON_ARROW_UP_RIGHT);
-        } else {
-            Box r = row;
-            // header controls on the right: switch, then the "..." menu (fades in on hover)
-            if (g && g->header_) {
-                header_switch(dl, g->header_, ImVec2(r.max.x - 30_dp, std::round(r.center().y - 9_dp)));
-                r.take_right(30_dp, 8_dp);
-            }
-            ImGui::PushID(g);
-            Box mb = r.take_right(22_dp, 6_dp).right(22_dp, 22_dp);
-            ImGui::SetCursorScreenPos(mb.min);
-            bool menu_open = popup_is_open("##gmenu");
-            ImVec2& menu_at = c.group_menu_at;
-            if (ImGui::InvisibleButton("##gm", mb.size())) { popup_toggle("##gmenu"); menu_at = ImVec2(mb.max.x - 224_dp, mb.max.y + 6_dp); }
-            bool mhov = ImGui::IsItemHovered();
-            tip(mhov, g, ui_text("ui.group_menu"));
-            // right-click anywhere on the header opens it too
-            if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(pos.x, pos.y), ImVec2(pos.x + w, row.max.y + 4_dp))) {
-                popup_open("##gmenu", false);
-                menu_at = ImGui::GetIO().MousePos + ImVec2(2_dp, 2_dp);
-                c.right_consumed_frame = ImGui::GetFrameCount();
-            }
-            float vis = anim(ImGui::GetID("gmv"), (card_hov || menu_open) ? 1.f : 0.f, 16.f);
-            float mh = anim(ImGui::GetID("gmh"), (mhov || menu_open) ? 1.f : 0.f, 18.f);
-            if (mh > 0.01f) dl->AddRectFilled(mb.min, mb.max, col(t.hover, mh * 0.8f * vis), 6_dp);
-            if (vis > 0.01f) icon_in(dl, mb, 15_dp, col(mix(t.faint, t.text, mh), vis), TS_ICON_ELLIPSIS);
-            group_menu(g, menu_at);
-            ImGui::PopID();
-            text_in(dl, c.bold, title_fs, r, col(mix(t.faint, t.text, group_on ? 1.f : 0.6f)), card.title.c_str());
-        }
-        y += th + 8_dp;
-    }
-    const float inner = w - pad * 2.f;
-    if (!group_on) ImGui::BeginDisabled();
-    for (Item* it : card.items) {
-        // rows shown and hidden by visible_if grow / shrink and fade instead of popping; the rows
-        // below (and the card's height) follow, since y advances by the revealed height
-        bool shown = item_visible(*it);
-        ImGuiID reveal_id = it->uid ^ 0x7E7Eu;
-        float reveal = reduced_motion() ? (c.anims[reveal_id] = shown ? 1.f : 0.f) : anim(reveal_id, shown ? 1.f : 0.f, 16.f);
-        if (reveal <= 0.f) continue;
-        ImVec2 ip(pos.x + pad, y);
-        ImGui::SetCursorScreenPos(ip);
-        float h = item_height(*it, inner);
-        if (reveal < 1.f) {
-            float e = reveal;   // anim() already eases out; easing again made rows jump in
-            ImGui::PushClipRect(ImVec2(pos.x, ip.y - 3_dp), ImVec2(pos.x + w, ip.y + (h + 3_dp) * e), true);
-            push_fade(e);
-            if (!shown) ImGui::BeginDisabled();   // a row on its way out can't be clicked
-            draw_item(*it, inner);
-            if (!shown) ImGui::EndDisabled();
-            pop_fade();
-            ImGui::PopClipRect();
-            y += (h + 6_dp) * e;
-            continue;
-        }
-        // search: the keyboard-selected result gets a ring; a jumped-to setting pulses
-        bool selected = c.search[0] && c.search_sel >= 0 && c.search_sel < (int)c.search_items.size() && c.search_items[c.search_sel] == it;
-        float sel = anim(it->uid ^ 0x5E1u, selected ? 1.f : 0.f, 20.f);
-        if (sel > 0.01f) {
-            dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), col(t.accent, 0.07f * sel), 8_dp);
-            stroke_rect(dl, ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), col(t.accent, 0.7f * sel), 8_dp, 1.5_dp);
-        }
-        if (it == c.flash_item && c.flash_t > 0.f) {
-            if (c.flash_scroll) { ImGui::SetScrollHereY(0.35f); c.flash_scroll = false; }
-            float k = saturate(c.flash_t / 1.6f);
-            float pulse = 0.5f + 0.5f * std::cos((1.f - k) * IM_PI * 4.f);
-            dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), col(t.accent, 0.16f * k * pulse + 0.04f * k), 8_dp);
-        }
-        draw_item(*it, inner);
-        y += h + 6_dp;
-    }
-    if (!group_on) ImGui::EndDisabled();
-    y += pad - 6_dp;
-    float h = std::round(y - pos.y);
-    split.SetCurrentChannel(dl, 0);
-    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), col(t.surface), 10_dp);
-    dl->AddRect(pos, ImVec2(pos.x + w, pos.y + h), col(t.border), 10_dp);
-    split.Merge(dl);
-    return h;
-}
-
-static void draw_groups(std::vector<CardSpec>& cards, float w) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float gap = 14_dp;
-    bool one_column = w < 520_dp;
-    float colw = one_column ? w : std::floor((w - gap) * 0.5f);
-    ImVec2 origin = ImGui::GetCursorScreenPos();
-    float colh[2] = {0.f, 0.f};
-    for (auto& card : cards) {
-        int ci = card.column;
-        if (one_column) ci = 0;
-        else if (ci < 0 || ci > 1) ci = colh[1] < colh[0] - 1.f ? 1 : 0;
-        ImVec2 p(origin.x + ci * (colw + gap), origin.y + colh[ci]);
-        float h = draw_group(dl, card, p, colw);
-        *card.height = h;
-        colh[ci] += h + gap;
-    }
-    float total = std::max(colh[0], colh[1]);
-    ImGui::SetCursorScreenPos(origin);
-    ImGui::Dummy(ImVec2(w, std::max(1.f, total - gap)));
-}
-
-static bool has_word(const std::string& hay_lower, const std::string& w) { return hay_lower.find(w) != std::string::npos; }
-
-static bool item_matches(Item& it, Group& g, Subtab& sub, Tab& tab, const std::vector<std::string>& words) {
-    std::string hay = lower(it.label + " " + it.label_src + " " + it.id + " " + it.tooltip + " " + g.label_ + " " + sub.label_ + " " + tab.label_);
-    for (auto& o : it.options) hay += " " + lower(o);
-    for (auto& w : words) if (!has_word(hay, w)) return false;
-    return true;
-}
-
-static void draw_content(float w) {
-    Context& c = ctx();
-    std::vector<CardSpec> cards;
-    c.search_items.clear();
-    if (c.search[0]) {
-        std::vector<std::string> words;
-        search_words(words);
-        for (auto& tab : c.tabs) {
-            for (size_t si = 0; si < tab->subs_.size(); si++) {
-                Subtab& sub = *tab->subs_[si];
-                CardSpec card;
-                card.title = tab->label_;
-                card.crumb = sub.label_;
-                card.icon = tab->icon_.c_str();
-                for (auto& g : sub.groups_)
-                    for (auto& it : g->items_) {
-                        if (it->type == IT_Text || it->type == IT_Separator || it->type == IT_Custom || it->type == IT_Preview || (it->type == IT_Control && !it->s)) continue;
-                        if (!item_visible(*it)) continue;
-                        if (item_matches(*it, *g, sub, *tab, words)) card.items.push_back(it.get());
-                    }
-                if (card.items.empty()) continue;
-                card.height = &c.search_heights[card.title + "/" + card.crumb];
-                card.column = -1;
-                card.jump_tab = tab.get();
-                card.jump_sub = (int)si;
-                cards.push_back(std::move(card));
-            }
-        }
-        for (auto& card : cards) for (Item* it : card.items) c.search_items.push_back(it);
-        c.search_count = (int)c.search_items.size();
-        if (c.search_sel >= c.search_count) c.search_sel = std::max(0, c.search_count - 1);
-        if (cards.empty()) {
-            const Theme& t = c.theme;
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            ImVec2 p = ImGui::GetCursorScreenPos();
-            char msg[160];
-            snprintf(msg, sizeof msg, ui_text("ui.no_results"), c.search);
-            dl->AddCircleFilled(ImVec2(p.x + w * 0.5f, p.y + 112_dp), 28_dp, col(t.raised));
-            icon_centered(dl, ImVec2(p.x + w * 0.5f, p.y + 112_dp), 24_dp, col(t.faint), TS_ICON_SEARCH_X);
-            text_in(dl, c.bold, c.fs, Box::at(ImVec2(p.x, p.y + 152_dp), ImVec2(w, 18_dp)), col(t.text), msg, AlignCenter);
-            text_in(dl, c.body, c.fs - 1_dp, Box::at(ImVec2(p.x, p.y + 174_dp), ImVec2(w, 16_dp)), col(t.muted), ui_text("ui.no_results_hint"), AlignCenter);
-            ImGui::Dummy(ImVec2(w, 210_dp));
-            return;
-        }
-    } else if (c.active_tab && !c.active_tab->subs_.empty()) {
-        Tab& tab = *c.active_tab;
-        tab.active_ = std::min(tab.active_, (int)tab.subs_.size() - 1);
-        for (auto& g : tab.subs_[tab.active_]->groups_) {
-            CardSpec card;
-            card.group = g.get();
-            card.title = g->label_;
-            for (auto& it : g->items_) card.items.push_back(it.get());
-            card.height = &g->height_;
-            card.column = g->column_;
-            cards.push_back(std::move(card));
-        }
-    }
-    draw_groups(cards, w);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Sidebar
-// ---------------------------------------------------------------------------------------------
-static void draw_avatar(ImDrawList* dl, ImVec2 center, float r, float alpha) {
-    Context& c = ctx();
-    const Theme& t = c.theme;
-    ImVec2 a = center - ImVec2(r, r), b = center + ImVec2(r, r);
-    if (c.avatar != ImTextureID_Invalid) dl->AddImageRounded(ImTextureRef(c.avatar), a, b, ImVec2(0, 0), ImVec2(1, 1), col(ImVec4(1, 1, 1, 1), alpha), r);
-    else initials_disc(dl, center, r, c.user_name, mix(t.raised, t.accent, 0.22f), t.accent_text, alpha);
-    stroke_rect(dl, a, b, col(with_alpha(t.text, 0.08f), alpha), r, 1.f);
-    // online dot with a ring in the sidebar colour
-    ImVec2 dot = center + ImVec2(r * 0.72f, r * 0.72f);
-    dl->AddCircleFilled(dot, 4.5_dp, col(t.sidebar, alpha));
-    dl->AddCircleFilled(dot, 3_dp, col(t.success, alpha));
-}
-
-static void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw) {
-    Context& c = ctx();
-    const Theme& t = c.theme;
-    float label_a = saturate(1.f - c.sidebar_t * 2.f);
-
-    // brand
-    ImVec2 logo(wp.x + 18_dp, wp.y + 18_dp);
-    dl->AddRectFilled(logo, logo + ImVec2(32_dp, 32_dp), col(t.accent), 9_dp);
-    icon_centered(dl, logo + ImVec2(16_dp, 16_dp), 18_dp, col(t.on_accent), c.opt.logo_icon);
-    if (label_a > 0.f) {
-        dl->PushClipRect(wp, ImVec2(wp.x + sw - 8_dp, wp.y + ws.y), true);
-        // two lines centred as a block on the logo
-        Box lines = Box::at(ImVec2(logo.x + 44_dp, logo.y), ImVec2(sw - 70_dp, 32_dp));
-        text_in(dl, c.bold, c.fs + 1_dp, lines.take_top(17_dp, 1_dp), col(t.text, label_a), c.opt.title.c_str());
-        text_in(dl, c.body, c.fs - 2_dp, lines, col(t.faint, label_a), c.opt.subtitle.c_str());
-        dl->PopClipRect();
-    }
-
-    const float row_h = 38_dp, x0 = wp.x + 12_dp, rw = sw - 24_dp;
-    float y = wp.y + 78_dp;
-    float active_y = -1.f;
-    std::unordered_map<Tab*, float> row_y;   // this frame's row offsets, for the sliding highlight
-    auto tab_row = [&](Tab* tab, float ry) {
-        ImGui::SetCursorScreenPos(ImVec2(x0, ry));
-        ImGui::PushID(tab);
-        bool clicked = ImGui::InvisibleButton("##tab", ImVec2(rw, row_h));
-        bool hov = ImGui::IsItemHovered();
-        if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) request_scope_menu(tab, nullptr);
-        if (clicked && (c.active_tab != tab || c.search[0])) { c.active_tab = tab; c.search[0] = 0; }
-        bool act = c.active_tab == tab && !c.search[0];
-        float h = anim(ImGui::GetID("hov"), hov && !act ? 1.f : 0.f, 18.f);
-        float a = anim(ImGui::GetID("act"), act ? 1.f : 0.f, 16.f);
-        if (h > 0.f) dl->AddRectFilled(ImVec2(x0, ry), ImVec2(x0 + rw, ry + row_h), col(t.hover, h * 0.55f), 8_dp);
-        if (act) active_y = ry;
-        row_y[tab] = ry - wp.y;
-        ImVec4 ic = mix(mix(t.muted, t.text, h), t.accent_text, a);
-        ImVec4 tc = mix(mix(t.muted, t.text, h), t.text, a);
-        // fixed x: the centre of the collapsed rail, so icons don't drift while the width animates
-        float icx = wp.x + 34_dp;
-        const char* icon = tab->icon_.empty() ? TS_ICON_CIRCLE : tab->icon_.c_str();
-        icon_centered(dl, ImVec2(icx, ry + row_h * 0.5f), 17_dp, col(ic), icon);
-        if (tab == c.settings_tab) {
-            float dt = anim(ImGui::GetID("dirty"), c.config_dirty ? 1.f : 0.f, 16.f);
-            if (dt > 0.01f) {
-                ImVec2 dc(icx + 8_dp, ry + row_h * 0.5f - 8_dp);
-                dl->AddCircleFilled(dc, 4.5_dp * ease_out(dt), col(act ? t.raised : t.sidebar, dt));
-                dl->AddCircleFilled(dc, 3_dp * ease_out(dt), col(t.warning, dt));
-            }
-        }
-        if (label_a > 0.f) {
-            Box lb(ImVec2(x0 + 40_dp, ry), ImVec2(x0 + rw - 8_dp, ry + row_h));
-            if (!tab->badge_.empty()) {
-                float bw = text_w(c.bold, c.fs - 4_dp, tab->badge_.c_str()) + 10_dp;
-                draw_badge(dl, ImVec2(lb.max.x - bw, lb.center().y), tab->badge_.c_str(), label_a);
-                lb.max.x -= bw + 6_dp;
-            }
-            text_in(dl, c.body, c.fs, lb, col(tc, label_a), tab->label_.c_str());
-        } else if (!tab->badge_.empty()) {   // collapsed: a dot where the badge would be
-            dl->AddCircleFilled(ImVec2(icx + 9_dp, ry + row_h * 0.5f - 9_dp), 3_dp, col(t.accent, 1.f - label_a));
-        }
-        if (c.sidebar_t > 0.5f) tip(hov, tab, tab->label_.c_str());
-        else if (tab == c.settings_tab && c.config_dirty) tip(hov, tab, ui_text("ui.unsaved_changes"));
-        ImGui::PopID();
-    };
-
-    // the active pill is drawn under the rows at an eased offset, so it slides between them.
-    // The offset is relative to the window, so dragging the menu doesn't animate it.
-    ImDrawListSplitter split;
-    split.Split(dl, 2);
-    split.SetCurrentChannel(dl, 1);
-    for (auto& tab : c.tabs) {
-        if (tab.get() == c.settings_tab) continue;
-        tab_row(tab.get(), y);
-        y += row_h + 2_dp;
-    }
-    float settings_y = wp.y + ws.y - 64_dp - row_h;
-    if (c.settings_tab) tab_row(c.settings_tab, settings_y);
-    split.SetCurrentChannel(dl, 0);
-    if (active_y >= 0.f) {
-        // the highlight slides from the previous tab's row to the new one, both read from this
-        // frame's layout: moving or resizing the menu (the Settings row sits at the bottom) can
-        // never leave it behind, even mid-slide
-        Tab*& from = c.tab_slide_from;
-        Tab*& to = c.tab_slide_to;
-        float& slide = c.tab_slide;
-        Tab* cur = c.active_tab;
-        if (cur != to) { from = to ? to : cur; to = cur; slide = reduced_motion() ? 1.f : 0.f; }
-        ease_toward(slide, 1.f, anim_k(18.f), 0.001f);
-        auto fy = row_y.find(from), ty = row_y.find(to);
-        float y1 = ty != row_y.end() ? ty->second : active_y - wp.y;
-        float y0 = fy != row_y.end() ? fy->second : y1;
-        float iy = std::round(wp.y + y0 + (y1 - y0) * slide);
-        dl->AddRectFilled(ImVec2(x0, iy), ImVec2(x0 + rw, iy + row_h), col(t.raised), 8_dp);
-        dl->AddRect(ImVec2(x0, iy), ImVec2(x0 + rw, iy + row_h), col(t.border), 8_dp);
-        dl->AddRectFilled(ImVec2(wp.x, iy + 11_dp), ImVec2(wp.x + 3_dp, iy + row_h - 11_dp), col(t.accent), 2_dp, TS_ROUND_RIGHT);
-    }
-    split.Merge(dl);
-
-    // profile + collapse button
-    float by = wp.y + ws.y - 56_dp;
-    dl->AddLine(ImVec2(wp.x + 12_dp, by - 6_dp), ImVec2(wp.x + sw - 12_dp, by - 6_dp), col(t.border));
-    const float btn = 32_dp;
-    if (label_a > 0.f) {
-        ImVec2 ac(x0 + 18_dp, by + 22_dp);
-        draw_avatar(dl, ac, 16_dp, label_a);
-        float lx = ac.x + 26_dp, lw = x0 + rw - btn - 8_dp - lx;
-        std::string status = c.user_status_text.key.empty() ? c.user_status : c.user_status_text.str();
-        if (status.empty()) text_in(dl, c.bold, c.fs - 0.5_dp, Box::at(ImVec2(lx, ac.y - 9_dp), ImVec2(lw, 18_dp)), col(t.text, label_a), c.user_name.c_str());
-        else {   // name + plan centred as a block on the avatar
-            Box lines = Box::at(ImVec2(lx, ac.y - 15_dp), ImVec2(lw, 30_dp));
-            text_in(dl, c.bold, c.fs - 0.5_dp, lines.take_top(16_dp, 1_dp), col(t.text, label_a), c.user_name.c_str());
-            text_in(dl, c.body, c.fs - 2.5_dp, lines, col(t.muted, label_a), status.c_str());
-        }
-    }
-    float bx = x0 + (rw - btn) - (rw - btn) * 0.5f * c.sidebar_t;
-    ImVec2 bp(std::round(bx), by + 6_dp);
-    ImGui::SetCursorScreenPos(bp);
-    if (ImGui::InvisibleButton("##collapse", ImVec2(btn, btn))) c.sidebar_collapsed.set(!raw(c.sidebar_collapsed));
-    bool chov = ImGui::IsItemHovered();
-    float h = anim(ImGui::GetID("col_hov"), chov ? 1.f : 0.f, 18.f);
-    dl->AddRectFilled(bp, bp + ImVec2(btn, btn), col(t.hover, h * 0.6f), 8_dp);
-    icon_centered(dl, bp + ImVec2(btn * 0.5f, btn * 0.5f), 16_dp, col(mix(t.muted, t.text, h)),
-                  raw(c.sidebar_collapsed) ? TS_ICON_PANEL_LEFT_OPEN : TS_ICON_PANEL_LEFT_CLOSE);
-    tip(chov, &c.sidebar_collapsed, raw(c.sidebar_collapsed) ? ui_text("ui.expand_sidebar") : ui_text("ui.collapse_sidebar"));
-}
-
-// ---------------------------------------------------------------------------------------------
-// Top bar
-// ---------------------------------------------------------------------------------------------
-static bool icon_button(const char* id, ImVec2 p, float s, const char* icon, const char* hint, bool enabled = true) {
-    Context& c = ctx();
-    const Theme& t = c.theme;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImGui::SetCursorScreenPos(p);
-    bool clicked = ImGui::InvisibleButton(id, ImVec2(s, s)) && enabled;
-    bool hov = ImGui::IsItemHovered() && enabled;
-    float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
-    float pr = anim(ImGui::GetID("p"), ImGui::IsItemActive() && enabled ? 1.f : 0.f, 30.f);
-    float en = anim(ImGui::GetID("en"), enabled ? 1.f : 0.f, 16.f);
-    ImVec2 in(pr, pr);
-    dl->AddRectFilled(p + in, p + ImVec2(s, s) - in, col(mix(t.raised, t.hover, hv)), 9_dp);
-    icon_centered(dl, p + ImVec2(s * 0.5f, s * 0.5f), 16_dp, col(mix(t.muted, t.text, hv), 0.35f + 0.65f * en), icon);
-    tip(ImGui::IsItemHovered(), id, hint);
-    return clicked;
-}
-
-static void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
-    Context& c = ctx();
-    const Theme& t = c.theme;
-    const float h = 62_dp, bs = 34_dp, sh = 32_dp, pad = 3_dp;
-    const float x0 = a.x + 24_dp;
-    float right = a.x + w - 20_dp;
-    ImVec2 tb(std::round(right - bs), std::round(a.y + (h - bs) * 0.5f));
-    float limit = tb.x - 8_dp;   // everything else lives between x0 and here (undo / redo are Ctrl+Z / Ctrl+Shift+Z)
-
-    // --- layout: try roomy first, then give things up one at a time -----------------------------
-    Tab* tab = c.active_tab;
-    bool has_subs = tab && (tab->subs_.size() > 1 || (tab->subs_.size() == 1 && !tab->subs_[0]->name_.empty()));
-    bool searching = c.search[0] || c.search_open;
-    const char* title = c.search[0] ? ui_text("ui.search_title") : (tab ? tab->label_.c_str() : "");
-    float title_w = text_w(c.bold, c.fs + 3_dp, title);
-    char count[48] = "";
-    if (c.search[0]) snprintf(count, sizeof count, c.search_count == 1 ? ui_text("ui.result") : ui_text("ui.results"), c.search_count);
-    float count_w = count[0] ? text_w(c.body, c.fs - 1_dp, count) + 10_dp : 0.f;
-    auto subs_width = [&](float tab_pad) {
-        float sw = pad * 2.f;
-        for (auto& s : tab->subs_) sw += std::round(text_w(c.body, c.fs - 0.5_dp, s->label_.c_str()) + tab_pad);
-        return sw;
-    };
-    float drop_w = 0.f;
-    if (has_subs) for (auto& s : tab->subs_) drop_w = std::max(drop_w, text_w(c.body, c.fs - 0.5_dp, s->label_.c_str()));
-    drop_w = std::round(drop_w + 44_dp);
-
-    enum { SubsFull, SubsTight, SubsDrop } subs_mode = SubsFull;
-    bool show_title = true, search_field = true;
-    float field_min = 150_dp;
-    float avail = limit - x0;
-    float tw = title_w + 18_dp;
-    if (has_subs && !c.search[0]) {
-        float full = subs_width(26_dp), tight = subs_width(16_dp);
-        if (tw + full + 12_dp + field_min <= avail) {}
-        else if (tw + full + 8_dp + bs <= avail) search_field = false;
-        else if (full + 8_dp + bs <= avail) { search_field = false; show_title = false; }
-        else if (tw + tight + 8_dp + bs <= avail) { search_field = false; subs_mode = SubsTight; }
-        else if (tight + 8_dp + bs <= avail) { search_field = false; show_title = false; subs_mode = SubsTight; }
-        else { search_field = false; subs_mode = SubsDrop; show_title = tw + drop_w + 8_dp + bs <= avail; }
-    } else {
-        search_field = tw + count_w + field_min <= avail || c.search[0];
-        show_title = tw + count_w + (search_field ? field_min : bs) <= avail;
-    }
-    // a compact search expands over the subtabs while in use
-    bool expanded_search = !search_field && searching;
-    bool show_subs = has_subs && !c.search[0] && !expanded_search;
-    if (expanded_search) show_title = false;
-
-    float x = x0;
-    if (show_title) {
-        float tw_clip = std::min(title_w, avail - (show_subs ? 0.f : bs + 8_dp));
-        text_in(dl, c.bold, c.fs + 3_dp, Box(ImVec2(x, a.y), ImVec2(x + tw_clip, a.y + h)), col(t.text), title);
-        x += tw_clip + 18_dp;
-        if (count[0] && !expanded_search) {
-            text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(x - 8_dp, a.y), ImVec2(x - 8_dp + count_w, a.y + h)), col(t.faint), count);
-            x += count_w;
-        }
-    }
-
-    // --- subtabs ------------------------------------------------------------------------------
-    float subs_end = x;
-    if (show_subs && subs_mode != SubsDrop) {
-        float tab_pad = subs_mode == SubsTight ? 16_dp : 26_dp;
-        std::vector<float> widths;
-        for (auto& s : tab->subs_) widths.push_back(std::round(text_w(c.body, c.fs - 0.5_dp, s->label_.c_str()) + tab_pad));
-        float subs_w = subs_width(tab_pad);
-        ImVec2 sa(std::round(x), std::round(a.y + (h - sh) * 0.5f));
-        dl->AddRectFilled(sa, sa + ImVec2(subs_w, sh), col(t.raised), 9_dp);
-        float sx = sa.x + pad;
-        ImDrawListSplitter split;
-        split.Split(dl, 2);
-        split.SetCurrentChannel(dl, 1);
-        for (size_t i = 0; i < tab->subs_.size(); i++) {
-            ImGui::SetCursorScreenPos(ImVec2(sx, sa.y + pad));
-            ImGui::PushID((int)i);
-            if (ImGui::InvisibleButton("##sub", ImVec2(widths[i], sh - pad * 2.f))) tab->active_ = (int)i;
-            bool hov = ImGui::IsItemHovered();
-            if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) request_scope_menu(tab, tab->subs_[i].get());
-            float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
-            ImGui::PopID();
-            bool act = tab->active_ == (int)i;
-            float at = anim(ImHashData(&tab->subs_[i], sizeof(void*)), act ? 1.f : 0.f, 16.f);
-            text_in(dl, c.body, c.fs - 0.5_dp, Box(ImVec2(sx, sa.y), ImVec2(sx + widths[i], sa.y + sh)), col(mix(mix(t.muted, t.text, hv * 0.6f), t.text, at)), tab->subs_[i]->label_.c_str(), AlignCenter);
-            sx += widths[i];
-        }
-        split.SetCurrentChannel(dl, 0);
-        // offsets are relative to the control, so moving the window doesn't animate the pill;
-        // switching tabs (or layouts) snaps it instead of flying in from elsewhere
-        // slides between the previous and the new subtab, both measured in this frame's layout,
-        // so a change of scale, language or spacing puts it straight where it belongs
-        Tab*& last_tab = c.sub_slide_tab;
-        int& from = c.sub_slide_from;
-        int& to = c.sub_slide_to;
-        float& slide = c.sub_slide;
-        int cur = std::min(tab->active_, (int)tab->subs_.size() - 1);
-        if (last_tab != tab) { from = to = cur; slide = 1.f; last_tab = tab; }
-        if (cur != to) { from = to; to = cur; slide = reduced_motion() ? 1.f : 0.f; }
-        from = std::min(from, (int)widths.size() - 1);
-        ease_toward(slide, 1.f, anim_k(18.f), 0.001f);
-        auto seg_x = [&](int i) { float x = pad; for (int j = 0; j < i; j++) x += widths[j]; return x; };
-        to = std::min(to, (int)widths.size() - 1);
-        float ind_x = seg_x(from) + (seg_x(to) - seg_x(from)) * slide;
-        float ind_w = widths[from] + (widths[to] - widths[from]) * slide;
-        ImVec2 pa(sa.x + ind_x, sa.y + pad), pb(pa.x + ind_w, sa.y + sh - pad);
-        bool dark = raw(c.dark);
-        if (!dark) dl->AddRectFilled(pa + ImVec2(0, 1_dp), pb + ImVec2(0, 1.5_dp), col(t.shadow, 0.6f), 7_dp);
-        dl->AddRectFilled(pa, pb, col(dark ? t.hover : t.surface), 7_dp);
-        split.Merge(dl);
-        subs_end = sa.x + subs_w;
-    } else if (show_subs) {
-        // too narrow for the segmented control: the current subtab with a list
-        ImVec2 da(std::round(x), std::round(a.y + (h - sh) * 0.5f));
-        float dw = std::min(drop_w, limit - bs - 8_dp - x);
-        ImGui::SetCursorScreenPos(da);
-        if (ImGui::InvisibleButton("##subdrop", ImVec2(dw, sh))) popup_toggle("##subs");
-        bool hov = ImGui::IsItemHovered();
-        if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) request_scope_menu(tab, tab->subs_[std::min(tab->active_, (int)tab->subs_.size() - 1)].get());
-        bool open = popup_is_open("##subs");
-        float hv = anim(ImGui::GetID("sdh"), hov ? 1.f : 0.f, 18.f);
-        field_frame(dl, da, da + ImVec2(dw, sh), hv, open ? 1.f : 0.f, 9_dp);
-        int cur = std::min(tab->active_, (int)tab->subs_.size() - 1);
-        text_in(dl, c.body, c.fs - 0.5_dp, Box(da + ImVec2(12_dp, 0), da + ImVec2(dw - 26_dp, sh)), col(t.text), tab->subs_[cur]->label_.c_str());
-        icon_centered(dl, ImVec2(da.x + dw - 15_dp, da.y + sh * 0.5f), 13_dp, col(mix(t.muted, t.text, hv)), open ? TS_ICON_CHEVRON_UP : TS_ICON_CHEVRON_DOWN);
-        float pw = std::max(dw, 180_dp);
-        if (begin_popup_anim("##subs", ImVec2(da.x, da.y + sh + 6_dp), pw, 5_dp, (float)tab->subs_.size() * 30_dp - 2_dp)) {
-            for (size_t i = 0; i < tab->subs_.size(); i++) {
-                ImGui::PushID((int)i);
-                ImVec2 ra = ImGui::GetCursorScreenPos();
-                const float rw = pw - 10_dp, rh = 28_dp;
-                if (ImGui::InvisibleButton("##o", ImVec2(rw, rh))) { tab->active_ = (int)i; popup_close_current(); }
-                ImDrawList* pdl = ImGui::GetWindowDrawList();
-                float rhv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
-                bool sel = (int)i == cur;
-                if (rhv > 0.f) pdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(t.hover, rhv * 0.7f), 6_dp);
-                text_in(pdl, c.body, c.fs - 0.5_dp, Box(ra + ImVec2(10_dp, 0), ra + ImVec2(rw - 28_dp, rh)), col(sel ? t.accent_text : t.text), tab->subs_[i]->label_.c_str());
-                if (sel) draw_check(pdl, ImVec2(ra.x + rw - 24_dp, ra.y + 6_dp), 16_dp, 1.f, col(t.accent_text), 1.75f);
-                ImGui::PopID();
-            }
-            end_popup_anim();
-        }
-        subs_end = da.x + dw;
-    }
-
-    if (icon_button("##theme", tb, bs, raw(c.dark) ? TS_ICON_MOON : TS_ICON_SUN, raw(c.dark) ? ui_text("ui.to_light") : ui_text("ui.to_dark"))) c.dark.set(!raw(c.dark));
-
-    // --- search: a field when there's room, otherwise an icon that expands while in use --------
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) { c.search_open = true; c.search_focus = true; }
-    if (!search_field && !searching) {
-        char hint[64];
-        snprintf(hint, sizeof hint, ui_text("ui.search_hint"), shortcut_mod());
-        if (icon_button("##search_btn", ImVec2(limit - bs, tb.y), bs, TS_ICON_SEARCH, hint)) { c.search_open = true; c.search_focus = true; }
-    } else {
-        float left = expanded_search ? x0 : (show_subs ? subs_end + 12_dp : x);
-        float sw = std::round(std::max(std::min(expanded_search ? 420_dp : 240_dp, limit - left), 60_dp));
-        if (!expanded_search && !show_subs && c.search[0]) sw = std::round(std::max(limit - left, 60_dp));   // results: the field takes the free space
-        ImVec2 sa(limit - sw, tb.y);
-        ImGuiID sid = ImGui::GetID("##search");
-        bool focused = ImGui::GetActiveID() == sid;
-        float fa = anim(ImGui::GetID("search_focus"), focused ? 1.f : 0.f, 16.f);
-        dl->AddRectFilled(sa, sa + ImVec2(sw, bs), col(t.raised), 9_dp);
-        dl->AddRect(sa, sa + ImVec2(sw, bs), col(mix(t.border, t.accent, fa * 0.8f)), 9_dp);
-        icon_centered(dl, ImVec2(sa.x + 17_dp, sa.y + bs * 0.5f), 15_dp, col(mix(t.faint, t.accent_text, fa)), TS_ICON_SEARCH);
-        ImGui::SetCursorScreenPos(ImVec2(sa.x + 28_dp, text_top_for(c.body, c.fs, sa.y + bs * 0.5f) - 7_dp));   // cap-centred
-        ImGui::SetNextItemWidth(std::max(10.f, sw - (c.search[0] ? 58_dp : 36_dp)));
-        if (c.search_focus) { ImGui::SetKeyboardFocusHere(); c.search_focus = false; }
-        push_text_colors(t.text, t.faint);
-        ImGui::InputTextWithHint("##search", ui_text("ui.search_placeholder"), c.search, sizeof c.search);
-        ImGui::PopStyleColor(2);
-        bool active = ImGui::IsItemActive();
-        if (active && ImGui::IsKeyPressed(ImGuiKey_Escape)) c.search[0] = 0;
-        // keyboard: arrows pick a result, Enter opens its page
-        if (c.search[0] && (active || !ImGui::GetIO().WantTextInput)) {
-            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) c.search_sel = std::min(c.search_sel + 1, std::max(0, c.search_count - 1));
-            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) c.search_sel = std::max(c.search_sel - 1, 0);
-            if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && c.search_sel < (int)c.search_items.size()) {
-                jump_to(c.search_items[c.search_sel]);
-                ImGui::ClearActiveID();
-            }
-        }
-        if (!active && !ImGui::IsItemActivated() && !c.search[0]) c.search_open = false;
-        if (!c.search[0] && !focused) {   // shortcut hint, when it fits beside the placeholder
-            // macOS: the command symbol (a Lucide icon; Inter's subset has no U+2318) then F, as the
-            // system writes shortcuts. Elsewhere: "Ctrl F"
-            const float kfs = c.fs - 3_dp;
-            char k[32];
-            if (mac_keys()) snprintf(k, sizeof k, "F");
-            else snprintf(k, sizeof k, "%s F", shortcut_mod());
-            const float icon_w = mac_keys() ? 11_dp + 2_dp : 0.f;
-            float kw = icon_w + text_w(c.body, kfs, k);
-            ImVec2 ka(sa.x + sw - kw - 18_dp, sa.y + 8_dp), kb(sa.x + sw - 7_dp, sa.y + bs - 8_dp);
-            if (ka.x > sa.x + 36_dp + text_w(c.body, c.fs, ui_text("ui.search_placeholder")) + 8_dp) {
-                dl->AddRectFilled(ka, kb, col(t.hover), 5_dp);
-                Box kbox = Box(ka, kb);
-                Box inner = Box::at(ImVec2(std::round(kbox.center().x - kw * 0.5f), ka.y), ImVec2(kw, kb.y - ka.y));
-                if (mac_keys()) icon_in(dl, inner.take_left(11_dp, 2_dp), 11_dp, col(t.muted), TS_ICON_COMMAND);
-                text_in(dl, c.body, kfs, inner, col(t.muted), k);
-            }
-        }
-        if (c.search[0]) {
-            ImVec2 xb(sa.x + sw - 29_dp, sa.y + 5_dp);
-            ImGui::SetCursorScreenPos(xb);
-            if (ImGui::InvisibleButton("##clear", ImVec2(24_dp, 24_dp))) c.search[0] = 0;
-            bool xh = ImGui::IsItemHovered();
-            if (xh) dl->AddRectFilled(xb, xb + ImVec2(24_dp, 24_dp), col(t.hover), 6_dp);
-            icon_centered(dl, xb + ImVec2(12_dp, 12_dp), 14_dp, col(xh ? t.text : t.faint), TS_ICON_X);
-        }
-    }
-    if (c.last_search != c.search) { c.last_search = c.search; c.search_sel = 0; }
-
-    dl->AddLine(ImVec2(a.x, a.y + h - 0.5f), ImVec2(a.x + w, a.y + h - 0.5f), col(t.border));
-}
+namespace ts {
 
 // ---------------------------------------------------------------------------------------------
 // Menu window
@@ -17091,2880 +23879,178 @@ void shell::render() {
 }
 
 } // namespace ts
-// ---- toolkit.cpp -------------------------------------------------------------------------------
-// Tessera's public UI toolkit: ts::style, ts::motion, ts::draw (and, further down, ts::ui).
-// These are the helpers the menu itself draws with; the private names in internal.h and the public
-// ones here share one implementation.
+// ---- shell/scope_menu.cpp ----------------------------------------------------------------------
+// Tessera scope menus: reset / copy / paste a card, subtab or tab.
 
 #include <algorithm>
-#include <cfloat>
-#include <cstdio>
-
-namespace ts {
-
-static ImDrawList* dl_or(ImDrawList* dl) { return dl ? dl : ImGui::GetWindowDrawList(); }
-
-// ---------------------------------------------------------------------------------------------
-// Host integration
-// ---------------------------------------------------------------------------------------------
-bool shell::needs_frame() {
-    Context& c = ctx();
-    if (c.first_frame || c.busy_frame >= c.render_frame) return true;   // something moved in the last frame
-    if (!c.toasts.empty() || c.capture_id || c.flash_t > 0.f) return true;
-    if (ImGui::GetIO().WantTextInput) return true;                      // the text cursor blinks
-    if (c.time - c.last_change < 0.6) return true;                       // per-machine values save after a short pause
-    if (c.open_t > 0.f) {                                                // animated colours in the menu (rainbow, pulse)
-        for (Setting& s : c.settings)
-            if (s.fx && color_fx(&s).mode != 0 && color_fx(&s).mode != 3) return true;
-    }
-    return false;
-}
-bool input::wants_mouse() {
-    Context& c = ctx();
-    if (ImGui::GetIO().WantCaptureMouse || c.toast_hovered || c.overlay_hovered || c.dragging) return true;
-    for (auto& kv : c.popups) if (kv.second.open) return true;   // a click outside an open popover only closes it
-    return false;
-}
-std::string input::key_name(const Keybind& k) {
-    char b[64];
-    key_label(k, b, sizeof b);
-    return b;
-}
-bool input::wants_keyboard() { return ImGui::GetIO().WantTextInput || ctx().capture_id != nullptr; }
-
-// ---------------------------------------------------------------------------------------------
-// style
-// ---------------------------------------------------------------------------------------------
-namespace style {
-const Colors& colors() { return ctx().theme; }
-ImVec4 accent(float along) { return detail::live_color(ctx().accent.setting(), along); }
-bool dark() { return raw(ctx().dark); }
-ImU32 col(const ImVec4& c, float alpha) { return ts::col(c, alpha); }
-ImU32 panel_col(const ImVec4& c, float alpha) { return ts::panel_col(c, alpha); }
-void push_fade(float f) { ts::push_fade(f); }
-void push_panel_fade(float f) { ts::push_panel_fade(f); }
-void pop_fade() { ts::pop_fade(); }
-
-float dp(float v) { return ts::dp(v); }
-float text_size(TextSize s) {
-    float fs = ctx().fs;
-    switch (s) {
-    case TextSize::Body: return fs;
-    case TextSize::Control: return fs - 0.5_dp;
-    case TextSize::Small: return fs - 1_dp;
-    case TextSize::Hint: return fs - 2_dp;
-    case TextSize::Tiny: return fs - 2.5_dp;
-    case TextSize::Title: return fs + 2_dp;
-    }
-    return fs;
-}
-float rounding(Shape s) {
-    switch (s) {
-    case Shape::Small: return 6_dp;
-    case Shape::Control: return 8_dp;
-    case Shape::Card: return 10_dp;
-    case Shape::Window: return 12_dp;
-    }
-    return 8_dp;
-}
-Metrics metrics() { return Metrics{30_dp, 32_dp, 44_dp, 34_dp, 6_dp, 14_dp}; }
-} // namespace style
-
-// ---------------------------------------------------------------------------------------------
-// motion
-// ---------------------------------------------------------------------------------------------
-namespace animation {
-float anim(ImGuiID id, float target, float speed) { return ts::anim(id, target, speed); }
-float anim(const void* key, float target, float speed) { return ts::anim(ImHashData(&key, sizeof key, 0x70A4u), target, speed); }
-float anim(const char* str_id, float target, float speed) { return ts::anim(str_id, target, speed); }
-float factor(float speed) { return anim_k(speed); }
-float ease_out(float t) { return ts::ease_out(t); }
-float distance(float px) { return motion_px(px); }
-bool reduced() { return reduced_motion(); }
-float dt() { return ctx().dt; }
-double time() { return ctx().time; }
-} // namespace animation
-
-// ---------------------------------------------------------------------------------------------
-// draw
-// ---------------------------------------------------------------------------------------------
-namespace draw {
-static ImVec4 text_color(const ImVec4& c) { return c.w < 0.f ? ctx().theme.text : c; }
-static ImFont* text_font(const TextOpts& o) { return font::get(o.weight); }
-static float text_px(const TextOpts& o) { return o.px > 0.f ? o.px : style::text_size(o.size); }
-
-void text_in(const Box& b, const char* s, const TextOpts& o) {
-    ts::text_in(dl_or(o.dl), text_font(o), text_px(o), b, col(text_color(o.color), o.alpha), s, (ts::Align)o.align);
-}
-void text(ImVec2 p, const char* s, const TextOpts& o, float wrap) {
-    ImFont* f = text_font(o);
-    float px = text_px(o);
-    if (o.align != Align::Left && wrap <= 0.f) {   // aligned about p.x: left edge, centre or right edge
-        float w = text_w(f, px, s);
-        p.x -= o.align == Align::Center ? w * 0.5f : w;
-    }
-    add_text(dl_or(o.dl), f, px, p, col(text_color(o.color), o.alpha), s, nullptr, wrap);
-}
-ImVec2 text_size(const char* s, const TextOpts& o, float wrap) {
-    return text_font(o)->CalcTextSizeA(text_px(o), FLT_MAX, wrap, s);
-}
-float cap_height(style::TextSize s, style::Weight w) { return ts::cap_height(font::get(w), style::text_size(s)); }
-
-void icon_at(ImVec2 center, const char* icon, const IconOpts& o) {
-    icon_centered(dl_or(o.dl), center, o.px > 0.f ? o.px : ctx().fs, col(text_color(o.color), o.alpha), icon);
-}
-void icon_in(const Box& b, const char* icon, const IconOpts& o) { icon_at(b.center(), icon, o); }
-
-void card(const Box& b, float alpha, float rounding, ImDrawList* dl) { draw_card(dl_or(dl), b.min, b.max, alpha, rounding < 0.f ? 10_dp : rounding); }
-void shadow(const Box& b, float rounding, float alpha, float spread, ImDrawList* dl) { draw_shadow(dl_or(dl), b.min, b.max, rounding, alpha, spread); }
-void field(const Box& b, float hover, float active, float rounding, ImDrawList* dl) { field_frame(dl_or(dl), b.min, b.max, hover, active, rounding); }
-float badge(ImVec2 lc, const char* text, float alpha, ImDrawList* dl) { return draw_badge(dl_or(dl), lc, text, alpha); }
-void gradient_rect(const Box& b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1, ImDrawList* dl) {
-    // the corner colours fade like col() would fade them
-    c0.w *= style_alpha_for(c0);
-    c1.w *= style_alpha_for(c1);
-    ts::gradient_rect(dl_or(dl), b.min, b.max, rounding, p0, p1, c0, c1);
-}
-void checker(const Box& b, float rounding, float cell, ImDrawList* dl) { ts::checker(dl_or(dl), b.min, b.max, rounding, cell); }
-void check_mark(ImVec2 a, float size, float t, ImVec4 color, float thickness, ImDrawList* dl) { draw_check(dl_or(dl), a, size, t, col(color), thickness); }
-void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl) { ts::arc(dl_or(dl), center, r, a0, a1, col(color), thickness); }
-} // namespace draw
-
-// ---------------------------------------------------------------------------------------------
-// ui: tooltips, popovers, menus
-// ---------------------------------------------------------------------------------------------
-namespace ui {
-static const Theme& T() { return ts::ctx().theme; }   // (not the shared spelling: the amalgamator dedupes that one at namespace scope)
-
-// "Label##id": the part shown
-static std::string shown_label(const char* label) {
-    const char* end = strstr(label, "##");
-    return end ? std::string(label, end) : std::string(label);
-}
-
-// A control drawn outside ts::render() (in a host window) gets Tessera's font and ImGui style
-// while it draws, so ImGui's own parts (text fields, popups) look the same as in the menu.
-struct Scope {
-    bool pushed = false;
-    Scope() {
-        Context& c = ctx();
-        if (c.in_render) return;
-        if (c.body) ImGui::PushFont(c.body, c.fs);
-        push_style();
-        c.in_render = pushed = true;
-    }
-    ~Scope() {
-        if (!pushed) return;
-        Context& c = ctx();
-        pop_style();
-        if (c.body) ImGui::PopFont();
-        c.in_render = false;
-    }
-    Scope(const Scope&) = delete;
-    Scope& operator=(const Scope&) = delete;
-};
-
-static ControlState& state(ImGuiID id) { return ctx().control_states[id]; }
-
-// A labelled control spans the content region; a bare one has its natural width (or ImGui's item
-// width). SetNextItemWidth() wins over both.
-static float row_width(bool labelled, float natural) {
-    ImGuiContext& g = *GImGui;
-    if (g.NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) return std::max(1.f, ImGui::CalcItemWidth());
-    if (labelled) return std::max(1.f, ImGui::GetContentRegionAvail().x);
-    return natural > 0.f ? natural : std::max(1.f, ImGui::CalcItemWidth());
-}
-
-// Runs a control's body inside its id scope and one item group.
-template <class F> static bool control(const char* label, F&& body) {
-    Scope scope;
-    std::string shown = shown_label(label);
-    RowSpec r;
-    r.label = shown.c_str();
-    ImGui::PushID(label);
-    ImGui::BeginGroup();
-    bool changed = body(r, !shown.empty());
-    ImGui::EndGroup();
-    ImGui::PopID();
-    return changed;
-}
-
-bool button(const char* label, const ButtonOpts& o) {
-    Scope scope;
-    Context& c = ctx();
-    std::string shown = shown_label(label);
-    bool has_icon = o.icon && *o.icon, has_text = !shown.empty();
-    float h = o.size.y > 0.f ? dp(o.size.y) : 32_dp;
-    float natural = has_text ? (has_icon ? 16_dp + 7_dp : 0.f) + text_w(c.body, c.fs - 0.5_dp, shown.c_str()) + 28_dp : h;
-    float w = o.size.x > 0.f ? dp(o.size.x) : o.size.x < 0.f ? ImGui::GetContentRegionAvail().x : std::ceil(natural);
-    return small_button(label, o.icon, shown.c_str(), ImVec2(std::max(1.f, w), h), o.primary, o.danger);
-}
-
-bool icon_button(const char* id, const char* icon, const IconButtonOpts& o) {
-    Scope scope;
-    const Theme& t = ctx().theme;
-    float s = o.size > 0.f ? dp(o.size) : 32_dp;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    bool clicked = ImGui::InvisibleButton(id, ImVec2(s, s));
-    ImGuiID iid = ImGui::GetItemID();   // keyed by this button, so neighbours don't share a hover
-    bool hov = ImGui::IsItemHovered();
-    float hv = anim(ImHashStr("h", 0, iid), hov ? 1.f : 0.f, 18.f);
-    float pr = anim(ImHashStr("p", 0, iid), ImGui::IsItemActive() ? 1.f : 0.f, 30.f);
-    float lit = anim(ImHashStr("l", 0, iid), o.lit ? 1.f : 0.f, 16.f);
-    ImVec2 in(pr, pr);
-    float rounding = o.round ? s * 0.5f : 9_dp;
-    ImVec4 base = o.flat ? with_alpha(t.hover, t.hover.w * hv) : mix(t.raised, t.hover, hv);
-    ImVec4 bg = mix(base, with_alpha(t.accent, 0.16f + 0.08f * hv), lit);
-    if (bg.w > 0.f) dl->AddRectFilled(p + in, p + ImVec2(s, s) - in, col(bg), rounding);
-    icon_centered(dl, p + ImVec2(s * 0.5f, s * 0.5f), std::round(s * 0.5f), col(mix(mix(t.muted, t.text, hv), t.accent_text, lit)), icon);
-    if (o.tooltip) tip(hov, (const void*)(uintptr_t)iid, o.tooltip);
-    return clicked;
-}
-
-bool toggle(const char* label, bool* v) {
-    return control(label, [&](RowSpec& r, bool labelled) { return toggle_core(r, v, row_width(labelled, 36_dp), false); });
-}
-bool checkbox(const char* label, bool* v) {
-    return control(label, [&](RowSpec& r, bool labelled) { return toggle_core(r, v, row_width(labelled, 18_dp), true); });
-}
-bool slider(const char* label, float* v, float min, float max, const char* fmt) {
-    return control(label, [&](RowSpec& r, bool labelled) {
-        return slider_core(r, SliderFloat, v, min, max, fmt, state(ImGui::GetID("##st")), row_width(labelled, 0.f), !labelled);
-    });
-}
-bool slider(const char* label, int* v, int min, int max, const char* fmt) {
-    return control(label, [&](RowSpec& r, bool labelled) {
-        return slider_core(r, SliderInt, v, (float)min, (float)max, fmt, state(ImGui::GetID("##st")), row_width(labelled, 0.f), !labelled);
-    });
-}
-bool range(const char* label, ImVec2* lo_hi, float min, float max, const char* fmt) {
-    return control(label, [&](RowSpec& r, bool labelled) {
-        return slider_core(r, SliderRange, lo_hi, min, max, fmt, state(ImGui::GetID("##st")), row_width(labelled, 0.f), !labelled);
-    });
-}
-bool segmented(const char* label, int* sel, const std::vector<std::string>& options) {
-    return control(label, [&](RowSpec& r, bool labelled) { return segmented_core(r, sel, options, row_width(labelled, 0.f)); });
-}
-bool segmented(const char* label, int* sel, std::initializer_list<const char*> options) {
-    std::vector<std::string> o(options.begin(), options.end());
-    return segmented(label, sel, o);
-}
-bool combo(const char* label, int* sel, const std::vector<std::string>& options) {
-    return control(label, [&](RowSpec& r, bool labelled) { return combo_core(r, sel, nullptr, options, row_width(labelled, 0.f), !labelled); });
-}
-bool multi(const char* label, uint64_t* mask, const std::vector<std::string>& options) {
-    return control(label, [&](RowSpec& r, bool labelled) { return combo_core(r, nullptr, mask, options, row_width(labelled, 0.f), !labelled); });
-}
-bool input(const char* label, std::string* text, const char* hint) {
-    return control(label, [&](RowSpec& r, bool labelled) { return input_core(r, text, hint, row_width(labelled, 0.f)); });
-}
-bool color(const char* label, ImVec4* c, bool alpha) {
-    return control(label, [&](RowSpec& r, bool labelled) {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        float w = row_width(labelled, 38_dp);
-        if (labelled) {
-            ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - 48_dp), 32_dp));
-            row_label(dl, r, p, 32_dp, ImGui::IsItemHovered() ? 1.f : 0.f, w - 48_dp);
-        }
-        ColorEdit e;
-        e.v = c;
-        e.c2_default = e.show0 = e.show1 = *c;
-        e.alpha = alpha;
-        int changed = color_button_core(e, state(ImGui::GetID("##st")), "##color", ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp));
-        ImGui::SetCursorScreenPos(p);
-        ImGui::Dummy(ImVec2(w, 32_dp));
-        return (changed & ColorEdit::Value) != 0;
-    });
-}
-bool keybind(const char* label, Keybind* k) {
-    return control(label, [&](RowSpec& r, bool labelled) {
-        const void* id = (const void*)(uintptr_t)ImGui::GetID("##key");
-        return key_row_core(r, k, id, row_width(labelled, 110_dp));
-    });
-}
-void badge(const char* text) {
-    Scope scope;
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    const float h = 16_dp;
-    float w = draw_badge(ImGui::GetWindowDrawList(), ImVec2(p.x, p.y + h * 0.5f), text);
-    ImGui::Dummy(ImVec2(w, h));
-}
-
-void tooltip(const char* text) {
-    if (!ImGui::IsItemHovered()) return;
-    ImGuiID id = ImGui::GetItemID();
-    if (!id) id = ImHashData(&GImGui->LastItemData.Rect, sizeof(ImRect), 0x7177u);   // text and other id-less items
-    tip(true, (const void*)(uintptr_t)id, text);
-}
-void tooltip(bool hovered, const void* key, const char* text) { tip(hovered, key, text); }
-
-static bool unset(const Box& b) { return b.min.x == 0.f && b.min.y == 0.f && b.max.x == 0.f && b.max.y == 0.f; }
-
-void open_popover(const char* id) { popup_open(id, true); }
-void toggle_popover(const char* id) { popup_toggle(id); }
-void close_popover(const char* id) {
-    if (!id) { popup_close_current(); return; }
-    auto& p = ctx().popups;
-    auto it = p.find(ImGui::GetID(id));
-    if (it != p.end()) it->second.open = false;
-}
-bool popover_open(const char* id) { return popup_is_open(id); }
-
-bool begin_popover(const char* id, const PopoverOpts& o) {
-    Context& c = ctx();
-    ImGuiID gid = ImGui::GetID(id);
-    auto found = c.popups.find(gid);
-    if (found == c.popups.end()) return false;
-    PopupState& st = found->second;
-    if (st.scale != c.scale) { st.measured = false; st.scale = c.scale; }
-    // the first time it opens its size is unknown: one invisible frame measures the content, so
-    // it never shows at a guessed size or on the wrong side
-    bool measuring = st.open && !st.measured;
-    if (measuring) keep_animating();
-    if (!measuring) {
-        ease_toward(st.t, st.open ? 1.f : 0.f, anim_k(22.f));
-        if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
-    }
-    const float pad = dp(o.padding), gap = dp(o.gap), margin = 4_dp, slide = 8_dp;
-    float w = std::round(o.width > 0.f ? dp(o.width) : (measuring ? 480_dp : std::max(st.fit_w, 1.f)));
-    float h = measuring ? 120_dp : std::max(st.h, 1.f);
-    Box a = unset(o.anchor) ? st.anchor : o.anchor;
-    ImVec2 disp = ImGui::GetIO().DisplaySize;
-
-    // the side: the one asked for, or the opposite one when it has no room there and more room
-    auto room = [&](Side s) {
-        switch (s) {
-        case Side::Below: return disp.y - margin - (a.max.y + gap);
-        case Side::Above: return a.min.y - gap - margin;
-        case Side::Right: return disp.x - margin - (a.max.x + gap);
-        case Side::Left: return a.min.x - gap - margin;
-        }
-        return 0.f;
-    };
-    auto opposite = [](Side s) { return s == Side::Below ? Side::Above : s == Side::Above ? Side::Below : s == Side::Right ? Side::Left : Side::Right; };
-    Side side = o.side;
-    bool vertical = side == Side::Below || side == Side::Above;
-    if (room(side) < (vertical ? h : w) && room(opposite(side)) > room(side)) side = opposite(side);
-
-    ImVec2 pos, from;
-    switch (side) {
-    case Side::Below: pos.y = a.max.y + gap; from = ImVec2(0.f, -slide); break;
-    case Side::Above: pos.y = a.min.y - gap - h; from = ImVec2(0.f, slide); break;
-    case Side::Right: pos.x = a.max.x + gap; from = ImVec2(-slide, 0.f); break;
-    case Side::Left: pos.x = a.min.x - gap - w; from = ImVec2(slide, 0.f); break;
-    }
-    // along the anchor: aligned as asked, mirrored when that leaves the screen, then kept on it
-    auto cross = [&](float lo, float len, float size, float limit) {
-        float v = lo + (len - size) * o.align;
-        if (v < margin || v + size > limit - margin) {
-            float m = lo + (len - size) * (1.f - o.align);
-            if (m >= margin && m + size <= limit - margin) v = m;
-        }
-        return clampf(v, margin, std::max(margin, limit - margin - size));
-    };
-    if (vertical) {
-        pos.x = cross(a.min.x, a.w(), w, disp.x);
-        pos.y = clampf(pos.y, margin, std::max(margin, disp.y - margin - h));
-    } else {
-        pos.y = cross(a.min.y, a.h(), h, disp.y);
-        pos.x = clampf(pos.x, margin, std::max(margin, disp.x - margin - w));
-    }
-    if (!c.in_render && !st.style_pushed) {   // in a host window: Tessera's font and style for the content
-        if (c.body) ImGui::PushFont(c.body, c.fs);
-        push_style();
-        st.style_pushed = true;
-    }
-    return popup_window(gid, st, pos, ImVec2(w, h), pad, from, measuring);
-}
-void end_popover() { end_popup_anim(); }
-
-void open_context_menu(const char* id) { popup_open(id, false); }
-bool begin_context_menu(const char* id, float width) {
-    PopoverOpts o;
-    o.width = width;
-    o.gap = 2.f;
-    return begin_popover(id, o);
-}
-void end_context_menu() { end_popup_anim(); }
-
-// menu rows span the popover: they keep out of its width measurement and report what they need
-static void report_width(float natural) {
-    Context& c = ctx();
-    if (c.current_popup) { PopupState& st = c.popups[c.current_popup]; st.report_w = std::max(st.report_w, natural); }
-}
-
-void menu_header(const char* title, const char* hint) {
-    Context& c = ctx();
-    ImGuiWindow* win = ImGui::GetCurrentWindow();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x;
-    const float h = 30_dp;
-    bool has_hint = hint && *hint;
-    float hint_w = has_hint ? text_w(c.body, c.fs - 2_dp, hint) : 0.f;
-    report_width(std::ceil(12_dp + text_w(c.bold, c.fs - 0.5_dp, title) + (has_hint ? 16_dp + hint_w : 0.f) + 12_dp));
-    float max_x = win->DC.CursorMaxPos.x;
-    ImGui::Dummy(ImVec2(w, h));
-    win->DC.CursorMaxPos.x = max_x;
-    Box r(ImVec2(p.x + 12_dp, p.y), ImVec2(p.x + w - 12_dp, p.y + h));
-    if (has_hint) text_in(dl, c.body, c.fs - 2_dp, r.take_right(hint_w, 8_dp), col(T().faint), hint, AlignRight);
-    text_in(dl, c.bold, c.fs - 0.5_dp, r, col(T().text), title);
-    menu_separator();
-}
-
-bool menu_item(const char* label, const MenuItemOpts& o) {
-    Context& c = ctx();
-    bool reserve = o.checked;
-    if (c.current_popup) {   // one row checked: every row keeps room for the mark, so hints line up
-        PopupState& st = c.popups[c.current_popup];
-        if (o.checked) st.checks_next = true;
-        reserve = reserve || st.checks;
-    }
-    std::string shown = shown_label(label);
-    bool clicked = menu_item_ex(label, o.icon, shown.c_str(), o.hint, o.enabled, ImGui::GetContentRegionAvail().x, o.checked, o.danger, reserve);
-    if (clicked && !o.keep_open) popup_close_current();
-    return clicked;
-}
-
-void menu_separator() {
-    ImGuiWindow* win = ImGui::GetCurrentWindow();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x;
-    float max_x = win->DC.CursorMaxPos.x;
-    ImGui::Dummy(ImVec2(w, 7_dp));
-    win->DC.CursorMaxPos.x = max_x;
-    float y = std::floor(p.y + 3_dp) + 0.5f;
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + 6_dp, y), ImVec2(p.x + w - 6_dp, y), col(T().border));
-}
-} // namespace ui
-
-} // namespace ts
-// ---- widgets.cpp -------------------------------------------------------------------------------
-// Tessera widgets. Each item reserves exactly item_height() and draws itself with ImDrawList.
-
-#include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <cstdio>
 #include <cstdlib>
 
 namespace ts {
 
-#define K_ROW (30_dp)      // toggles, checkboxes
-#define K_FIELD (32_dp)    // combos, colours, keybinds, inputs
-#define K_SLIDER (44_dp)
-
 // ---------------------------------------------------------------------------------------------
-// Helpers
+// Scope menus: reset / copy / paste a whole card, subtab or tab
 // ---------------------------------------------------------------------------------------------
-static const Theme& T() { return ctx().theme; }
-
-static bool is_enabled(Item& it) { return !it.enabled || it.enabled(); }
-bool item_visible(Item& it) { return !it.visible || it.visible(); }
-
-static float badge_w(Item& it) { return it.badge.empty() ? 0.f : std::round(text_w(ctx().bold, ctx().fs - 4_dp, it.badge.c_str()) + 10_dp) + 6_dp; }
-static bool has_binds(Item& it) {
-    return (it.s && it.s->vb && !it.s->vbinds.empty()) || (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None);
+static void group_settings(Group* g, std::vector<Setting*>& out) {
+    auto add = [&](Setting* s) { if (s) { out.push_back(s); if (s->fx) out.push_back(s->fx); if (s->vb) out.push_back(s->vb); } };
+    for (auto& it : g->items_) { add(it->s); add(it->color); add(it->bind); }
 }
-static bool binds_lit(Item& it) {
-    if (it.s && it.s->overridden) return true;
-    if (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None && ((Keybind*)it.bind->ptr())->mode != BindMode::Always) return detail::key_active(it.bind);
-    return false;
-}
-
-// A built-in item's row: its label, tooltip and decorations.
-static RowSpec item_row(Item& it) {
-    RowSpec r;
-    r.label = it.label.c_str();
-    r.tooltip = it.tooltip.c_str();
-    r.key = &it;
-    r.item = &it;
-    r.lit = it.s && it.s->overridden;
-    return r;
-}
-static bool has_label(const RowSpec& r) { return r.label && *r.label; }
-static bool has_tip(const RowSpec& r) { return r.tooltip && *r.tooltip; }
-
-// width of everything after the label text: info icon, binds icon, badge
-static float label_tail(const RowSpec& r) {
-    return (has_tip(r) ? 18_dp : 0.f) + (r.item && has_binds(*r.item) ? 18_dp : 0.f) + (r.item ? badge_w(*r.item) : 0.f);
-}
-static float label_tail(Item& it) { return label_tail(item_row(it)); }
-
-// Label on the left of a row; max_w clips long labels before they reach the control.
-void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover, float max_w) {
-    Context& c = ctx();
-    const char* label = r.label ? r.label : "";
-    float lw = text_w(c.body, c.fs, label);
-    float shown_w = std::max(0.f, std::min(lw, max_w - label_tail(r)));
-    Box lb = Box::at(p, ImVec2(shown_w, h));
-    if (r.item) highlight_matches(dl, c.body, c.fs, lb, label);   // the menu's search
-    text_in(dl, c.body, c.fs, lb, col(mix(mix(T().text, T().muted, 0.12f), T().text, hover)), label);
-    float x = lb.max.x, cy = lb.center().y;
-    if (has_tip(r)) {
-        // the info icon explains itself on hover, whatever part of the row normally shows the tooltip
-        ImVec2 ic(x + 12_dp, cy);
-        bool ih = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ic - ImVec2(9_dp, 9_dp), ic + ImVec2(9_dp, 9_dp));
-        bool row_disabled = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;   // its "why" tooltip wins
-        if (ih && !row_disabled) tip(true, r.key, r.tooltip);
-        icon_centered(dl, ic, c.fs - 1.5_dp, col(mix(T().faint, T().muted, ih ? 1.f : hover)), TS_ICON_INFO);
-        x += 18_dp;
-    }
-    if (r.item && has_binds(*r.item)) {   // this setting has value binds; lit while one is holding a value
-        Item& it = *r.item;
-        float on = anim(it.uid ^ 0xB1Du, binds_lit(it) ? 1.f : 0.f, 18.f);
-        icon_centered(dl, ImVec2(x + 12_dp, cy), c.fs - 2_dp, col(mix(T().faint, T().accent_text, on)), TS_ICON_KEYBOARD);
-        x += 18_dp;
-    }
-    if (r.item && !r.item->badge.empty()) draw_badge(dl, ImVec2(x + 6_dp, cy), r.item->badge.c_str());
-}
-void label_text(ImDrawList* dl, Item& it, ImVec2 p, float h, float hover, float max_w) { row_label(dl, item_row(it), p, h, hover, max_w); }
-
-static void row_tip(const RowSpec& r, bool hovered) { if (has_tip(r)) tip(hovered, r.key, r.tooltip); }
-static void tooltip_for(Item& it, bool hovered) { tip(hovered, &it, it.tooltip.c_str()); }
-
-static int fmt_decimals(const std::string& fmt) {
-    size_t p = fmt.find('.');
-    if (p == std::string::npos || p + 1 >= fmt.size()) return -1;
-    return std::isdigit((unsigned char)fmt[p + 1]) ? fmt[p + 1] - '0' : -1;
-}
-
-// Round to the precision the user can see, so configs stay small and values look like what's shown.
-static float quantize(float v, const std::string& fmt) {
-    int d = fmt_decimals(fmt);
-    if (d < 0) return v;
-    float m = std::pow(10.f, (float)d);
-    return std::round(v * m) / m;
-}
-
-void field_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover, float active, float rounding) {
-    if (rounding < 0.f) rounding = 8_dp;
-    dl->AddRectFilled(a, b, col(mix(T().raised, T().hover, hover * 0.6f)), rounding);
-    dl->AddRect(a, b, col(mix(T().border, T().accent, active * 0.85f)), rounding);
-}
-
-// A colour swatch showing what the colour does: animated colours animate, gradients show both stops.
-static void swatch(ImDrawList* dl, ImVec2 a, ImVec2 b, ImVec4 c0, ImVec4 c1, bool gradient, float rounding, float hover) {
-    if (c0.w < 0.999f || c1.w < 0.999f) checker(dl, a, b, rounding, 6_dp);
-    if (gradient) gradient_rect(dl, a, b, rounding, a, ImVec2(b.x, a.y), with_alpha(c0, c0.w * style_alpha_for(c0)), with_alpha(c1, c1.w * style_alpha_for(c1)));
-    else dl->AddRectFilled(a, b, col(c0), rounding);
-    dl->AddRect(a, b, col(mix(T().border, T().text, hover * 0.35f)), rounding);
-}
-
-// Popups. ImGui's own popups close instantly, so these are plain windows kept on top with their
-// own open state: they fade and slide in *and* out, close on an outside click or Esc, and the
-// control that opened one toggles it (clicking a swatch again closes its picker).
-// The window is exactly the card; its shadow is drawn outside the window bounds, so no invisible
-// margin can cover (and steal clicks from) the control that opened it.
-// Height comes from the previous frame's measured content, so the window never needs ImGui's
-// hidden first auto-fit frame (which made opening feel a frame late).
-
-// Popups opened from inside another popup (a combo in a popover) keep their parents open: this
-// walks the chain from the popup being drawn.
-static bool in_current_chain(ImGuiID gid) {
-    Context& c = ctx();
-    ImGuiID at = c.current_popup;
-    for (int depth = 0; at && depth < 16; depth++) {
-        if (at == gid) return true;
-        auto it = c.popups.find(at);
-        at = it == c.popups.end() ? 0 : it->second.parent;
-    }
-    return false;
-}
-
-static bool is_descendant(ImGuiID child, ImGuiID ancestor) {
-    Context& c = ctx();
-    for (int depth = 0; child && depth < 16; depth++) {
-        auto it = c.popups.find(child);
-        if (it == c.popups.end()) return false;
-        child = it->second.parent;
-        if (child == ancestor) return true;
-    }
-    return false;
-}
-
-void popup_open(const char* id, bool from_item) {
-    Context& c = ctx();
-    auto& g_popups = c.popups;
-    ImGuiID gid = ImGui::GetID(id);
-    for (auto& kv : g_popups) if (kv.first != gid && !in_current_chain(kv.first)) kv.second.open = false;   // one at a time
-    PopupState& st = g_popups[gid];
-    st.open = true;
-    st.opened_frame = ImGui::GetFrameCount();
-    st.opener_min = from_item ? ImGui::GetItemRectMin() : ImVec2(0, 0);
-    st.opener_max = from_item ? ImGui::GetItemRectMax() : ImVec2(0, 0);
-    ImVec2 m = ImGui::GetIO().MousePos;
-    st.anchor = from_item ? Box(st.opener_min, st.opener_max) : Box(m, m);
-    st.parent = c.current_popup;
-}
-bool popup_is_open(const char* id) { auto& g_popups = ctx().popups; auto it = g_popups.find(ImGui::GetID(id)); return it != g_popups.end() && it->second.open; }
-void popup_toggle(const char* id) {
-    if (popup_is_open(id)) ctx().popups[ImGui::GetID(id)].open = false;
-    else popup_open(id, true);
-}
-void popup_close_current() { Context& c = ctx(); if (c.current_popup) c.popups[c.current_popup].open = false; }
-void popups_close_all() { for (auto& kv : ctx().popups) kv.second.open = false; }
-bool popups_visible() { for (auto& kv : ctx().popups) if (kv.second.open || kv.second.t > 0.f) return true; return false; }
-
-// The window shared by every popup: fades and slides in from `slide` (an offset, eased away),
-// stays on top, and closes on a press outside it (and outside its opener and the popups opened
-// from it) or Esc. measuring: drawn invisibly, without input, to measure its content once.
-bool popup_window(ImGuiID gid, PopupState& st, ImVec2 pos, ImVec2 size, float pad, ImVec2 slide, bool measuring) {
-    Context& c = ctx();
-    float e = measuring ? 0.f : ease_out(st.t);
-    char name[32];
-    snprintf(name, sizeof name, "##tspop%08X", gid);
-    float travel = motion_px(1.f - e);
-    ImGui::SetNextWindowPos(ImVec2(std::round(pos.x + slide.x * travel), std::round(pos.y + slide.y * travel)));
-    ImGui::SetNextWindowSize(size);
-    push_panel_fade(measuring ? 0.0004f : e);   // a hair above 0: ImGui skips windows at alpha 0
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2_dp));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                             ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoScrollWithMouse;
-    if (!st.open || measuring) flags |= ImGuiWindowFlags_NoInputs;
-    ImGui::Begin(name, nullptr, flags);
-    ImGui::PopStyleColor();
-    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-    st.prev_current = c.current_popup;
-    c.current_popup = gid;
-    ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-    st.rect = Box(wp, wp + ws);
-
-    // close on a press outside the popup (and outside its opener, which toggles it itself), or Esc
-    if (st.open && !measuring && ImGui::GetFrameCount() != st.opened_frame) {
-        ImVec2 m = ImGui::GetIO().MousePos;
-        bool pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right);
-        bool inside = ImGui::IsMouseHoveringRect(wp, wp + ws, false);
-        for (auto& kv : c.popups)   // a popup opened from this one counts as inside
-            if (!inside && kv.first != gid && (kv.second.open || kv.second.t > 0.f) && kv.second.rect.contains(m) && is_descendant(kv.first, gid)) inside = true;
-        bool on_opener = st.opener_max.x > st.opener_min.x && ImGui::IsMouseHoveringRect(st.opener_min, st.opener_max, false);
-        bool capturing = c.capture_id != nullptr;
-        if ((pressed && !inside && !on_opener && !capturing) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !capturing)) st.open = false;
-    }
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->PushClipRectFullScreen();   // the shadow lives outside the window
-    draw_shadow(dl, wp, wp + ws, 10_dp, 0.9f, 0.45f);
-    dl->PopClipRect();
-    dl->AddRectFilled(wp, wp + ws, panel_col(mix(T().surface, T().raised, raw(c.dark) ? 0.5f : 0.f)), 10_dp);
-    dl->AddRect(wp, wp + ws, panel_col(T().border), 10_dp);
-    return true;
-}
-
-bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float est_h) {
-    Context& c = ctx();
-    ImGuiID gid = ImGui::GetID(id);
-    auto found = c.popups.find(gid);
-    if (found == c.popups.end()) return false;
-    PopupState& st = found->second;
-    ease_toward(st.t, st.open ? 1.f : 0.f, anim_k(22.f));
-    if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
-    if (st.h <= 0.f || st.scale != c.scale) { st.h = est_h > 0.f ? est_h + pad * 2.f : 120_dp; st.scale = c.scale; }
-    ImVec2 disp = ImGui::GetIO().DisplaySize;
-    pos.x = clampf(pos.x, 4_dp, std::max(4_dp, disp.x - width - 4_dp));
-    return popup_window(gid, st, pos, ImVec2(width, st.h), pad, ImVec2(0.f, -8_dp), false);
-}
-
-void end_popup_anim() {
-    // measure content for next frame's height (and width, for popovers that fit their content)
-    Context& c = ctx();
-    bool restyle = false;
-    if (c.current_popup) {
-        PopupState& st = c.popups[c.current_popup];
-        float h = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y;
-        st.h = std::round(h);
-        ImGuiWindow* w = ImGui::GetCurrentWindow();
-        float pad = ImGui::GetStyle().WindowPadding.x;
-        st.fit_w = std::round(std::max(st.report_w + pad * 2.f, w->DC.CursorMaxPos.x - w->Pos.x + pad));
-        st.report_w = 0.f;
-        st.checks = st.checks_next;
-        st.checks_next = false;
-        st.measured = true;
-        restyle = st.style_pushed;
-        st.style_pushed = false;
-        c.current_popup = st.prev_current;
-    }
-    ImGui::End();
-    ImGui::PopStyleVar(3);
-    pop_fade();
-    if (restyle) {   // a popover drawn outside ts::render() pushed Tessera's style and font
-        pop_style();
-        if (c.body) ImGui::PopFont();
-    }
-}
-
-bool small_button(const char* id, const char* icon, const char* label, ImVec2 size, bool primary, bool danger) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 a = ImGui::GetCursorScreenPos();
-    bool clicked = ImGui::InvisibleButton(id, size);
-    ImGuiID item = ImGui::GetItemID();   // keyed by this button, so neighbours don't share a hover
-    float h = anim(ImHashStr("h", 0, item), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
-    bool held = ImGui::IsItemActive();
-    float press = anim(ImHashStr("p", 0, item), held ? 1.f : 0.f, 30.f);
-    ImVec2 inset(press * 1_dp, press * 1_dp);
-    ImVec2 b = a + size;
-    ImVec4 fg;
-    if (danger) {
-        dl->AddRectFilled(a + inset, b - inset, col(with_alpha(T().danger, 0.14f + 0.10f * h)), 8_dp);
-        dl->AddRect(a + inset, b - inset, col(with_alpha(T().danger, 0.45f)), 8_dp);
-        fg = T().danger;
-    } else if (primary) {
-        dl->AddRectFilled(a + inset, b - inset, col(mix(T().accent, ImVec4(1, 1, 1, 1), h * 0.12f)), 8_dp);
-        fg = T().on_accent;
-    } else {
-        field_frame(dl, a + inset, b - inset, h, 0.f);
-        fg = mix(T().muted, T().text, 0.55f + 0.45f * h);
-    }
-    // icon + label centred as one group
-    bool has_icon = icon && *icon, has_label = label && *label;
-    float iw = has_icon ? 16_dp : 0.f, gap = has_icon && has_label ? 7_dp : 0.f;
-    float lw = has_label ? text_w(c.body, c.fs - 0.5_dp, label) : 0.f;
-    float gw = std::min(iw + gap + lw, size.x - 12_dp);
-    Box group = Box::at(ImVec2(std::round(a.x + (size.x - gw) * 0.5f), a.y), ImVec2(gw, size.y));
-    if (has_icon) icon_in(dl, group.take_left(iw, gap), 15_dp, col(fg), icon);
-    if (has_label) text_in(dl, c.body, c.fs - 0.5_dp, group, col(fg), label);
-    return clicked;
-}
-
-// A menu row: optional icon, label, a hint on the right and an optional check mark. Rows span the
-// popup, so they keep out of its content measurement and report their natural width instead.
-bool menu_item_ex(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float rw, bool checked, bool danger, bool reserve_check) {
-    Context& c = ctx();
-    ImGuiWindow* win = ImGui::GetCurrentWindow();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 ra = ImGui::GetCursorScreenPos();
-    const float rh = 30_dp;
-    bool has_icon = icon && *icon, has_hint = hint && *hint;
-    float lead = has_icon ? 32_dp : 12_dp, tail = reserve_check ? 30_dp : 10_dp;
-    float hint_w = has_hint ? text_w(c.body, c.fs - 2_dp, hint) + 8_dp : 0.f;
-    float natural = std::ceil(lead + text_w(c.body, c.fs - 0.5_dp, label) + 16_dp + hint_w + tail);
-    if (c.current_popup) { PopupState& st = c.popups[c.current_popup]; st.report_w = std::max(st.report_w, natural); }
-    float max_x = win->DC.CursorMaxPos.x;
-    if (!enabled) ImGui::BeginDisabled();
-    bool clicked = ImGui::InvisibleButton(id, ImVec2(rw, rh));
-    // keyed by this row's button: the rows of one popup share an ID scope, so GetID("h") gave
-    // them all one animation and hovering any row lit up every row
-    float hv = anim(ImHashStr("h", 0, ImGui::GetItemID()), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
-    if (!enabled) ImGui::EndDisabled();
-    win->DC.CursorMaxPos.x = max_x;
-    if (hv > 0.f) dl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(danger ? with_alpha(T().danger, 0.12f) : T().hover, danger ? hv : hv * 0.7f), 6_dp);
-    ImVec4 fg = !enabled ? T().faint : danger ? T().danger : mix(mix(T().muted, T().text, 0.7f), T().text, hv);
-    if (checked && !danger && enabled) fg = T().accent_text;
-    if (has_icon) icon_centered(dl, ra + ImVec2(16_dp, rh * 0.5f), 14_dp, col(fg), icon);
-    Box rb(ra + ImVec2(lead, 0.f), ra + ImVec2(rw - 10_dp, rh));
-    if (reserve_check) {
-        Box ck = rb.take_right(20_dp, 6_dp);
-        if (checked) draw_check(dl, ImVec2(ck.min.x + 2_dp, ra.y + 7_dp), 16_dp, 1.f, col(T().accent_text), 1.75f);
-    }
-    if (has_hint) text_in(dl, c.body, c.fs - 2_dp, rb.take_right(hint_w - 8_dp, 8_dp), col(T().faint), hint, AlignRight);
-    text_in(dl, c.body, c.fs - 0.5_dp, rb, col(fg), label);
-    return clicked && enabled;
-}
-
-bool menu_row(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float rw) {
-    return menu_item_ex(id, icon, label, hint, enabled, rw, false, false, false);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Keybinds
-// ---------------------------------------------------------------------------------------------
-void key_label(const Keybind& k, char* buf, size_t n) {
-    if (k.key == ImGuiKey_None && !k.mods) { snprintf(buf, n, "%s", k.mode == BindMode::Always ? ui_text("ui.key_always") : ui_text("ui.key_none")); return; }
-    const char* name = k.key == ImGuiKey_None ? "" : ImGui::GetKeyName(k.key);   // no key: just the modifiers ("Ctrl+")
-    struct { ImGuiKey key; const char* label; } pretty[] = {
-        {ImGuiKey_MouseLeft, "M1"}, {ImGuiKey_MouseRight, "M2"}, {ImGuiKey_MouseMiddle, "M3"}, {ImGuiKey_MouseX1, "M4"},
-        {ImGuiKey_MouseX2, "M5"}, {ImGuiKey_LeftShift, "LShift"}, {ImGuiKey_RightShift, "RShift"}, {ImGuiKey_LeftCtrl, "LCtrl"},
-        {ImGuiKey_RightCtrl, "RCtrl"}, {ImGuiKey_LeftAlt, "LAlt"}, {ImGuiKey_RightAlt, "RAlt"}, {ImGuiKey_LeftSuper, "LCmd"},
-        {ImGuiKey_RightSuper, "RCmd"}, {ImGuiKey_Escape, "Esc"}, {ImGuiKey_GraveAccent, "`"}, {ImGuiKey_CapsLock, "Caps"},
-    };
-    for (auto& p : pretty) if (p.key == k.key) name = p.label;
-    // ImGui maps Cmd to ImGuiMod_Ctrl on macOS (and the Ctrl key to ImGuiMod_Super), so name them as pressed
-    bool mac = mac_keys();
-    char ctrl[24];
-    snprintf(ctrl, sizeof ctrl, "%s+", shortcut_mod());
-    const char* super = mac ? "Ctrl+" : "Win+";
-    snprintf(buf, n, "%s%s%s%s%s", (k.mods & ImGuiMod_Ctrl) ? ctrl : "", (k.mods & ImGuiMod_Super) ? super : "", (k.mods & ImGuiMod_Shift) ? "Shift+" : "",
-             (k.mods & ImGuiMod_Alt) ? (mac ? "Opt+" : "Alt+") : "", name);
-}
-
-static bool mods_held(int mods) { return (ImGui::GetIO().KeyMods & mods) == mods; }
-bool key_down(const Keybind& k) { return k.key != ImGuiKey_None && ImGui::IsKeyDown(k.key) && mods_held(k.mods); }
-bool key_pressed_kb(const Keybind& k) { return k.key != ImGuiKey_None && ImGui::IsKeyPressed(k.key, false) && mods_held(k.mods); }
-
-void process_keybinds() {
-    Context& c = ctx();
-    // a capture ends when its chip is no longer drawn (popup closed, page changed, menu hidden)
-    // (a chip in the menu: also when the menu closes; ts::ui::keybind chips live in host windows)
-    if (c.capture_id && ((!c.open && c.capture_in_menu) || c.capture_seen < ImGui::GetFrameCount() - 1)) { c.capture_id = nullptr; c.capture_mod = ImGuiKey_None; }
-    bool typing = ImGui::GetIO().WantTextInput;
-    for (Setting& s : c.settings) {
-        if (s.kind != Kind::Key) continue;
-        const Keybind& k = *(Keybind*)s.ptr();
-        if (k.mode == BindMode::Toggle && !typing && detail::key_pressed(&s)) s.latch = !s.latch;
-    }
-}
-
-void begin_capture(const void* id) {
-    Context& c = ctx();
-    c.capture_id = id;
-    c.capture_in_menu = c.in_menu;
-    c.capture_frames = 0;
-    c.capture_seen = ImGui::GetFrameCount();
-    c.capture_mod = ImGuiKey_None;
-}
-
-static bool is_mod_key(ImGuiKey k) {
-    return k == ImGuiKey_LeftCtrl || k == ImGuiKey_RightCtrl || k == ImGuiKey_LeftShift || k == ImGuiKey_RightShift ||
-           k == ImGuiKey_LeftAlt || k == ImGuiKey_RightAlt || k == ImGuiKey_LeftSuper || k == ImGuiKey_RightSuper;
-}
-
-// Waits for a key. Modifiers held with it become part of the bind (Ctrl+Shift+X); a modifier
-// pressed and released on its own binds that modifier. Esc cancels, Backspace clears.
-int poll_capture(Keybind& kb, const void* id) {
-    Context& c = ctx();
-    if (c.capture_id != id) return 0;
-    c.capture_seen = ImGui::GetFrameCount();
-    if (++c.capture_frames < 3) return 0;
-    auto done = [&] { c.capture_id = nullptr; c.capture_mod = ImGuiKey_None; };
-    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; k++) {
-        ImGuiKey key = (ImGuiKey)k;
-        if (key >= ImGuiKey_ReservedForModCtrl && key <= ImGuiKey_ReservedForModSuper) continue;
-        if (key == ImGuiKey_MouseWheelX || key == ImGuiKey_MouseWheelY) continue;
-        if (!ImGui::IsKeyPressed(key, false)) continue;
-        if (key == ImGuiKey_Escape) { done(); return 0; }
-        if (key == ImGuiKey_Backspace || key == ImGuiKey_Delete) { kb.key = ImGuiKey_None; kb.mods = 0; done(); return 1; }
-        if (key == ImGuiKey_MouseLeft && !ImGui::IsItemHovered()) { done(); return 0; }   // clicking elsewhere cancels
-        if (is_mod_key(key)) { c.capture_mod = key; continue; }
-        kb.key = key;
-        kb.mods = ImGui::GetIO().KeyMods & (ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiMod_Alt | ImGuiMod_Super);
-        done();
-        return 1;
-    }
-    if (c.capture_mod != ImGuiKey_None && !ImGui::IsKeyDown(c.capture_mod)) {
-        kb.key = c.capture_mod;
-        kb.mods = 0;
-        done();
-        return 1;
-    }
-    return 0;
-}
-
-// Draws a key chip whose right edge is at rt.x; returns its width. Click to capture; with modes,
-// right-click picks hold / toggle / always.
-float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact, bool* changed) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    bool capturing = c.capture_id == id;
-    char buf[64];
-    if (capturing) {
-        if (c.capture_mod != ImGuiKey_None || (ImGui::GetIO().KeyMods & ImGuiMod_Mask_)) {
-            Keybind preview(ImGuiKey_None, BindMode::Hold, ImGui::GetIO().KeyMods & ImGuiMod_Mask_);
-            char mods[48];
-            key_label(preview, mods, sizeof mods);   // "Ctrl+Shift+"
-            snprintf(buf, sizeof buf, "%s...", preview.mods ? mods : "");
-        } else snprintf(buf, sizeof buf, "%s", ui_text("ui.press_key"));
-    } else key_label(kb, buf, sizeof buf);
-    const char* mode = kb.mode == BindMode::Hold ? ui_text("ui.mode_hold") : kb.mode == BindMode::Toggle ? ui_text("ui.mode_toggle") : "";
-    bool show_mode = !compact && !capturing && kb.key != ImGuiKey_None && *mode && changed;
-    float fs = compact ? c.fs - 1.5_dp : c.fs - 1_dp;
-    float tw = text_size(c.body, fs, buf).x;
-    float mw = show_mode ? text_size(c.body, fs - 1_dp, mode).x + 8_dp : 0.f;
-    float w = std::round(std::max(compact ? 34_dp : 64_dp, tw + mw + (compact ? 14_dp : 22_dp)));
-    ImVec2 pa(rt.x - w, rt.y);
-    ImGui::SetCursorScreenPos(pa);
-    ImGui::PushID(id);
-    bool clicked = ImGui::InvisibleButton("##key", ImVec2(w, h), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-    bool hov = ImGui::IsItemHovered();
-    if (clicked && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !capturing) begin_capture(id);
-    if (changed && ImGui::IsItemClicked(ImGuiMouseButton_Right)) { popup_open("##mode", true); c.right_consumed_frame = ImGui::GetFrameCount(); }
-    if (capturing && poll_capture(kb, id) && changed) *changed = true;
-    float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
-    float cap = anim(ImGui::GetID("c"), capturing ? 1.f : 0.f, 16.f);
-    float pulse = capturing ? 0.55f + 0.45f * std::sin((float)c.time * 7.f) : 1.f;
-    field_frame(dl, pa, pa + ImVec2(w, h), hv, cap, 6_dp);
-    ImVec4 tc = kb.key == ImGuiKey_None && !capturing ? T().faint : (capturing ? T().accent_text : mix(T().muted, T().text, 0.7f + 0.3f * hv));
-    Box content = Box::at(ImVec2(std::round(pa.x + (w - tw - mw) * 0.5f), pa.y), ImVec2(tw + mw, h));
-    text_in(dl, c.body, fs, content.take_left(tw), col(tc, pulse), buf);
-    if (show_mode) text_in(dl, c.body, fs - 1_dp, content, col(T().faint), mode, AlignRight);
-    tip(hov && !capturing, id, changed ? ui_text("ui.key_hint") : ui_text("ui.key_hint_short"));
-
-    if (changed && begin_popup_anim("##mode", ImVec2(pa.x + w - 150_dp, pa.y + h + 6_dp), 150_dp, 5_dp, 3 * 30_dp - 2_dp)) {
-        const char* names[] = {ui_text("ui.mode_hold"), ui_text("ui.mode_toggle"), ui_text("ui.mode_always")};
-        for (int i = 0; i < 3; i++) {
-            ImGui::PushID(i);
-            ImVec2 ra = ImGui::GetCursorScreenPos();
-            ImDrawList* pdl = ImGui::GetWindowDrawList();
-            const float rw = 140_dp, rh = 28_dp;
-            if (ImGui::InvisibleButton("##m", ImVec2(rw, rh))) { kb.mode = (BindMode)i; *changed = true; popup_close_current(); }
-            float rhv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 20.f);
-            if (rhv > 0.f) pdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().hover, rhv * 0.7f), 6_dp);
-            bool sel = (int)kb.mode == i;
-            text_in(pdl, c.body, c.fs - 0.5_dp, Box::at(ra + ImVec2(10_dp, 0.f), ImVec2(100_dp, rh)), col(sel ? T().accent_text : T().text), names[i]);
-            if (sel) draw_check(pdl, ra + ImVec2(rw - 24_dp, 6_dp), 16_dp, 1.f, col(T().accent_text), 1.75f);
-            ImGui::PopID();
-        }
-        end_popup_anim();
-    }
-    ImGui::PopID();
-    return w;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Colour picker
-// ---------------------------------------------------------------------------------------------
-static ImVec4 hsv_to_rgb(float h, float s, float v, float a) {
-    ImVec4 r(0, 0, 0, a);
-    ImGui::ColorConvertHSVtoRGB(h, s, v, r.x, r.y, r.z);
-    return r;
-}
-
-static void sync_hsv(float* hsv, const ImVec4& c) {
-    float h, s, v;
-    ImGui::ColorConvertRGBtoHSV(c.x, c.y, c.z, h, s, v);
-    if (s > 0.0001f && v > 0.0001f) hsv[0] = h;
-    if (v > 0.0001f) hsv[1] = s;
-    hsv[2] = v;
-}
-
-// thin labelled slider used inside the picker (animation speed)
-static bool mini_slider(const char* id, const char* label, float* v, float mn, float mx, const char* fmt, float w) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    const float h = 26_dp, lw = 58_dp, vw = 40_dp;
-    ImGui::InvisibleButton(id, ImVec2(w, h));
-    bool act = ImGui::IsItemActive(), hov = ImGui::IsItemHovered();
-    float tx0 = p.x + lw, tx1 = p.x + w - vw;
-    bool changed = false;
-    if (act) {
-        float t = saturate((ImGui::GetIO().MousePos.x - tx0) / (tx1 - tx0));
-        float nv = std::round((mn + (mx - mn) * t) * 10.f) / 10.f;
-        if (nv != *v) { *v = nv; changed = true; }
-    }
-    float hv = anim(ImGui::GetID(id), (hov || act) ? 1.f : 0.f, 18.f);
-    text_in(dl, c.body, c.fs - 1_dp, Box::at(p, ImVec2(lw, h)), col(T().muted), label);
-    float cy = std::round(p.y + h * 0.5f), f = saturate((*v - mn) / (mx - mn));
-    dl->AddRectFilled(ImVec2(tx0, cy - 2_dp), ImVec2(tx1, cy + 2_dp), col(raw(c.dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), 2_dp);
-    dl->AddRectFilled(ImVec2(tx0, cy - 2_dp), ImVec2(tx0 + (tx1 - tx0) * f, cy + 2_dp), col(T().accent), 2_dp);
-    ImVec2 kc(tx0 + (tx1 - tx0) * f, cy);
-    dl->AddCircleFilled(kc, 6_dp + hv, col(T().accent));
-    dl->AddCircleFilled(kc, 3.5_dp + hv, col(ImVec4(1, 1, 1, 1)));
-    char b[24];
-    snprintf(b, sizeof b, fmt, *v);
-    text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(tx1, p.y), ImVec2(p.x + w, p.y + h)), col(T().text), b, AlignRight);
-    return changed;
-}
-
-// Returns ColorEdit::Value when the colour changed, ColorEdit::Fx when its animation did.
-static int picker(ColorEdit& e, ControlState& cs) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float w = 216_dp;
-    int changed = 0;
-    ColorFx none;
-    ColorFx& fx = e.fx ? *e.fx : none;
-    bool has_fx = e.fx != nullptr;
-    bool alpha = e.alpha;
-
-    // animation mode
-    if (has_fx) {
-        const char* modes[] = {ui_text("ui.fx_static"), ui_text("ui.fx_rainbow"), ui_text("ui.fx_pulse"), ui_text("ui.fx_gradient")};
-        ImVec2 sp = ImGui::GetCursorScreenPos();
-        int m = segment_control("##fxmode", modes, 4, fx.mode, sp, ImVec2(w, 28_dp), c.fs - 2_dp);
-        ImGui::SetCursorScreenPos(sp);
-        ImGui::Dummy(ImVec2(w, 28_dp));
-        if (m != fx.mode) {
-            fx.mode = m;
-            if ((m == 2 || m == 3) && !fx.has_c2) { fx.c2 = e.c2_default; fx.has_c2 = true; }
-            changed |= ColorEdit::Fx;
-            if (m < 2) cs.stop = 0;
-        }
-        ImGui::Dummy(ImVec2(1, 6_dp));
-    }
-    bool two_stops = has_fx && (fx.mode == 2 || fx.mode == 3);
-    if (!two_stops) cs.stop = 0;
-    // which colour is edited: the base, or the second stop of a pulse / gradient
-    ImVec4 base = *e.v;
-    ImVec4 v = cs.stop == 1 ? fx.c2 : base;
-    float* hsv = cs.hsv[cs.stop];
-
-    if (two_stops) {   // two stop buttons: "From" / "To"
-        ImVec2 sp = ImGui::GetCursorScreenPos();
-        float bw = (w - 6_dp) * 0.5f, bh = 28_dp;
-        for (int i = 0; i < 2; i++) {
-            ImVec2 a(sp.x + i * (bw + 6_dp), sp.y);
-            ImGui::SetCursorScreenPos(a);
-            ImGui::PushID(i);
-            if (ImGui::InvisibleButton("##stop", ImVec2(bw, bh)) && cs.stop != i) { cs.stop = i; sync_hsv(cs.hsv[i], i == 0 ? base : fx.c2); }
-            float hv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
-            ImGui::PopID();
-            bool sel = cs.stop == i;
-            field_frame(dl, a, a + ImVec2(bw, bh), hv, sel ? 1.f : 0.f, 6_dp);
-            ImVec4 sc = i == 0 ? base : fx.c2;
-            Box row = Box::at(a, ImVec2(bw, bh)).inset(6_dp, 0.f);
-            Box sw = row.take_left(16_dp, 8_dp).left(16_dp, 16_dp);
-            if (sc.w < 0.999f) checker(dl, sw.min, sw.max, 4_dp, 4_dp);
-            dl->AddRectFilled(sw.min, sw.max, col(sc), 4_dp);
-            dl->AddRect(sw.min, sw.max, col(T().border), 4_dp);
-            text_in(dl, c.body, c.fs - 1_dp, row, col(sel ? T().text : T().muted), i == 0 ? ui_text("ui.fx_from") : ui_text("ui.fx_to"));
-        }
-        ImGui::SetCursorScreenPos(sp);
-        ImGui::Dummy(ImVec2(w, bh));
-        ImGui::Dummy(ImVec2(1, 6_dp));
-    }
-
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    // saturation / value square
-    const float sq_h = 150_dp;
-    ImGui::InvisibleButton("##sv", ImVec2(w, sq_h));
-    bool edited = false;
-    if (ImGui::IsItemActive()) {
-        ImVec2 m = ImGui::GetIO().MousePos;
-        hsv[1] = saturate((m.x - p.x) / w);
-        hsv[2] = 1.f - saturate((m.y - p.y) / sq_h);
-        edited = true;
-    }
-    ImVec4 hue = hsv_to_rgb(hsv[0], 1.f, 1.f, 1.f);
-    // white -> hue across, then transparent -> black down: two linear gradients on a real rounded rect
-    ImVec2 q = p + ImVec2(w, sq_h);
-    gradient_rect(dl, p, q, 8_dp, p, ImVec2(q.x, p.y), ImVec4(1, 1, 1, 1), hue);
-    gradient_rect(dl, p, q, 8_dp, p, ImVec2(p.x, q.y), ImVec4(0, 0, 0, 0), ImVec4(0, 0, 0, 1));
-    dl->AddRect(p, q, col(ImVec4(1, 1, 1, 0.06f)), 8_dp);
-    ImVec2 cur(p.x + hsv[1] * w, p.y + (1.f - hsv[2]) * sq_h);
-    dl->AddCircleFilled(cur, 7_dp, col(hsv_to_rgb(hsv[0], hsv[1], hsv[2], 1.f)));
-    dl->AddCircle(cur, 7_dp, col(ImVec4(1, 1, 1, 1)), 0, 2_dp);
-    dl->AddCircle(cur, 8_dp, col(ImVec4(0, 0, 0, 0.25f)));
-
-    // hue bar
-    ImGui::Dummy(ImVec2(1, 6_dp));
-    ImVec2 hp = ImGui::GetCursorScreenPos();
-    const float bh = 12_dp;
-    ImGui::InvisibleButton("##hue", ImVec2(w, bh));
-    // knobs travel inside the bar (inset by their radius) so they never hang over its ends
-    const float kr = 7_dp, tw = w - kr * 2.f;
-    if (ImGui::IsItemActive()) { hsv[0] = saturate((ImGui::GetIO().MousePos.x - hp.x - kr) / tw) * 0.9999f; edited = true; }
-    gradient_pill(dl, hp, hp + ImVec2(w, bh), [](float t) { return hsv_to_rgb(std::min(t, 0.9999f), 1.f, 1.f, 1.f); }, 96);
-    float hx = hp.x + kr + hsv[0] * tw;
-    dl->AddCircleFilled(ImVec2(hx, hp.y + bh * 0.5f), kr, col(hue));
-    dl->AddCircle(ImVec2(hx, hp.y + bh * 0.5f), kr, col(ImVec4(1, 1, 1, 1)), 0, 2_dp);
-
-    // alpha bar
-    if (alpha) {
-        ImGui::Dummy(ImVec2(1, 6_dp));
-        ImVec2 ap = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##alpha", ImVec2(w, bh));
-        if (ImGui::IsItemActive()) { v.w = saturate((ImGui::GetIO().MousePos.x - ap.x - kr) / tw); edited = true; }
-        checker(dl, ap, ap + ImVec2(w, bh), bh * 0.5f, 6_dp);
-        ImVec4 solid = with_alpha(v, 1.f);
-        gradient_pill(dl, ap, ap + ImVec2(w, bh), [solid](float t) { return with_alpha(solid, t); }, 32);
-        float ax = ap.x + kr + v.w * tw;
-        dl->AddCircleFilled(ImVec2(ax, ap.y + bh * 0.5f), kr, col(solid));
-        dl->AddCircle(ImVec2(ax, ap.y + bh * 0.5f), kr, col(ImVec4(1, 1, 1, 1)), 0, 2_dp);
-    }
-    if (edited) v = hsv_to_rgb(hsv[0], hsv[1], hsv[2], v.w);
-
-    // hex field + preview
-    ImGui::Dummy(ImVec2(1, 8_dp));
-    ImVec2 rp = ImGui::GetCursorScreenPos();
-    const float fh = 28_dp;
-    if (v.w < 0.999f) checker(dl, rp, rp + ImVec2(30_dp, fh), 6_dp, 6_dp);
-    dl->AddRectFilled(rp, rp + ImVec2(30_dp, fh), col(v), 6_dp);
-    dl->AddRect(rp, rp + ImVec2(30_dp, fh), col(T().border), 6_dp);
-    char hexbuf[16];
-    ImU32 u = ImGui::ColorConvertFloat4ToU32(v);
-    if (alpha) snprintf(hexbuf, sizeof hexbuf, "#%02X%02X%02X%02X", u & 0xFF, (u >> 8) & 0xFF, (u >> 16) & 0xFF, u >> 24);
-    else snprintf(hexbuf, sizeof hexbuf, "#%02X%02X%02X", u & 0xFF, (u >> 8) & 0xFF, (u >> 16) & 0xFF);
-    ImVec2 fa = rp + ImVec2(38_dp, 0);
-    bool fact = ImGui::GetActiveID() == ImGui::GetID("##hex");
-    field_frame(dl, fa, fa + ImVec2(w - 38_dp, fh), 0.f, fact ? 1.f : 0.f, 6_dp);
-    ImGui::SetCursorScreenPos(ImVec2(fa.x + 2_dp, text_top_for(c.body, c.fs, fa.y + fh * 0.5f) - 7_dp));
-    ImGui::SetNextItemWidth(w - 42_dp);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8_dp, 7_dp));
-    push_text_colors(T().text, T().faint);
-    bool hex_edited = ImGui::InputText("##hex", hexbuf, sizeof hexbuf, ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_AutoSelectAll);
-    ImGui::PopStyleColor(2);
-    if (hex_edited) {
-        const char* h = hexbuf[0] == '#' ? hexbuf + 1 : hexbuf;
-        size_t n = strlen(h);
-        if (n == 6 || n == 8) {
-            unsigned int r = 0, g = 0, b = 0, a = 255;
-            sscanf(h, "%02x%02x%02x", &r, &g, &b);
-            if (n == 8) sscanf(h + 6, "%02x", &a);
-            v = ImVec4(r / 255.f, g / 255.f, b / 255.f, alpha ? a / 255.f : 1.f);
-            sync_hsv(hsv, v);
-            edited = true;
-        }
-    }
-    ImGui::PopStyleVar();
-
-    if (edited) {
-        if (cs.stop == 1) { fx.c2 = v; fx.has_c2 = true; changed |= ColorEdit::Fx; }
-        else { *e.v = v; changed |= ColorEdit::Value; }
-    }
-
-    // animation speed (rainbow, pulse)
-    if (has_fx && (fx.mode == 1 || fx.mode == 2)) {
-        ImGui::Dummy(ImVec2(1, 6_dp));
-        float sp = fx.speed;
-        if (mini_slider("##fxspeed", ui_text("ui.fx_speed"), &sp, 0.1f, 3.f, "%.1fx", w)) { fx.speed = sp; changed |= ColorEdit::Fx; }
-    }
-    return changed;
-}
-
-// A swatch that opens the picker. id scopes the picker popup.
-int color_button_core(ColorEdit& e, ControlState& cs, const void* id, ImVec2 a, ImVec2 size) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImGui::SetCursorScreenPos(a);
-    ImGui::PushID(id);
-    if (ImGui::InvisibleButton("##sw", size)) {
-        popup_toggle("##picker");
-        cs.stop = 0;
-        sync_hsv(cs.hsv[0], *e.v);
-        sync_hsv(cs.hsv[1], e.fx && e.fx->has_c2 ? e.fx->c2 : e.c2_default);
-    }
-    float h = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
-    float open = anim(ImGui::GetID("o"), popup_is_open("##picker") ? 1.f : 0.f, 18.f);
-    swatch(dl, a, a + size, e.show0, e.show1, e.gradient, 6_dp, std::max(h, open));
-    const float ppad = 12_dp;
-    float pw = 216_dp + ppad * 2.f;
-    ImVec2 pos(a.x + size.x - pw, a.y + size.y + 6_dp);
-    ImVec2 disp = ImGui::GetIO().DisplaySize;
-    int mode = e.fx ? e.fx->mode : 0;
-    float est = (e.alpha ? 268_dp : 250_dp) + (e.fx ? 34_dp : 0.f) + ((mode == 2 || mode == 3) ? 34_dp : 0.f) + ((mode == 1 || mode == 2) ? 32_dp : 0.f);
-    if (pos.y + est + ppad * 2.f > disp.y) pos.y = std::max(4_dp, a.y - est - ppad * 2.f - 6_dp);   // flip above when there's no room below
-    int changed = 0;
-    if (begin_popup_anim("##picker", pos, pw, ppad, est)) {
-        changed = picker(e, cs);
-        end_popup_anim();
-    }
-    ImGui::PopID();
-    return changed;
-}
-
-// A colour setting's swatch: animated colours show live, edits go to the setting and its animation.
-static void color_button(Item& it, Setting* s, ImVec2 a, ImVec2 size, bool alpha) {
-    if (s == it.color) { it.swatch_min = a; it.swatch_max = a + size; }   // the right-click menu targets it
-    ColorFx fx = color_fx(s);
-    ColorEdit e;
-    e.v = (ImVec4*)s->ptr();
-    e.fx = s->fx ? &fx : nullptr;
-    e.c2_default = fx_second_color(s);
-    e.show0 = detail::live_color(s, 0.f);
-    e.gradient = fx.mode == 3;
-    e.show1 = e.gradient ? detail::live_color(s, 1.f) : e.show0;
-    e.alpha = alpha;
-    int changed = color_button_core(e, it.cs, s, a, size);
-    if (changed & ColorEdit::Fx) set_color_fx(s, fx);
-    if (changed & ColorEdit::Value) fire_changed(s);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Items
-// ---------------------------------------------------------------------------------------------
-float item_height(Item& it, float width) {
-    switch (it.type) {
-    case IT_Toggle: case IT_Checkbox: return K_ROW;
-    case IT_SliderF: case IT_SliderI: case IT_Range: return K_SLIDER;
-    case IT_Combo: case IT_Multi: case IT_Color: case IT_Key: case IT_Input: case IT_ComboText: return K_FIELD;
-    case IT_Select: return 24_dp + std::min((int)it.options.size(), it.rows) * 30_dp + 8_dp;
-    case IT_Button: return 34_dp;
-    case IT_Text: return ctx().body->CalcTextSizeA(ctx().fs - 1_dp, FLT_MAX, width, it.label.c_str()).y + 2_dp;
-    case IT_Separator: return 9_dp;
-    case IT_Custom: return it.last_h;
-    case IT_Segmented: return segmented_height(it, width);
-    case IT_Curve: return 20_dp + 6_dp + 132_dp;
-    case IT_List: return list_height(it);
-    case IT_Preview: return dp(it.height);
-    case IT_Control: return std::round(dp(it.control_opts.height > 0.f ? it.control_opts.height : 32.f));
-    }
-    return K_ROW;
-}
-
-// Switch or checkbox row. reserved: pixels kept free left of the switch for attachments the
-// caller drew first (a toggle's colour swatch).
-bool toggle_core(const RowSpec& r, bool* vp, float w, bool checkbox, float reserved) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    bool& v = *vp;
-
-    // attachments sit between the label and the switch and take their own clicks
-    float right = p.x + w;
-    float sw_w = checkbox ? 0.f : 36_dp;
-    float ax = right - sw_w - (sw_w > 0.f ? 10_dp : 0.f) - reserved;
-
-    bool clicked = false, hov = false, held = false;
-    if (ax - p.x >= 1.f || checkbox) {
-        ImGui::SetCursorScreenPos(p);
-        clicked = ImGui::InvisibleButton("##row", ImVec2(std::max(1.f, ax - p.x), K_ROW));
-        hov = ImGui::IsItemHovered();
-        held = ImGui::IsItemActive();
-        row_tip(r, hov);
-    }
-    if (!checkbox) {
-        ImGui::SetCursorScreenPos(ImVec2(right - sw_w, p.y));
-        clicked |= ImGui::InvisibleButton("##sw", ImVec2(sw_w, K_ROW));
-        hov |= ImGui::IsItemHovered();
-        held |= ImGui::IsItemActive();
-    }
-    if (clicked) v = !v;
-    float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
-    float on = anim(ImGui::GetID("on"), v ? 1.f : 0.f, 16.f);
-    float pr = anim(ImGui::GetID("pr"), held ? 1.f : 0.f, 24.f);
-
-    if (checkbox) {
-        const float bs = 18_dp;
-        ImVec2 ba(p.x, std::round(p.y + (K_ROW - bs) * 0.5f)), bb = ba + ImVec2(bs, bs);
-        dl->AddRectFilled(ba, bb, col(mix(mix(T().raised, T().hover, hv * 0.6f), T().accent, on)), 5_dp);
-        dl->AddRect(ba, bb, col(mix(mix(T().border, T().faint, hv * 0.6f), T().accent, on)), 5_dp);
-        draw_check(dl, ba, bs, on, col(T().on_accent), 2.f);   // the tick draws itself in
-        if (has_label(r) || has_tip(r) || r.item) row_label(dl, r, ImVec2(p.x + bs + 10_dp, p.y), K_ROW, hv, ax - p.x - bs - 10_dp);
-    } else {
-        if (has_label(r) || has_tip(r) || r.item) row_label(dl, r, p, K_ROW, hv, ax - p.x - 8_dp);
-        const float th = 20_dp;
-        ImVec2 ta(right - sw_w, std::round(p.y + (K_ROW - th) * 0.5f)), tb = ta + ImVec2(sw_w, th);
-        ImVec4 off = raw(ctx().dark) ? mix(T().hover, T().faint, hv * 0.35f) : mix(ImVec4(0.82f, 0.84f, 0.87f, 1.f), ImVec4(0.74f, 0.76f, 0.80f, 1.f), hv);
-        dl->AddRectFilled(ta, tb, col(mix(off, T().accent, on)), th * 0.5f);
-        float kr = 7_dp;
-        float stretch = pr * 4_dp;
-        float kx0 = ta.x + 3_dp + (sw_w - 6_dp - kr * 2.f - stretch) * on;
-        ImVec2 ka(kx0, ta.y + 3_dp), kb(kx0 + kr * 2.f + stretch, ta.y + 3_dp + kr * 2.f);
-        dl->AddRectFilled(ka + ImVec2(0, 1_dp), kb + ImVec2(0, 1_dp), col(ImVec4(0, 0, 0, 0.22f)), kr);
-        dl->AddRectFilled(ka, kb, col(mix(raw(ctx().dark) ? T().muted : ImVec4(1, 1, 1, 1), ImVec4(1, 1, 1, 1), on)), kr);
-    }
-    return clicked;
-}
-
-static void draw_toggle(Item& it, float w, bool checkbox) {
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    float reserved = 0.f;
-    if (it.color) {   // the swatch first: it takes its own clicks
-        float sw_w = checkbox ? 0.f : 36_dp;
-        float ax = p.x + w - sw_w - (sw_w > 0.f ? 10_dp : 0.f) - 24_dp;
-        color_button(it, it.color, ImVec2(ax, p.y + 6_dp), ImVec2(24_dp, 18_dp), it.color_alpha);
-        reserved = 30_dp;
-        ImGui::SetCursorScreenPos(p);
-    }
-    if (toggle_core(item_row(it), (bool*)it.s->ptr(), w, checkbox, reserved)) fire_changed(it.s);
-}
-
-static void slider_track(ImDrawList* dl, ImVec2 a, float w, float f0, float f1) {
-    const float th = 4_dp;
-    ImVec2 ta(a.x, a.y - th * 0.5f), tb(a.x + w, a.y + th * 0.5f);
-    dl->AddRectFilled(ta, tb, col(raw(ctx().dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), th * 0.5f);
-    if (f1 > f0) dl->AddRectFilled(ImVec2(a.x + w * f0, ta.y), ImVec2(a.x + w * f1, tb.y), col(T().accent), th * 0.5f);
-}
-
-static void slider_knob(ImDrawList* dl, ImVec2 c, float hv, float act) {
-    float halo = std::max(hv * 0.6f, act);
-    if (halo > 0.f) dl->AddCircleFilled(c, 7_dp + 5_dp * halo, col(T().accent, 0.18f * halo));
-    float r = 7_dp + act * 1_dp;
-    dl->AddCircleFilled(c + ImVec2(0, 1_dp), r, col(ImVec4(0, 0, 0, 0.25f)));
-    dl->AddCircleFilled(c, r, col(T().accent));
-    dl->AddCircleFilled(c, r - 2.5_dp, col(ImVec4(1, 1, 1, 1)));
-}
-
-static float slider_step(int kind, const char* fmt, float mn, float mx) {
-    if (kind == SliderInt) return 1.f;
-    int d = fmt_decimals(fmt);
-    return d >= 0 ? std::pow(10.f, (float)-d) : (mx - mn) / 100.f;
-}
-
-// Slider row: label and value on top (click the value to type one), track below. Range sliders
-// have two knobs. compact: no label row, just the track (the value shows as a tooltip).
-bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const char* fmt, ControlState& st, float w, bool compact) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    bool is_int = kind == SliderInt;
-    bool is_range = kind == SliderRange;
-    float* fv = (float*)vp;
-    int* iv = (int*)vp;
-    ImVec2* rv = (ImVec2*)vp;
-    const float label_h = compact ? 0.f : 20_dp;
-    const float total_h = compact ? K_SLIDER - 20_dp : K_SLIDER;
-    bool changed = false;
-
-    char buf[64];
-    if (is_range) {
-        char a[24], b[24];
-        snprintf(a, sizeof a, fmt, rv->x);
-        snprintf(b, sizeof b, fmt, rv->y);
-        snprintf(buf, sizeof buf, "%s - %s", a, b);
-    } else if (is_int) snprintf(buf, sizeof buf, fmt, *iv);
-    else snprintf(buf, sizeof buf, fmt, *fv);
-    float vw = text_size(c.body, c.fs - 0.5_dp, buf).x;
-
-    auto begin_edit = [&] {
-        if (compact) return;
-        st.editing = true;
-        if (is_int) snprintf(st.edit_buf, sizeof st.edit_buf, "%d", *iv);
-        else {
-            int d = std::max(0, fmt_decimals(fmt));
-            snprintf(st.edit_buf, sizeof st.edit_buf, "%.*f", d, *fv);
-        }
-    };
-    auto commit = [&](float v) {
-        if (is_int) {
-            int nv = (int)clampf((float)std::lround(v), mn, mx);
-            if (nv != *iv) { *iv = nv; changed = true; }
-        } else {
-            float nv = clampf(quantize(v, fmt), mn, mx);
-            if (nv != *fv) { *fv = nv; changed = true; }
-        }
-    };
-
-    // value label: click it to type a value
-    bool was_editing = st.editing;
-    bool val_hov = false;
-    if (!is_range && !was_editing && !compact) {
-        ImGui::SetCursorScreenPos(ImVec2(p.x + w - vw - 8_dp, p.y));
-        if (ImGui::InvisibleButton("##val", ImVec2(vw + 8_dp, label_h))) begin_edit();
-        val_hov = ImGui::IsItemHovered();
-        tip(val_hov, &st.edit_buf, ui_text("ui.type_value"));
-    }
-
-    // track
-    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + label_h));
-    ImGui::InvisibleButton("##track", ImVec2(w, total_h - label_h));
-    bool hov = ImGui::IsItemHovered() || ImGui::IsItemActive();
-    bool act = ImGui::IsItemActive();
-    if (compact) tip(hov, &st, buf, true);   // no label row: the value shows while hovered or dragged
-    else row_tip(r, hov);
-    const float pad = 7_dp, tw = w - pad * 2.f;
-    float mouse_f = saturate((ImGui::GetIO().MousePos.x - (p.x + pad)) / tw);
-    float mouse_v = mn + (mx - mn) * mouse_f;
-    if (ImGui::IsItemActivated() && is_range) {
-        st.handle = std::fabs(mouse_v - rv->x) <= std::fabs(mouse_v - rv->y) ? 0 : 1;
-        if (rv->x == rv->y) st.handle = mouse_v > rv->y ? 1 : 0;
-    }
-    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !is_range) begin_edit();
-    if (act) {
-        if (is_range) {
-            ImVec2& rr = *rv;
-            float q = quantize(mouse_v, fmt);
-            if (st.handle == 0) { float nv = std::min(q, rr.y); changed |= nv != rr.x; rr.x = nv; }
-            else { float nv = std::max(q, rr.x); changed |= nv != rr.y; rr.y = nv; }
-        } else commit(mouse_v);
-    }
-    // arrow keys nudge a hovered slider (Shift = 10 steps)
-    bool row_hov = ImGui::IsMouseHoveringRect(p, p + ImVec2(w, total_h)) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-    if (row_hov && !st.editing && !is_range && !ImGui::GetIO().WantTextInput && !c.search[0]) {
-        float step = slider_step(kind, fmt, mn, mx) * (ImGui::GetIO().KeyShift ? 10.f : 1.f);
-        float cur = is_int ? (float)*iv : *fv;
-        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow)) commit(cur + step);
-        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_DownArrow)) commit(cur - step);
-    }
-    float hv = anim(ImGui::GetID("h"), hov || row_hov ? 1.f : 0.f, 18.f);
-    float ac = anim(ImGui::GetID("a"), act ? 1.f : 0.f, 20.f);
-    float vh = anim(ImGui::GetID("vh"), val_hov ? 1.f : 0.f, 20.f);
-
-    if (!compact) {
-        row_label(dl, r, p, label_h, hv, w - vw - 16_dp);
-        if (!st.editing) {
-            Box vb(ImVec2(p.x + w - vw, p.y), ImVec2(p.x + w, p.y + label_h));
-            if (vh > 0.f) dl->AddRectFilled(vb.min - ImVec2(6_dp, 1_dp), vb.max + ImVec2(6_dp, 1_dp), col(T().hover, vh * 0.8f), 5_dp);
-            float lit = r.lit ? 1.f : std::max(ac, std::max(hv * 0.5f, vh));
-            text_in(dl, c.body, c.fs - 0.5_dp, vb, col(mix(T().muted, T().accent_text, lit)), buf, AlignRight);
-        }
-    }
-
-    float ty = std::round(p.y + label_h + (total_h - label_h) * 0.5f);
-    ImVec2 ta(p.x + pad, ty);
-    if (is_range) {
-        float f0 = anim(ImGui::GetID("f0"), saturate((rv->x - mn) / (mx - mn)), 28.f);
-        float f1 = anim(ImGui::GetID("f1"), saturate((rv->y - mn) / (mx - mn)), 28.f);
-        slider_track(dl, ta, tw, f0, f1);
-        slider_knob(dl, ImVec2(ta.x + tw * f0, ty), hv, act && st.handle == 0 ? ac : 0.f);
-        slider_knob(dl, ImVec2(ta.x + tw * f1, ty), hv, act && st.handle == 1 ? ac : 0.f);
-    } else {
-        float val = is_int ? (float)*iv : *fv;
-        float f = anim(ImGui::GetID("f"), saturate((val - mn) / (mx - mn)), 28.f);
-        slider_track(dl, ta, tw, 0.f, f);
-        slider_knob(dl, ImVec2(ta.x + tw * f, ty), hv, ac);
-    }
-
-    // inline value editor: a compact field in place of the value, same height as the label row
-    if (st.editing) {
-        const float eh = 24_dp;
-        float ew = std::max(72_dp, vw + 28_dp);
-        ImVec2 ea(std::round(p.x + w - ew), std::round(p.y + (label_h - eh) * 0.5f));
-        dl->AddRectFilled(ea, ea + ImVec2(ew, eh), col(T().raised), 6_dp);
-        stroke_rect(dl, ea, ea + ImVec2(ew, eh), col(T().accent), 6_dp, 1.f);
-        dl->AddRectFilled(ea - ImVec2(3_dp, 3_dp), ea + ImVec2(ew + 3_dp, eh + 3_dp), col(T().accent, 0.12f), 9_dp);
-        const float epad = 4_dp;
-        ImGui::SetCursorScreenPos(ImVec2(ea.x, text_top_for(c.body, c.fs, ea.y + eh * 0.5f) - epad));
-        ImGui::SetNextItemWidth(ew);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8_dp, epad));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
-        if (!was_editing) ImGui::SetKeyboardFocusHere();
-        push_text_colors(T().text, T().faint);
-        bool done = ImGui::InputText("##edit", st.edit_buf, sizeof st.edit_buf, ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-        ImGui::PopStyleColor(2);
-        ImGui::PopStyleVar(2);
-        bool cancel = ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape);
-        bool lost = was_editing && !ImGui::IsItemActive();
-        if (cancel) st.editing = false;
-        else if (done || lost) {
-            st.editing = false;
-            if (st.edit_buf[0]) commit((float)atof(st.edit_buf));
-        }
-    }
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, total_h));
-    return changed;
-}
-
-static void draw_slider(Item& it, float w) {
-    int kind = it.type == IT_SliderI ? SliderInt : it.type == IT_Range ? SliderRange : SliderFloat;
-    float mn = kind == SliderInt ? (float)it.imin : it.fmin, mx = kind == SliderInt ? (float)it.imax : it.fmax;
-    if (slider_core(item_row(it), kind, it.s->ptr(), mn, mx, it.fmt.c_str(), it.cs, w, false)) fire_changed(it.s);
-}
-
-static std::string multi_summary(const std::vector<std::string>& options, uint64_t m) {
-    std::string r;
-    int n = 0;
-    for (size_t i = 0; i < options.size(); i++)
-        if (m & (1ull << i)) { if (n++) r += ", "; r += options[i]; }
-    return r;
-}
-
-// Combo row: a field that opens a list. One of sel (single choice) / mask (multi-select) is set.
-// field_only: no label column, the field spans the row. opened: set when the field was clicked.
-bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<std::string>& options, float w, bool field_only, bool* opened) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    bool multi = mask != nullptr;
-    bool changed = false;
-    float fw = field_only ? w : std::min(std::max(w * 0.52f, 120_dp), 220_dp);
-    ImVec2 fa(p.x + w - fw, p.y), fb(p.x + w, p.y + K_FIELD);
-
-    bool lhov = false;
-    if (!field_only) {
-        ImGui::SetCursorScreenPos(p);
-        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - fw - 8_dp), K_FIELD));
-        lhov = ImGui::IsItemHovered();
-        row_tip(r, lhov);
-    }
-    ImGui::SetCursorScreenPos(fa);
-    if (ImGui::InvisibleButton("##field", ImVec2(fw, K_FIELD))) { popup_toggle("##list"); if (opened) *opened = true; }
-    bool hov = ImGui::IsItemHovered();
-    if (field_only) row_tip(r, hov);
-    bool open = popup_is_open("##list");
-    float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
-    float op = anim(ImGui::GetID("o"), open ? 1.f : 0.f, 16.f);
-
-    int cur = !multi && sel ? *sel : -1;
-
-    if (!field_only) row_label(dl, r, p, K_FIELD, std::max(hv, lhov ? 1.f : 0.f), w - fw - 8_dp);
-    field_frame(dl, fa, fb, hv, op);
-    std::string shown;
-    bool empty = false;
-    if (multi) { shown = multi_summary(options, *mask); if (shown.empty()) { shown = ui_text("ui.none"); empty = true; } }
-    else shown = (cur >= 0 && cur < (int)options.size()) ? options[cur] : "-";
-    text_in(dl, c.body, c.fs - 0.5_dp, Box(fa + ImVec2(11_dp, 0.f), ImVec2(fb.x - 28_dp, fb.y)), col(empty ? T().faint : T().text), shown.c_str());
-    // chevron rotates as the list opens
-    ImVec2 cc(fb.x - 16_dp, fa.y + K_FIELD * 0.5f);
-    float ang = op * IM_PI;
-    float cs = std::cos(ang), sn = std::sin(ang);
-    ImVec2 pts[3] = {ImVec2(-4_dp, -2_dp), ImVec2(0.f, 2_dp), ImVec2(4_dp, -2_dp)};
-    for (auto& q : pts) q = ImVec2(cc.x + q.x * cs - q.y * sn, cc.y + q.x * sn + q.y * cs);
-    polyline(dl, pts, 3, col(mix(T().muted, T().text, hv)), 1.6_dp);
-
-    const int max_rows = 8;
-    const float row_h = 28_dp, row_step = 30_dp;
-    if (begin_popup_anim("##list", ImVec2(fa.x, fb.y + 6_dp), fw, 5_dp, std::min((int)options.size(), max_rows) * row_step - 2_dp)) {
-        float iw = fw - 10_dp;
-        bool scroll = (int)options.size() > max_rows;
-        if (scroll) ImGui::BeginChild("##scroll", ImVec2(iw, max_rows * row_step), 0, 0);
-        for (size_t i = 0; i < options.size(); i++) {
-            ImGui::PushID((int)i);
-            ImVec2 ra = ImGui::GetCursorScreenPos();
-            float rw = scroll ? iw - 10_dp : iw;
-            bool is_sel = multi ? ((*mask >> i) & 1ull) != 0 : cur == (int)i;
-            if (ImGui::InvisibleButton("##o", ImVec2(rw, row_h))) {
-                if (multi) *mask ^= (1ull << i);
-                else { *sel = (int)i; popup_close_current(); }
-                changed = true;
-            }
-            ImDrawList* rdl = ImGui::GetWindowDrawList();
-            float rh = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
-            float rs = anim(ImGui::GetID("s"), is_sel ? 1.f : 0.f, 18.f);
-            if (rh > 0.f) rdl->AddRectFilled(ra, ra + ImVec2(rw, row_h), col(T().hover, rh * 0.7f), 6_dp);
-            float tx = ra.x + 10_dp;
-            if (multi) {
-                ImVec2 ba(ra.x + 9_dp, ra.y + 7_dp), bb = ba + ImVec2(14_dp, 14_dp);
-                rdl->AddRectFilled(ba, bb, col(mix(T().raised, T().accent, rs)), 4_dp);
-                rdl->AddRect(ba, bb, col(mix(T().border, T().accent, rs)), 4_dp);
-                draw_check(rdl, ba, 14_dp, rs, col(T().on_accent), 1.75f);
-                tx += 22_dp;
-            }
-            text_in(rdl, c.body, c.fs - 0.5_dp, Box(ImVec2(tx, ra.y), ImVec2(ra.x + rw - 28_dp, ra.y + row_h)), col(mix(T().text, T().accent_text, multi ? 0.f : rs)), options[i].c_str());
-            if (!multi) draw_check(rdl, ImVec2(ra.x + rw - 24_dp, ra.y + 6_dp), 16_dp, rs, col(T().accent_text), 1.75f);
-            ImGui::PopID();
-        }
-        if (scroll) ImGui::EndChild();
-        end_popup_anim();
-    }
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, K_FIELD));
-    return changed;
-}
-
-static void draw_combo(Item& it, float w) {
-    Context& c = ctx();
-    bool opened = false;
-    if (it.type == IT_ComboText) {   // a string value picked from a refreshed list (files): edited as an index
-        if (it.refresh && it.rescan.due(c.files_epoch)) it.refresh(it.options, it.values);
-        std::string& sv = *(std::string*)it.s->ptr();
-        int cur = -1;
-        for (size_t i = 0; i < it.values.size(); i++) if (it.values[i] == sv) cur = (int)i;
-        if (combo_core(item_row(it), &cur, nullptr, it.options, w, false, &opened) && cur >= 0 && cur < (int)it.values.size()) {
-            sv = it.values[cur];
-            fire_changed(it.s);
-        }
-    } else if (it.type == IT_Multi) {
-        if (combo_core(item_row(it), nullptr, (uint64_t*)it.s->ptr(), it.options, w, false, &opened)) fire_changed(it.s);
-    } else {
-        if (combo_core(item_row(it), (int*)it.s->ptr(), nullptr, it.options, w, false, &opened)) fire_changed(it.s);
-    }
-    if (opened) it.rescan.epoch = -1;
-}
-
-static void draw_select(Item& it, float w) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    label_text(dl, it, p, 20_dp, 0.f, w);
-    int rows = std::min((int)it.options.size(), it.rows);
-    const float step = 30_dp, rh = 28_dp;
-    ImVec2 la(p.x, p.y + 24_dp), lb(p.x + w, la.y + rows * step + 8_dp);
-    dl->AddRectFilled(la, lb, col(T().raised), 8_dp);
-    dl->AddRect(la, lb, col(T().border), 8_dp);
-    ImGui::SetCursorScreenPos(la + ImVec2(4_dp, 4_dp));
-    bool scroll = (int)it.options.size() > rows;
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2_dp));
-    ImGui::BeginChild("##sel", ImVec2(w - 8_dp, rows * step), 0, ImGuiWindowFlags_NoBackground);
-    ImDrawList* cdl = ImGui::GetWindowDrawList();
-    int& v = *(int*)it.s->ptr();
-    float rw = w - 8_dp - (scroll ? 10_dp : 0.f);
-    for (size_t i = 0; i < it.options.size(); i++) {
-        ImGui::PushID((int)i);
-        ImVec2 ra = ImGui::GetCursorScreenPos();
-        if (ImGui::InvisibleButton("##r", ImVec2(rw, rh))) { v = (int)i; fire_changed(it.s); }
-        float rhv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
-        float rs = anim(ImGui::GetID("s"), v == (int)i ? 1.f : 0.f, 18.f);
-        if (rs > 0.f) cdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().accent, 0.14f * rs), 6_dp);
-        if (rhv > 0.f && rs < 1.f) cdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().hover, rhv * 0.6f * (1.f - rs)), 6_dp);
-        if (rs > 0.f) cdl->AddRectFilled(ra + ImVec2(0, 8_dp), ra + ImVec2(3_dp, 20_dp), col(T().accent, rs), 2_dp);
-        text_in(cdl, c.body, c.fs - 0.5_dp, Box(ra + ImVec2(12_dp, 0.f), ra + ImVec2(rw - 8_dp, rh)), col(mix(mix(T().muted, T().text, 0.6f + 0.4f * rhv), T().accent_text, rs)), it.options[i].c_str());
-        ImGui::PopID();
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, item_height(it, w)));
-}
-
-static void draw_color_row(Item& it, float w) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - 48_dp), K_FIELD));
-    bool hov = ImGui::IsItemHovered();
-    tooltip_for(it, hov);
-    label_text(dl, it, p, K_FIELD, hov ? 1.f : 0.f, w - 48_dp);
-    color_button(it, it.s, ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp), it.alpha);
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, K_FIELD));
-}
-
-// Key row: label, and a chip on the right (click to capture; right-click picks hold / toggle / always).
-bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    bool labelled = has_label(r) || r.item;
-    bool hov = false;
-    if (labelled) {
-        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - 110_dp), K_FIELD));
-        hov = ImGui::IsItemHovered();
-        row_tip(r, hov);
-    }
-    bool changed = false;
-    float kw = key_chip_ex(*k, id, ImVec2(p.x + w, p.y + 3_dp), 26_dp, false, &changed);
-    if (labelled) row_label(dl, r, p, K_FIELD, hov ? 1.f : 0.f, w - kw - 8_dp);
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, K_FIELD));
-    return changed;
-}
-
-static void draw_key_row(Item& it, float w) {
-    Setting* s = it.s;
-    if (key_row_core(item_row(it), (Keybind*)s->ptr(), s, w)) { s->latch = false; fire_changed(s); }
-}
-
-static int input_resize(ImGuiInputTextCallbackData* d) {
-    if (d->EventFlag == ImGuiInputTextFlags_CallbackResize) {
-        std::string* s = (std::string*)d->UserData;
-        s->resize((size_t)d->BufTextLen);
-        d->Buf = (char*)s->c_str();
-    }
-    return 0;
-}
-
-// Text field row: label on the left (if any), the field on the right; without a label the field spans the row.
-bool input_core(const RowSpec& r, std::string* sp, const char* hint, float w) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    bool labelled = has_label(r);
-    float fw = labelled ? std::min(std::max(w * 0.52f, 120_dp), 220_dp) : w;
-    if (labelled) row_label(dl, r, p, K_FIELD, 0.f, w - fw - 8_dp);
-    ImVec2 fa(p.x + w - fw, p.y);
-    ImGuiID id = ImGui::GetID("##in");
-    bool act = ImGui::GetActiveID() == id;
-    float ac = anim(ImGui::GetID("a"), act ? 1.f : 0.f, 18.f);
-    field_frame(dl, fa, fa + ImVec2(fw, K_FIELD), 0.f, ac);
-    std::string& s = *sp;
-    ImGui::SetCursorScreenPos(ImVec2(fa.x + 1_dp, text_top_for(c.body, c.fs, fa.y + K_FIELD * 0.5f) - 7_dp));
-    ImGui::SetNextItemWidth(fw - 2_dp);
-    push_text_colors(T().text, T().faint);
-    bool changed = ImGui::InputTextWithHint("##in", hint ? hint : "", (char*)s.c_str(), s.capacity() + 1, ImGuiInputTextFlags_CallbackResize, input_resize, &s);
-    ImGui::PopStyleColor(2);
-    row_tip(r, ImGui::IsItemHovered());
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, K_FIELD));
-    return changed;
-}
-
-static void draw_input(Item& it, float w) {
-    if (input_core(item_row(it), (std::string*)it.s->ptr(), it.hint.c_str(), w)) fire_changed(it.s);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Validation: values from configs, the clipboard or value binds stay inside what the widget allows
-// ---------------------------------------------------------------------------------------------
-void clamp_value(Setting* s, Value& v) {
-    Item* it = s ? s->owner : nullptr;
-    if (!it || it->s != s || v.kind != s->kind) return;   // companions (colour, key, binds) have no range
-    auto opt_count = [&] { return (int)it->options.size(); };
-    switch (it->type) {
-    case IT_SliderF: {
-        float lo = std::min(it->fmin, it->fmax), hi = std::max(it->fmin, it->fmax);
-        v.f = std::isfinite(v.f) ? clampf(v.f, lo, hi) : s->def.f;
-        break;
-    }
-    case IT_SliderI: v.i = std::max(std::min(it->imin, it->imax), std::min(v.i, std::max(it->imin, it->imax))); break;
-    case IT_Range: {
-        float lo = std::min(it->fmin, it->fmax), hi = std::max(it->fmin, it->fmax);
-        if (!std::isfinite(v.v.x) || !std::isfinite(v.v.y)) { v.v = s->def.v; break; }
-        v.v.x = clampf(v.v.x, lo, hi);
-        v.v.y = clampf(v.v.y, lo, hi);
-        if (v.v.x > v.v.y) std::swap(v.v.x, v.v.y);
-        break;
-    }
-    case IT_Combo: case IT_Select: case IT_Segmented:
-        if (opt_count() > 0) v.i = std::max(0, std::min(v.i, opt_count() - 1));
-        break;
-    case IT_Multi: if (opt_count() < 64) v.m &= (1ull << opt_count()) - 1ull; break;
-    case IT_Curve: normalize_curve(v.cv); break;
-    case IT_Color:
-        v.c = ImVec4(saturate(v.c.x), saturate(v.c.y), saturate(v.c.z), saturate(v.c.w));
-        break;
-    default: break;
-    }
-}
-
-void sanitize(Setting* s) {
-    Value v = s->stored();
-    clamp_value(s, v);
-    if (!stored_equals(s, v)) store_value(s, v);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Right-click menu (reset / copy / paste / key binds) and the "changed" marker
-// ---------------------------------------------------------------------------------------------
-// IT_Control: the control column's width
-static float control_width(Item& it, float w) {
-    if (it.control_opts.full_width || it.label.empty()) return w;
-    if (it.control_opts.control_width > 0.f) return std::min(w, std::round(dp(it.control_opts.control_width)));
-    return std::min(std::max(w * 0.52f, 120_dp), 220_dp);
-}
-
-// A host-drawn control: Tessera carves the row and draws the label, the host draws the control.
-static void draw_control(Item& it, float w) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    float h = item_height(it, w);
-    float cw = control_width(it, w);
-    bool labelled = !it.label.empty() && !it.control_opts.full_width;
-    Box row = Box::at(p, ImVec2(w, h));
-    Box control(ImVec2(p.x + w - cw, p.y), row.max);
-    Box label = labelled ? Box(p, ImVec2(std::max(p.x, control.min.x - 8_dp), p.y + h)) : Box(p, ImVec2(p.x, p.y + h));
-    bool disabled = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
-    bool row_hov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(row.min, row.max);
-    if (labelled) {
-        ImGui::SetCursorScreenPos(p);
-        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, label.w()), h));
-        tooltip_for(it, ImGui::IsItemHovered());
-    } else tooltip_for(it, row_hov);   // the control's own tooltips (drawn after) win
-    float hv = anim(ImGui::GetID("h"), row_hov ? 1.f : 0.f, 18.f);
-    float en = anim(ImGui::GetID("en"), disabled ? 0.f : 1.f, 16.f);
-    if (labelled) label_text(dl, it, p, h, hv, label.w());
-    ControlCtx cx;
-    cx.row = row;
-    cx.label = label;
-    cx.control = control;
-    cx.hover = hv;
-    cx.enabled = en;
-    cx.disabled = disabled;
-    cx.dl = dl;
-    ImGui::SetCursorScreenPos(control.min);
-    ImGui::PushID("##control");
-    ImGui::BeginGroup();
-    bool changed = it.control_fn && it.control_fn(cx, it.s ? it.s->ptr() : nullptr);
-    ImGui::EndGroup();
-    ImGui::PopID();
-    if (changed && it.s) fire_changed(it.s);
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, h));
-}
-
-bool item_modified(Item& it) {
-    auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
-    return mod(it.s) || mod(it.color) || mod(it.bind);
-}
-
-static float label_center_y(Item& it, float w) {
-    switch (it.type) {
-    case IT_Toggle: case IT_Checkbox: return K_ROW * 0.5f;
-    case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Select: case IT_Curve: case IT_List: return 10_dp;
-    case IT_Combo: case IT_Multi: case IT_Color: case IT_Key: case IT_Input: case IT_ComboText: return K_FIELD * 0.5f;
-    case IT_Segmented: return segmented_height(it, w) > K_FIELD + 1.f ? 10_dp : K_FIELD * 0.5f;
-    case IT_Control: return it.control_opts.full_width ? -1.f : item_height(it, w) * 0.5f;
-    default: return -1.f;
-    }
-}
-
-static void item_context(Item& it, ImVec2 p, float w, float h) {
-    Context& c = ctx();
-    if (!it.s) return;
-    ImVec2& menu_pos = c.ctx_menu_at;
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && c.right_consumed_frame != ImGui::GetFrameCount() &&
-        ImGui::IsMouseHoveringRect(p, p + ImVec2(w, h)) && ImGui::IsWindowHovered()) {
-        popup_open("##ctx", false);
-        menu_pos = ImGui::GetIO().MousePos;
-        c.right_consumed_frame = ImGui::GetFrameCount();
-        // the menu acts on what was right-clicked: the colour swatch, or else the setting's value
-        it.ctx_color = it.color && it.swatch_max.x > it.swatch_min.x && ImGui::IsMouseHoveringRect(it.swatch_min, it.swatch_max);
-    }
-    bool on_color = it.ctx_color && it.color;
-    Setting* target = on_color ? it.color : it.s;
-    bool can_bind = !on_color && bindable(it) && it.s->vb;
-    int extra = on_color ? 0 : (int)it.menu.size();
-    float est = (can_bind ? 4 : 3) * 32_dp - 2_dp + (extra ? 9_dp + extra * 32_dp : 0.f);
-    if (!begin_popup_anim("##ctx", menu_pos + ImVec2(2_dp, 2_dp), 212_dp, 6_dp, est)) {
-        value_binds_popup(it);
-        return;
-    }
-    const float rw = 200_dp;
-    auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
-    bool modified = on_color ? mod(it.color) : mod(it.s) || mod(it.bind);
-    if (menu_row("##reset", TS_ICON_ROTATE_CCW, ui_text("ui.reset_default"), nullptr, modified, rw)) {
-        auto rs = [](Setting* s) {
-            if (!s) return;
-            s->reset(); fire_changed(s);
-            if (s->fx) { s->fx->reset(); fire_changed(s->fx); }
-            if (s->vb) { s->vb->reset(); fire_changed(s->vb); }
-        };
-        if (on_color) rs(it.color);
-        else { rs(it.s); rs(it.bind); }
+static void subtab_settings(Subtab* sub, std::vector<Setting*>& out) { for (auto& g : sub->groups_) group_settings(g.get(), out); }
+static void tab_settings(Tab* tab, std::vector<Setting*>& out) { for (auto& sub : tab->subs_) subtab_settings(sub.get(), out); }
+
+struct ScopeText { const char *reset, *copy, *paste, *copied, *pasted, *other; };
+static const ScopeText kGroupText  = {"ui.group_reset", "ui.group_copy", "ui.group_paste", "ui.group_copied", "ui.group_pasted", "ui.paste_other_group"};
+static const ScopeText kSubtabText = {"ui.subtab_reset", "ui.subtab_copy", "ui.subtab_paste", "ui.subtab_copied", "ui.subtab_pasted", "ui.paste_other_subtab"};
+static const ScopeText kTabText    = {"ui.tab_reset", "ui.tab_copy", "ui.tab_paste", "ui.tab_copied", "ui.tab_pasted", "ui.paste_other_tab"};
+
+// collect() fills the scope's settings; only called while the popup is showing
+static void scope_menu(const char* popup_id, ImVec2 at, const std::function<void(std::vector<Setting*>&)>& collect, const std::string& name, const ScopeText& k) {
+    if (!begin_popup_anim(popup_id, at, 224_dp, 6_dp, 3 * 32_dp - 2_dp)) return;
+    std::vector<Setting*> ss;
+    collect(ss);
+    auto in_scope = [&ss](Setting& s) { return std::find(ss.begin(), ss.end(), &s) != ss.end(); };
+    int modified = 0;
+    for (Setting* s : ss) if (!s->is_default()) modified++;
+    const float rw = 212_dp;
+    char hint[32];
+    snprintf(hint, sizeof hint, "%d", modified);
+    if (menu_row("##sreset", TS_ICON_ROTATE_CCW, ui_text(k.reset), modified ? hint : nullptr, modified > 0, rw)) {
+        for (Setting* s : ss) if (!s->is_default()) { s->reset(); fire_changed(s); }
         popup_close_current();
     }
-    std::string v = value_to_text(target->stored());
-    std::string shown = v.size() > 14 ? v.substr(0, 13) + "..." : v;
-    for (char& ch : shown) if (ch == '\n') ch = ',';
-    if (menu_row("##copy", TS_ICON_COPY, ui_text(on_color ? "ui.copy_color" : "ui.copy_value"), shown.c_str(), true, rw)) { ImGui::SetClipboardText(v.c_str()); popup_close_current(); }
-    if (menu_row("##paste", TS_ICON_CLIPBOARD_PASTE, ui_text(on_color ? "ui.paste_color" : "ui.paste_value"), nullptr, true, rw)) {
+    if (menu_row("##scopy", TS_ICON_COPY, ui_text(k.copy), nullptr, true, rw)) {
+        // defaults included: the copy says exactly which settings it covers
+        std::string text = config::to_text(encode_filtered(in_scope, true));
+        ImGui::SetClipboardText(text.c_str());
+        char body[96];
+        snprintf(body, sizeof body, ui_text("ui.group_copied_body"), modified, (int)text.size());
+        notify(ui_text(k.copied), body, Toast::Success, 2.5f);
+        popup_close_current();
+    }
+    if (menu_row("##spaste", TS_ICON_CLIPBOARD_PASTE, ui_text(k.paste), nullptr, true, rw)) {
         const char* clip = ImGui::GetClipboardText();
-        Value nv;
-        if (clip && value_from_text(target->kind, clip, nv)) { clamp_value(target, nv); store_value(target, nv); fire_changed(target); }
-        else notify(ui_text("ui.cant_paste"), clip && *clip ? ui_text("ui.cant_paste_kind") : ui_text("ui.clipboard_empty"), Toast::Warning, 3.f);
+        std::vector<uint8_t> blob;
+        std::string err;
+        int matched = 0, entries = 0;
+        // only settings both in the copy and in this scope change, so a subtab's copy pasted on its
+        // tab (or a tab's on one of its subtabs) leaves everything else alone
+        std::vector<Setting*> hit;
+        auto in_both = [&](Setting& s) { if (!in_scope(s)) return false; hit.push_back(&s); return true; };
+        if (!clip || !config::from_text(clip, blob)) notify(ui_text("ui.paste_failed"), ui_text("ui.clipboard_no_settings"), Toast::Warning, 3.f);
+        else if (!decode_filtered(blob.data(), blob.size(), &err, in_both, &matched, &entries)) notify(ui_text("ui.paste_failed"), err, Toast::Error, 3.f);
+        else if (entries > 0 && matched == 0) notify(ui_text("ui.paste_failed"), ui_text(k.other), Toast::Warning, 3.f);
+        else {
+            decode_filtered(blob.data(), blob.size(), nullptr, [&hit](Setting& s) { return std::find(hit.begin(), hit.end(), &s) != hit.end(); });
+            notify(ui_text(k.pasted), name, Toast::Success, 2.5f);
+        }
         popup_close_current();
     }
-    bool open_binds = false;
-    if (can_bind) {
-        char n[16];
-        int count = (int)it.s->vbinds.size() + (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None ? 1 : 0);
-        snprintf(n, sizeof n, "%d", count);
-        if (menu_row("##binds", TS_ICON_KEYBOARD, ui_text("ui.key_binds"), count ? n : nullptr, true, rw)) {
-            popup_close_current();
-            open_binds = true;
-        }
-    }
-    int run = -1;
-    if (extra) {
-        ImVec2 sp = ImGui::GetCursorScreenPos();
-        ImGui::Dummy(ImVec2(rw, 7_dp));
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(sp.x + 6_dp, std::floor(sp.y + 3_dp) + 0.5f), ImVec2(sp.x + rw - 6_dp, std::floor(sp.y + 3_dp) + 0.5f), col(T().border));
-        for (int i = 0; i < extra; i++) {
-            ImGui::PushID(i);
-            const Item::MenuEntry& m = it.menu[(size_t)i];
-            if (menu_row("##host", m.icon.empty() ? TS_ICON_CHEVRON_RIGHT : m.icon.c_str(), m.label.c_str(), nullptr, true, rw)) { run = i; popup_close_current(); }
-            ImGui::PopID();
-        }
-    }
     end_popup_anim();
-    if (run >= 0 && it.menu[(size_t)run].fn) it.menu[(size_t)run].fn();   // outside the menu, so it may open popups of its own
-    if (open_binds) open_value_binds(menu_pos);   // outside the menu window, so the id is the item's
-    value_binds_popup(it);
 }
 
-void draw_item(Item& it, float w) {
+void group_menu(Group* g, ImVec2 at) {
+    scope_menu("##gmenu", at, [g](std::vector<Setting*>& out) { group_settings(g, out); }, g->label_, kGroupText);
+}
+
+// right-clicked tab or subtab: requested from the sidebar / top bar, opened and drawn at the
+// menu window's level so the popup id is the same wherever it was asked for
+void request_scope_menu(Tab* tab, Subtab* sub) {
     Context& c = ctx();
-    c.in_widget = true;
-    ImGui::PushID((int)it.uid);
-    it.swatch_min = it.swatch_max = ImVec2(0, 0);   // set again if the swatch is drawn this frame
-    bool disabled = !is_enabled(it);
-    bool group_off = it.group && it.group->header_ && !*(bool*)it.group->header_->ptr();
-    if (disabled) ImGui::BeginDisabled();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    switch (it.type) {
-    case IT_Toggle: draw_toggle(it, w, false); break;
-    case IT_Checkbox: draw_toggle(it, w, true); break;
-    case IT_SliderF: case IT_SliderI: case IT_Range: draw_slider(it, w); break;
-    case IT_Combo: case IT_Multi: case IT_ComboText: draw_combo(it, w); break;
-    case IT_Select: draw_select(it, w); break;
-    case IT_Color: draw_color_row(it, w); break;
-    case IT_Key: draw_key_row(it, w); break;
-    case IT_Input: draw_input(it, w); break;
-    case IT_Segmented: draw_segmented(it, w); break;
-    case IT_Curve: draw_curve(it, w); break;
-    case IT_List: draw_list(it, w); break;
-    case IT_Preview: draw_preview(it, w); break;
-    case IT_Control: draw_control(it, w); break;
-    case IT_Button: {
-        if (small_button("##b", it.icon.c_str(), it.label.c_str(), ImVec2(w, 34_dp), it.primary) && it.action) it.action();
-        tooltip_for(it, ImGui::IsItemHovered());
-        break;
-    }
-    case IT_Text: {
-        add_text(ImGui::GetWindowDrawList(), c.body, c.fs - 1_dp, p, col(T().muted), it.label.c_str(), nullptr, w);
-        ImGui::Dummy(ImVec2(w, item_height(it, w)));
-        break;
-    }
-    case IT_Separator: {
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + 4.5_dp), ImVec2(p.x + w, p.y + 4.5_dp), col(T().border));
-        ImGui::Dummy(ImVec2(w, 9_dp));
-        break;
-    }
-    case IT_Custom: {
-        ImGui::BeginGroup();
-        ImGui::PushItemWidth(w);
-        if (it.custom) it.custom(w);
-        ImGui::PopItemWidth();
-        ImGui::EndGroup();
-        it.last_h = std::max(1.f, ImGui::GetItemRectSize().y);
-        break;
-    }
-    }
-    if (disabled) ImGui::EndDisabled();
-    float h = item_height(it, w);
-    // disabled rows explain themselves on hover
-    if ((disabled || group_off) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(p, p + ImVec2(w, h))) {
-        const char* why = group_off ? ui_text("ui.group_off") : (it.reason.empty() ? nullptr : it.reason.c_str());
-        if (why) tip(true, &it.reason, why, true);   // clicking a disabled row does nothing, so the reason stays up
-    }
-    // a small accent dot right after the label marks values that differ from their defaults
-    float ly = label_center_y(it, w);
-    if (ly >= 0.f && !it.label.empty()) {
-        float m = anim(ImGui::GetID("mod"), item_modified(it) ? 1.f : 0.f, 16.f);
-        if (m > 0.01f) {
-            float lx = (it.type == IT_Checkbox ? 28_dp : 0.f) + text_w(c.body, c.fs, it.label.c_str()) + label_tail(it);
-            // stays clear of the control on the right (checkboxes have none, toggles a switch and swatch)
-            float cap = it.type == IT_Checkbox ? w - 10_dp : it.type == IT_Toggle ? w - 56_dp - (it.color ? 30_dp : 0.f) : it.type == IT_Control ? w - control_width(it, w) - 8_dp : w * 0.5f;
-            if (lx + 9_dp <= cap)   // when the label is clipped there's no free spot for it
-                ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + lx + 9_dp, p.y + ly), 2.5_dp * ease_out(m), col(T().accent, m * (disabled || group_off ? 0.4f : 0.9f)));
-        }
-    }
-    if (!disabled && !group_off) item_context(it, p, w, h);
-    ImGui::PopID();
-    c.in_widget = false;
+    if (!tab || tab == c.settings_tab) return;   // the built-in Settings tab has no scope menu
+    c.scope_tab = tab;
+    c.scope_sub = sub;
+    c.scope_at = ImGui::GetIO().MousePos + ImVec2(2_dp, 2_dp);
+    c.scope_request = true;
+}
+void scope_menu_frame() {
+    Context& c = ctx();
+    if (c.scope_request) { popup_open("##scope", false); c.scope_request = false; }
+    Tab* tab = c.scope_tab;
+    Subtab* sub = c.scope_sub;
+    if (!tab) return;
+    if (sub) scope_menu("##scope", c.scope_at, [sub](std::vector<Setting*>& out) { subtab_settings(sub, out); }, sub->label_, kSubtabText);
+    else scope_menu("##scope", c.scope_at, [tab](std::vector<Setting*>& out) { tab_settings(tab, out); }, tab->label_, kTabText);
 }
 
 } // namespace ts
-// ---- widgets_more.cpp --------------------------------------------------------------------------
-// Tessera widgets, part two: segmented control, curve editor, list editor, preview canvas.
+// ---- shell/search.cpp --------------------------------------------------------------------------
+// Tessera search helpers: case folding, words, highlights.
 
 #include <algorithm>
-#include <cfloat>
-#include <cstdio>
-
-namespace ts {
-
-
-// ---------------------------------------------------------------------------------------------
-// Segmented control: equal segments with a highlight that slides to the selection.
-// The highlight offset is relative to the control, so moving or scrolling never animates it.
-// ---------------------------------------------------------------------------------------------
-int segment_control(const char* id, const char* const* labels, int n, int sel, ImVec2 pos, ImVec2 size, float fs) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImGui::PushID(id);
-    const float pad = 3_dp;
-    pos = ImVec2(std::round(pos.x), std::round(pos.y));
-    dl->AddRectFilled(pos, pos + size, col(T().raised), 8_dp);
-    float sw = (size.x - pad * 2.f) / std::max(1, n);
-    // highlight first (under the labels), eased toward the selection
-    // the highlight is kept as a fraction (selection index), so a width change never animates it;
-    // only a new selection slides
-    ImGuiID ix = ImGui::GetID("##ind");
-    float target = (float)sel;
-    auto it = c.anims.find(ix);
-    if (it == c.anims.end() || reduced_motion()) it = c.anims.insert_or_assign(ix, target).first;
-    ease_toward(it->second, target, anim_k(18.f));
-    ImVec2 ha(std::round(pos.x + pad + it->second * sw), pos.y + pad), hb(std::round(ha.x + sw), pos.y + size.y - pad);
-    bool dark = raw(c.dark);
-    if (!dark) dl->AddRectFilled(ha + ImVec2(0, 1_dp), hb + ImVec2(0, 1.5_dp), col(T().shadow, 0.6f), 6_dp);
-    dl->AddRectFilled(ha, hb, col(dark ? T().hover : T().surface), 6_dp);
-    int result = sel;
-    for (int i = 0; i < n; i++) {
-        ImVec2 a(pos.x + pad + sw * i, pos.y + pad);
-        ImGui::SetCursorScreenPos(a);
-        ImGui::PushID(i);
-        if (ImGui::InvisibleButton("##seg", ImVec2(sw, size.y - pad * 2.f))) result = i;
-        float hv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
-        float at = anim(ImGui::GetID("a"), i == sel ? 1.f : 0.f, 16.f);
-        ImGui::PopID();
-        text_in(dl, c.body, fs, Box(ImVec2(a.x + 4_dp, pos.y), ImVec2(a.x + sw - 4_dp, pos.y + size.y)), col(mix(mix(T().muted, T().text, hv * 0.6f), T().text, at)), labels[i], AlignCenter);
-    }
-    ImGui::PopID();
-    return result;
-}
-
-static float seg_need(const std::vector<std::string>& options) {
-    Context& c = ctx();
-    float mw = 0.f;
-    for (auto& o : options) mw = std::max(mw, text_w(c.body, c.fs - 0.5_dp, o.c_str()));
-    return std::round((mw + 22_dp) * (float)options.size() + 6_dp);
-}
-
-// beside the label when both fit, else under it
-static bool seg_inline(const RowSpec& r, const std::vector<std::string>& options, float w) {
-    Context& c = ctx();
-    bool labelled = r.label && *r.label;
-    float lw = text_w(c.body, c.fs, labelled ? r.label : "") + (r.tooltip && *r.tooltip ? 18_dp : 0.f) + 16_dp;
-    return !labelled || lw + seg_need(options) <= w;
-}
-
-float segmented_core_height(const RowSpec& r, const std::vector<std::string>& options, float w) { return seg_inline(r, options, w) ? 32_dp : 20_dp + 4_dp + 32_dp; }
-
-// Segmented row: 2-5 options in a pill with a sliding highlight, beside the label (or under it when narrow).
-bool segmented_core(const RowSpec& r, int* vp, const std::vector<std::string>& options, float w) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    bool inl = seg_inline(r, options, w);
-    bool labelled = r.label && *r.label;
-    std::vector<const char*> labels;
-    for (auto& o : options) labels.push_back(o.c_str());
-    int& v = *vp;
-    ImVec2 sp;
-    ImVec2 ss;
-    if (inl) {
-        float need = std::min(seg_need(options), w);
-        ss = ImVec2(labelled ? need : w, 30_dp);
-        sp = ImVec2(p.x + w - ss.x, p.y + 1_dp);
-        ImGui::SetCursorScreenPos(p);
-        if (labelled || r.item) {
-            ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - ss.x - 8_dp), 32_dp));
-            if (r.tooltip && *r.tooltip) tip(ImGui::IsItemHovered(), r.key, r.tooltip);
-            if (labelled) row_label(dl, r, p, 32_dp, ImGui::IsItemHovered() ? 1.f : 0.f, w - ss.x - 8_dp);
-        }
-    } else {
-        row_label(dl, r, p, 20_dp, 0.f, w);
-        sp = ImVec2(p.x, p.y + 24_dp);
-        ss = ImVec2(w, 32_dp);
-    }
-    bool changed = false;
-    if (!labels.empty()) {
-        int nv = segment_control("##segc", labels.data(), (int)labels.size(), std::min(std::max(v, 0), (int)labels.size() - 1), sp, ss, c.fs - 0.5_dp);
-        if (nv != v) { v = nv; changed = true; }
-    }
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, segmented_core_height(r, options, w)));
-    return changed;
-}
-
-static RowSpec seg_row(Item& it) {
-    RowSpec r;
-    r.label = it.label.c_str();
-    r.tooltip = it.tooltip.c_str();
-    r.key = &it;
-    r.item = &it;
-    return r;
-}
-float segmented_height(Item& it, float w) { return segmented_core_height(seg_row(it), it.options, w); }
-void draw_segmented(Item& it, float w) {
-    if (segmented_core(seg_row(it), (int*)it.s->ptr(), it.options, w)) fire_changed(it.s);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Curve editor: points joined by a smooth monotone line. Click empty space to add a point, drag a
-// point to move it, double-click (or hover + Delete) to remove it. The end points only move up and down.
-// ---------------------------------------------------------------------------------------------
-void draw_curve(Item& it, float w) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    Curve& cv = *(Curve*)it.s->ptr();
-    if (cv.points.size() < 2) normalize_curve(cv);
-    std::vector<ImVec2>& pts = cv.points;
-    const float label_h = 20_dp, bh = 132_dp, pad = 12_dp, grab = 9_dp;
-
-    ImVec2 a(p.x, p.y + label_h + 6_dp), b(p.x + w, a.y + bh);
-    ImVec2 ia = a + ImVec2(pad, pad), ib = b - ImVec2(pad, pad);
-    auto map = [&](ImVec2 q) { return ImVec2(ia.x + (ib.x - ia.x) * q.x, ib.y - (ib.y - ia.y) * q.y); };
-    auto unmap = [&](ImVec2 m) {
-        return ImVec2(std::round(saturate((m.x - ia.x) / (ib.x - ia.x)) * 100.f) / 100.f, std::round(saturate((ib.y - m.y) / (ib.y - ia.y)) * 100.f) / 100.f);
-    };
-
-    // interaction
-    ImGui::SetCursorScreenPos(a);
-    ImGui::InvisibleButton("##curve", b - a);
-    bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
-    ImVec2 m = ImGui::GetIO().MousePos;
-    int near = -1;
-    float best = grab * grab;
-    for (int i = 0; i < (int)pts.size(); i++) {
-        float d = ImLengthSqr(m - map(pts[i]));
-        if (d <= best) { best = d; near = i; }
-    }
-    bool changed = false;
-    auto removable = [&](int i) { return i > 0 && i < (int)pts.size() - 1; };
-    if (ImGui::IsItemActivated()) {
-        it.handle = near;
-        if (near < 0 && (int)pts.size() < Curve::kMaxPoints) {   // add a point here and start dragging it
-            ImVec2 q = unmap(m);
-            size_t at = 1;
-            while (at < pts.size() - 1 && pts[at].x < q.x) at++;
-            if (q.x - pts[at - 1].x >= 0.01f && pts[at].x - q.x >= 0.01f) {
-                pts.insert(pts.begin() + (long)at, q);
-                it.handle = (int)at;
-                changed = true;
-            }
-        }
-    }
-    if (hov && near >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && removable(near)) {
-        pts.erase(pts.begin() + near);
-        it.handle = -1;
-        near = -1;
-        changed = true;
-    } else if (act && it.handle >= 0 && it.handle < (int)pts.size()) {
-        int i = it.handle;
-        ImVec2 q = unmap(m);
-        if (i == 0) q.x = 0.f;
-        else if (i == (int)pts.size() - 1) q.x = 1.f;
-        else q.x = clampf(q.x, pts[i - 1].x + 0.01f, pts[i + 1].x - 0.01f);   // points keep their order
-        if (q.x != pts[i].x || q.y != pts[i].y) { pts[i] = q; changed = true; }
-    }
-    if (!act) it.handle = -1;
-    if (hov && !act && near >= 0 && removable(near) && !ImGui::GetIO().WantTextInput &&
-        (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
-        pts.erase(pts.begin() + near);
-        near = -1;
-        changed = true;
-    }
-    if (changed) fire_changed(it.s);
-    tip(hov && !act, &it, it.tooltip.empty() ? ui_text("ui.curve_hint") : it.tooltip.c_str());
-    if (hov || act) ImGui::SetMouseCursor(near >= 0 || it.handle >= 0 ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
-
-    // label row: the point under the cursor (or being dragged) reads out its position
-    int focus = it.handle >= 0 ? it.handle : (hov ? near : -1);
-    char val[48] = "";
-    if (focus >= 0 && focus < (int)pts.size()) snprintf(val, sizeof val, "%.2f, %.2f", pts[focus].x, pts[focus].y);
-    else snprintf(val, sizeof val, "%d", (int)pts.size());
-    float vw = text_w(c.body, c.fs - 2_dp, val);
-    float need = text_w(c.body, c.fs, it.label.c_str()) + 40_dp + (it.badge.empty() ? 0.f : 40_dp) + (it.tooltip.empty() ? 0.f : 18_dp);
-    bool show_val = need + vw <= w || focus >= 0;
-    label_text(dl, it, p, label_h, 0.f, show_val ? w - vw - 12_dp : w);
-    if (show_val) {
-        float inset = focus < 0 ? 6_dp : 0.f;   // the count pill's padding stays inside the row
-        Box vb(ImVec2(p.x + w - vw - inset, p.y), ImVec2(p.x + w - inset, p.y + label_h));
-        if (focus < 0) {   // a point count in a small pill
-            Box pill = vb.inset(-6_dp, 1_dp);
-            dl->AddRectFilled(pill.min, pill.max, col(T().raised), 9_dp);
-        }
-        text_in(dl, c.body, c.fs - 2_dp, vb, col(focus >= 0 ? T().accent_text : T().muted), val, AlignRight);
-    }
-
-    // canvas
-    dl->AddRectFilled(a, b, col(T().raised), 8_dp);
-    dl->AddRect(a, b, col(mix(T().border, T().faint, hov ? 0.4f : 0.f)), 8_dp);
-    for (int i = 1; i < 4; i++) {   // quarter grid
-        float gx = std::floor(ia.x + (ib.x - ia.x) * i / 4.f) + 0.5f, gy = std::floor(ia.y + (ib.y - ia.y) * i / 4.f) + 0.5f;
-        dl->AddLine(ImVec2(gx, ia.y), ImVec2(gx, ib.y), col(T().border));
-        dl->AddLine(ImVec2(ia.x, gy), ImVec2(ib.x, gy), col(T().border));
-    }
-    dl->AddLine(map(ImVec2(0, 0)), map(ImVec2(1, 1)), col(T().faint, 0.35f), 1_dp);
-
-    // the curve, with a soft fill under it
-    const int samples = 72;
-    ImVec2 line[samples + 1];
-    for (int i = 0; i <= samples; i++) { float x = (float)i / samples; line[i] = map(ImVec2(x, cv.eval(x))); }
-    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
-    ImU32 top = col(T().accent, 0.16f), bot = col(T().accent, 0.f);
-    dl->PrimReserve(samples * 6, samples * 4);
-    for (int i = 0; i < samples; i++) {
-        ImDrawIdx idx = (ImDrawIdx)dl->_VtxCurrentIdx;
-        dl->PrimWriteVtx(line[i], uv, top);
-        dl->PrimWriteVtx(line[i + 1], uv, top);
-        dl->PrimWriteVtx(ImVec2(line[i + 1].x, ib.y), uv, bot);
-        dl->PrimWriteVtx(ImVec2(line[i].x, ib.y), uv, bot);
-        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 1)); dl->PrimWriteIdx((ImDrawIdx)(idx + 2));
-        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 2)); dl->PrimWriteIdx((ImDrawIdx)(idx + 3));
-    }
-    polyline(dl, line, samples + 1, col(T().accent), 2_dp);
-
-    // a dot running along the curve previews the timing
-    if (!reduced_motion()) {
-        float x = std::fmod((float)c.time * 0.6f, 1.4f);
-        if (x <= 1.f) dl->AddCircleFilled(map(ImVec2(x, cv.eval(x))), 3.5_dp, col(T().text, 0.8f));
-    }
-    // a ghost of where a click would add a point
-    if (hov && !act && near < 0 && (int)pts.size() < Curve::kMaxPoints) {
-        ImVec2 q = unmap(m);
-        dl->AddCircle(map(ImVec2(q.x, cv.eval(q.x))), 5_dp, col(T().accent, 0.5f), 0, 1.5_dp);
-    }
-    // points: ends are smaller (they only move vertically)
-    for (int i = 0; i < (int)pts.size(); i++) {
-        ImVec2 hc = map(pts[i]);
-        bool end = !removable(i);
-        float hh = anim(it.uid ^ (0xC0u + (ImGuiID)i * 7919u), (i == near && hov) || i == it.handle ? 1.f : 0.f, 18.f);
-        float r = end ? 4.5_dp : 6_dp;
-        dl->AddCircleFilled(hc, r + 4_dp * hh, col(T().accent, 0.15f * hh));
-        dl->AddCircleFilled(hc, r, col(T().accent));
-        dl->AddCircleFilled(hc, r - 2.5_dp, col(ImVec4(1, 1, 1, 1)));
-    }
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, label_h + 6_dp + bh));
-}
-
-// ---------------------------------------------------------------------------------------------
-// List editor: rows with a grip (drag to reorder) and a remove button, plus an add field.
-// Rows animate: new ones grow in, removed ones collapse out, and the rest slide to their places.
-// A dragged row lifts out of the list and follows the cursor while the others make room, then
-// settles into its new place when dropped.
-// ---------------------------------------------------------------------------------------------
-static const float kListRow = 30.f;
-
-float list_height(Item& it) {
-    return 20_dp + 4_dp + std::max(1.f, it.list_rows_shown) * dp(kListRow) + 6_dp + 6_dp + 32_dp;
-}
-
-static int add_cb(ImGuiInputTextCallbackData* d) {
-    if (d->EventFlag == ImGuiInputTextFlags_CallbackResize) {
-        std::string* s = (std::string*)d->UserData;
-        s->resize((size_t)d->BufTextLen);
-        d->Buf = (char*)s->c_str();
-    }
-    return 0;
-}
-
-// match the animated rows to the entries (by text; repeated entries by occurrence)
-static void list_sync(Item& it, const std::vector<std::string>& v) {
-    std::vector<Item::ListRow>& rows = it.list_rows;
-    for (auto& r : rows) if (r.alive) { r.alive = false; r.order -= 0.5f; }   // leaving rows hold their spot
-    std::unordered_map<std::string, int> seen;
-    for (size_t i = 0; i < v.size(); i++) {
-        int dup = seen[v[i]]++;
-        Item::ListRow* row = nullptr;
-        for (auto& r : rows) if (!r.alive && r.key == v[i] && r.dup == dup && r.t > 0.f) { row = &r; break; }
-        if (!row) {
-            Item::ListRow n;
-            n.key = v[i]; n.dup = dup;
-            n.t = it.list_init ? 0.f : 1.f;   // the first time the list is shown, rows are just there
-            n.y = (float)i;
-            rows.push_back(n);
-            row = &rows.back();
-        }
-        row->alive = true;
-        row->order = (float)i;
-    }
-    it.list_init = true;
-    std::stable_sort(rows.begin(), rows.end(), [](const Item::ListRow& a, const Item::ListRow& b) { return a.order < b.order; });
-}
-
-void draw_list(Item& it, float w) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    auto& v = *(std::vector<std::string>*)it.s->ptr();
-    const float rstep = dp(kListRow), rh = rstep - 2_dp;
-    label_text(dl, it, p, 20_dp, 0.f, w - 30_dp);
-    char n[16];
-    snprintf(n, sizeof n, "%d", (int)v.size());
-    float nw = std::max(18_dp, text_w(c.body, c.fs - 2.5_dp, n) + 12_dp);
-    Box badge = Box::at(ImVec2(p.x + w - nw, p.y + 1_dp), ImVec2(nw, 18_dp));
-    dl->AddRectFilled(badge.min, badge.max, col(T().raised), 9_dp);
-    text_in(dl, c.body, c.fs - 2.5_dp, badge, col(T().muted), n, AlignCenter);
-
-    list_sync(it, v);
-    std::vector<Item::ListRow>& rows = it.list_rows;
-    float k = anim_k(18.f), ky = reduced_motion() ? 1.f : anim_k(22.f);
-    // the box is as tall as the rows it shows (in row units, eased)
-    float shown = 0.f;
-    for (auto& r : rows) { ease_toward(r.t, r.alive ? 1.f : 0.f, k); shown += r.t; }
-    rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Item::ListRow& r) { return !r.alive && r.t <= 0.f; }), rows.end());   // done leaving
-    it.list_rows_shown = shown;
-    float box_rows = std::max(1.f, shown);
-    ImVec2 la(p.x, p.y + 24_dp), lb(p.x + w, la.y + box_rows * rstep + 6_dp);
-    dl->AddRectFilled(la, lb, col(T().raised), 8_dp);
-    dl->AddRect(la, lb, col(T().border), 8_dp);
-    float empty = anim(ImGui::GetID("empty"), v.empty() ? 1.f : 0.f, 18.f);
-    if (empty > 0.01f) text_in(dl, c.body, c.fs - 1_dp, Box(la, ImVec2(lb.x, la.y + rstep + 6_dp)), col(T().faint, empty), ui_text("ui.list_empty"), AlignCenter);
-
-    // targets: each row's slot, in row units, below the rows (growing or shrinking) before it
-    float acc = 0.f;
-    for (auto& r : rows) {
-        float target = acc;
-        acc += r.t;
-        ease_toward(r.y, target, ky, 0.001f);
-    }
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) it.drag_row = -1;
-
-    bool changed = false;
-    int remove = -1;
-    const float x0 = la.x + 3_dp, y0 = la.y + 3_dp, rw = w - 6_dp;
-    float drag_y = 0.f;        // its free position (pixels from y0)
-    int drawn_drag = -1;       // index into rows
-    // a row: a = appear (it grows in from its centre), lift_t = raised card, h_t / x_t = hover
-    auto draw_row = [&](const std::string& key, float y, float a, float lift_t, float h_t, float x_t) {
-        float hh = rh * std::min(1.f, a * 1.15f);
-        ImVec2 ra(x0, std::round(y + (rh - hh) * 0.5f)), rb(x0 + rw, ra.y + hh);
-        int vtx0 = dl->VtxBuffer.Size;
-        if (lift_t > 0.01f) {   // lifted: a raised card with a soft shadow
-            for (int s = 4; s >= 1; s--) {
-                float e = s * 2_dp * lift_t;
-                dl->AddRectFilled(ra - ImVec2(e, e - 3_dp * lift_t), rb + ImVec2(e, e + 3_dp * lift_t), col(T().shadow, 0.10f * lift_t * a), 6_dp + e);
-            }
-            dl->AddRectFilled(ra, rb, col(mix(T().raised, raw(c.dark) ? T().hover : T().surface, lift_t), a), 6_dp);
-            stroke_rect(dl, ra, rb, col(T().accent, 0.6f * lift_t * a), 6_dp, 1.f);
-        } else if (h_t > 0.f) dl->AddRectFilled(ra, rb, col(T().hover, h_t * 0.5f * a), 6_dp);
-        Box row = Box(ra, rb).inset(8_dp, 0.f);
-        icon_in(dl, row.take_left(14_dp, 8_dp), 13_dp, col(mix(T().faint, lift_t > 0.5f ? T().accent_text : T().muted, std::max(h_t, lift_t)), a), TS_ICON_GRIP_VERTICAL);
-        row.take_right(26_dp, 4_dp);
-        text_in(dl, c.body, c.fs - 0.5_dp, row, col(T().text, a), key.c_str());
-        if (h_t > 0.01f && lift_t < 0.5f) {
-            ImVec2 xa(x0 + rw - 26_dp, ra.y + (hh - 22_dp) * 0.5f);
-            if (x_t > 0.f) dl->AddRectFilled(xa, xa + ImVec2(22_dp, 22_dp), col(with_alpha(T().danger, 0.14f), x_t * a), 6_dp);
-            icon_centered(dl, xa + ImVec2(11_dp, 11_dp), 13_dp, col(mix(T().faint, T().danger, x_t), h_t * a), TS_ICON_X);
-        }
-        float sc = 1.f + 0.025f * lift_t;   // comes forward a little
-        if (sc > 1.0005f && !reduced_motion()) scale_verts(dl, vtx0, (ra + rb) * 0.5f, sc, false);
-    };
-    dl->PushClipRect(la, lb, true);
-    for (size_t ri = 0; ri < rows.size(); ri++) {
-        Item::ListRow& r = rows[ri];
-        if (r.t <= 0.f) continue;
-        int i = r.alive ? (int)r.order : -1;
-        float ry = y0 + r.y * rstep;
-        bool lifted = r.alive && it.drag_row == i;
-        float lift = anim(ImHashStr(r.key.c_str(), 0, it.uid ^ (ImGuiID)r.dup), lifted ? 1.f : 0.f, 20.f);
-        r.lift = lift;
-        ImGui::PushID(r.key.c_str());
-        ImGui::PushID(r.dup);
-        bool rhov = false, xhov = false;
-        if (r.alive) {
-            // the row (minus its remove button) is the drag handle
-            ImGui::SetCursorScreenPos(ImVec2(x0, ry));
-            ImGui::InvisibleButton("##row", ImVec2(rw - 30_dp, rh));
-            rhov = ImGui::IsItemHovered();
-            bool ract = ImGui::IsItemActive();
-            if (ImGui::IsItemActivated()) it.drag_grab = ImGui::GetIO().MousePos.y - ry;
-            if (ract && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3_dp)) it.drag_row = i;
-            if (it.drag_row == i) {
-                // follows the cursor freely; the entry moves to whichever slot its centre is over
-                float maxy = (float)(v.size() - 1) * rstep;
-                drag_y = clampf(ImGui::GetIO().MousePos.y - it.drag_grab - y0, 0.f, std::max(0.f, maxy));
-                int target = std::min(std::max((int)std::floor((drag_y + rstep * 0.5f) / rstep), 0), (int)v.size() - 1);
-                if (target != i) {
-                    std::string moved = v[i];
-                    v.erase(v.begin() + i);
-                    v.insert(v.begin() + target, moved);
-                    // the rows it passed move one slot the other way (so none of them is
-                    // mistaken for the dragged row later in this loop)
-                    for (auto& o : rows) {
-                        if (&o == &r || !o.alive) continue;
-                        int oi = (int)o.order;
-                        if (target > i && oi > i && oi <= target) o.order -= 1.f;
-                        else if (target < i && oi >= target && oi < i) o.order += 1.f;
-                    }
-                    it.drag_row = target;
-                    i = target;
-                    r.order = (float)target;
-                    changed = true;
-                }
-                drawn_drag = (int)ri;
-                r.y = drag_y / rstep;   // when it's dropped it eases from here into its slot
-            }
-            ImVec2 xa(x0 + rw - 26_dp, ry + (rh - 22_dp) * 0.5f);
-            ImGui::SetCursorScreenPos(xa);
-            if (ImGui::InvisibleButton("##x", ImVec2(22_dp, 22_dp))) remove = i;
-            xhov = ImGui::IsItemHovered();
-            if (ract || rhov) ImGui::SetMouseCursor(it.drag_row == i ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
-        }
-        float hv = anim(ImGui::GetID("h"), (rhov || xhov) && it.drag_row < 0 ? 1.f : 0.f, 20.f);
-        float xh = anim(ImGui::GetID("xh"), xhov ? 1.f : 0.f, 20.f);
-        ImGui::PopID();
-        ImGui::PopID();
-        if ((int)ri == drawn_drag) continue;   // drawn last, above the others
-        draw_row(r.key, ry, r.t, lift, hv, xh);
-    }
-    dl->PopClipRect();
-    // the lifted row, above the rest (and not clipped by the box, so it can float over its edge)
-    if (drawn_drag >= 0) draw_row(rows[drawn_drag].key, y0 + drag_y, 1.f, std::max(rows[drawn_drag].lift, 0.01f), 0.f, 0.f);
-    if (remove >= 0) { v.erase(v.begin() + remove); changed = true; }
-
-    // add row
-    ImVec2 fa(p.x, lb.y + 6_dp);
-    const float fh = 32_dp, bw = 32_dp;
-    float fw = w - bw - 6_dp;
-    ImGuiID iid = ImGui::GetID("##add");
-    bool act = ImGui::GetActiveID() == iid;
-    float ac = anim(ImGui::GetID("addf"), act ? 1.f : 0.f, 18.f);
-    field_frame(dl, fa, fa + ImVec2(fw, fh), 0.f, ac);
-    ImGui::SetCursorScreenPos(ImVec2(fa.x + 1_dp, text_top_for(c.body, c.fs, fa.y + fh * 0.5f) - 7_dp));
-    ImGui::SetNextItemWidth(fw - 2_dp);
-    push_text_colors(T().text, T().faint);
-    bool enter = ImGui::InputTextWithHint("##add", it.hint.empty() ? ui_text("ui.list_add_hint") : it.hint.c_str(), (char*)it.add_buf.c_str(), it.add_buf.capacity() + 1,
-                                          ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_EnterReturnsTrue, add_cb, &it.add_buf);
-    ImGui::PopStyleColor(2);
-    ImGui::SetCursorScreenPos(ImVec2(fa.x + fw + 6_dp, fa.y));
-    bool add = small_button("##addb", TS_ICON_PLUS, nullptr, ImVec2(bw, fh), true);
-    tip(ImGui::IsItemHovered(), &it.add_buf, ui_text("ui.list_add"));
-    if ((add || enter) && !it.add_buf.empty()) {
-        std::string s = it.add_buf.c_str();
-        if (std::find(v.begin(), v.end(), s) == v.end()) { v.push_back(s); changed = true; }
-        it.add_buf.clear();
-        if (enter) ImGui::SetKeyboardFocusHere(-1);
-    }
-    if (changed) fire_changed(it.s);
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, list_height(it)));
-}
-
-// ---------------------------------------------------------------------------------------------
-// Preview: an inset canvas with a faint dot grid; the app draws into it.
-// ---------------------------------------------------------------------------------------------
-void draw_preview(Item& it, float w) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    float h = dp(it.height);
-    ImVec2 b = p + ImVec2(w, h);
-    dl->AddRectFilled(p, b, col(raw(ctx().dark) ? mix(T().bg, T().sidebar, 0.5f) : T().raised), 8_dp);
-    const float step = 14_dp;
-    for (float y = p.y + step; y < b.y - 2_dp; y += step)
-        for (float x = p.x + step; x < b.x - 2_dp; x += step)
-            dl->AddRectFilled(ImVec2(x, y), ImVec2(x + 1_dp, y + 1_dp), col(T().faint, 0.35f));
-    dl->PushClipRect(p + ImVec2(1, 1), b - ImVec2(1, 1), true);
-    if (it.draw) it.draw(dl, p, b);
-    dl->PopClipRect();
-    dl->AddRect(p, b, col(T().border), 8_dp);
-    ImGui::Dummy(ImVec2(w, h));
-}
-
-} // namespace ts
-// ---- binds.cpp ---------------------------------------------------------------------------------
-// Tessera value binds: "hold Alt: FOV = 10", "press K: next option".
-// Stored per setting in a text companion ("<path>.vb"), so they travel with configs:
-//   bind;bind;...   bind = <key text>|<action>|<value text>
-
-#include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <cstdio>
 #include <cstdlib>
 
 namespace ts {
 
-
-bool bindable(Item& it) {
-    switch (it.type) {
-    case IT_Toggle: case IT_Checkbox: case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Combo: case IT_Multi:
-    case IT_Select: case IT_Segmented: case IT_Color: return true;
-    case IT_Control: return it.s && (it.s->kind == Kind::Bool || it.s->kind == Kind::Int || it.s->kind == Kind::Float);
-    default: return false;
-    }
+// ---------------------------------------------------------------------------------------------
+// Search helpers
+// ---------------------------------------------------------------------------------------------
+// Lower-case ASCII plus the two-byte UTF-8 letters the embedded font covers (Latin-1, Latin
+// Extended-A, Greek, Cyrillic). Every mapping keeps the byte length, so offsets into the result
+// still line up with the original text (search highlights rely on that).
+static unsigned lower_cp(unsigned cp) {
+    if (cp >= 0xC0 && cp <= 0xDE && cp != 0xD7) return cp + 0x20;
+    if (cp >= 0x100 && cp <= 0x137 && !(cp & 1)) return cp + 1;
+    if (cp >= 0x139 && cp <= 0x148 && (cp & 1)) return cp + 1;
+    if (cp >= 0x14A && cp <= 0x177 && !(cp & 1)) return cp + 1;
+    if (cp == 0x178) return 0xFF;
+    if (cp >= 0x179 && cp <= 0x17E && (cp & 1)) return cp + 1;
+    if (cp >= 0x391 && cp <= 0x3AB && cp != 0x3A2) return cp + 0x20;
+    if (cp >= 0x400 && cp <= 0x40F) return cp + 0x50;
+    if (cp >= 0x410 && cp <= 0x42F) return cp + 0x20;
+    return cp;
 }
-
-static bool has_options(Item& it) { return it.type == IT_Combo || it.type == IT_Select || it.type == IT_Segmented; }
-static bool is_bool(Item& it) { return it.type == IT_Toggle || it.type == IT_Checkbox || (it.type == IT_Control && it.s && it.s->kind == Kind::Bool); }
-
-std::string vb_serialize(const std::vector<ValueBind>& binds) {
-    std::string r;
-    for (auto& b : binds) {
-        if (!r.empty()) r += ';';
-        Value k; k.kind = Kind::Key; k.k = b.key;
-        r += value_to_text(k) + "|" + std::to_string((int)b.action) + "|" + value_to_text(b.value);
+std::string lower_utf8(std::string_view s) {
+    std::string r(s);
+    for (size_t i = 0; i < r.size(); i++) {
+        unsigned char b0 = (unsigned char)r[i];
+        if (b0 < 0x80) { r[i] = (char)std::tolower(b0); continue; }
+        if ((b0 & 0xE0) == 0xC0 && i + 1 < r.size() && ((unsigned char)r[i + 1] & 0xC0) == 0x80) {
+            unsigned cp = ((b0 & 0x1Fu) << 6) | ((unsigned char)r[i + 1] & 0x3Fu);
+            unsigned lc = lower_cp(cp);
+            if (lc != cp && lc < 0x800) { r[i] = (char)(0xC0 | (lc >> 6)); r[i + 1] = (char)(0x80 | (lc & 0x3F)); }
+            i++;
+        }
     }
     return r;
 }
 
-void vb_parse(Setting* s, const std::string& text, std::vector<ValueBind>& out) {
+bool search_words(std::vector<std::string>& out) {
     out.clear();
-    size_t start = 0;
-    while (start < text.size()) {
-        size_t end = text.find(';', start);
-        std::string part = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
-        start = end == std::string::npos ? text.size() : end + 1;
-        size_t a = part.find('|'), b = a == std::string::npos ? a : part.find('|', a + 1);
-        if (b == std::string::npos) continue;
-        ValueBind vb;
-        Value k;
-        if (!value_from_text(Kind::Key, part.substr(0, a).c_str(), k)) continue;
-        vb.key = k.k;
-        vb.action = (uint8_t)std::min(std::max(atoi(part.substr(a + 1, b - a - 1).c_str()), 0), 2);
-        if (!value_from_text(s->kind, part.substr(b + 1).c_str(), vb.value)) continue;
-        clamp_value(s, vb.value);
-        out.push_back(vb);
+    std::string cur;
+    for (const char* p = ctx().search;; p++) {
+        if (*p == ' ' || !*p) { if (!cur.empty()) out.push_back(lower_utf8(cur)); cur.clear(); if (!*p) break; }
+        else cur += *p;
     }
+    return !out.empty();
 }
 
-void vb_sync(Setting* s) {
-    if (!s->vb) return;
-    const std::string& t = *(std::string*)s->vb->ptr();
-    if (t == s->vb_cache) return;
-    s->vb_cache = t;
-    std::vector<ValueBind> fresh;
-    vb_parse(s, t, fresh);
-    // keep toggle states of binds that survived the edit
-    for (auto& f : fresh)
-        for (auto& old : s->vbinds)
-            if (old.key == f.key && old.action == f.action) { f.latched = old.latched; break; }
-    s->vbinds = std::move(fresh);
-}
-
-static void vb_store(Setting* s, const std::vector<ValueBind>& binds) {
-    std::string t = vb_serialize(binds);
-    s->vbinds = binds;
-    s->vb_cache = t;
-    std::string& cur = *(std::string*)s->vb->ptr();
-    if (cur != t) { cur = t; fire_changed(s->vb); }
-}
-
-namespace detail {
-void item_hotkey(Item* it, Keybind k, const void* value) {
-    Setting* s = it->s;
-    if (!s || !s->vb) return;
-    ValueBind b;
-    b.key = k;
-    b.action = k.mode == BindMode::Toggle ? VB_Toggle : VB_Hold;
-    b.value.kind = s->kind;
-    switch (s->kind) {
-    case Kind::Bool: b.value.b = *(const bool*)value; break;
-    case Kind::Int: b.value.i = *(const int*)value; break;
-    case Kind::Float: b.value.f = *(const float*)value; break;
-    default: return;
-    }
-    vb_sync(s);
-    std::vector<ValueBind> binds = s->vbinds;
-    binds.push_back(b);
-    vb_store(s, binds);
-    s->vb->def.s = s->vb->cur.s;   // a bind declared in code is part of the defaults
-}
-} // namespace detail
-
-// Every frame: work out which binds hold a value and apply it as a temporary override. The real
-// value is kept aside (configs and undo keep seeing it) and comes back when the key is released.
-void value_binds_frame() {
+void highlight_matches(ImDrawList* dl, ImFont* f, float size, const Box& tb, const char* text) {
     Context& c = ctx();
-    bool typing = ImGui::GetIO().WantTextInput;
-    for (Setting& s : c.settings) {
-        if (!s.vb) continue;
-        vb_sync(&s);
-        if (s.vbinds.empty() && !s.overridden) continue;
-        const Value* want = nullptr;
-        for (size_t i = 0; i < s.vbinds.size(); i++) {
-            ValueBind& b = s.vbinds[i];
-            b.active = false;
-            const void* cid = (const void*)((uintptr_t)&s ^ (0x9E3779B1u * (uintptr_t)(i + 1)));
-            if (c.capture_id == cid || b.key.key == ImGuiKey_None) continue;
-            bool pressed = !typing && key_pressed_kb(b.key);
-            switch (b.action) {
-            case VB_Hold: if (key_down(b.key)) { want = &b.value; b.active = true; } break;
-            case VB_Toggle:
-                if (pressed) b.latched = !b.latched;
-                if (b.latched) { want = &b.value; b.active = true; }
-                break;
-            case VB_Cycle:
-                if (pressed && s.owner) {   // a real change: next option / flip
-                    Value v = s.stored();
-                    if (s.kind == Kind::Bool) v.b = !v.b;
-                    else if (s.kind == Kind::Int && !s.owner->options.empty()) v.i = (v.i + 1) % (int)s.owner->options.size();
-                    store_value(&s, v);
-                    fire_changed(&s);
-                }
-                break;
-            }
-        }
-        if (want) {
-            if (!s.overridden) { s.saved = get_value(&s); s.overridden = true; s.user_edit = false; s.applied = *want; }
-            // another bind took over: it applies again, over an earlier edit on the widget
-            if (!same_value(s.applied, *want)) { s.applied = *want; s.user_edit = false; }
-            // the user edited the widget while held (fire_changed flags it): that edit is the value
-            // now and is kept on release. Anything else that writes the value (the host through
-            // bind(), Var::set) is overridden again, like before.
-            if (s.user_edit) s.saved = get_value(&s);
-            else if (!same_value(get_value(&s), *want)) { set_value(&s, *want); fire_changed(&s); }
-        } else if (s.overridden) {
-            s.overridden = false;
-            if (!s.user_edit) { set_value(&s, s.saved); fire_changed(&s); }
-            s.user_edit = false;
+    if (!c.search[0]) return;
+    std::vector<std::string> words;
+    if (!search_words(words)) return;
+    std::string low = lower_utf8(text);
+    float cy = tb.center().y, h = std::round(size * 0.68f);
+    for (auto& w : words) {
+        size_t at = 0;
+        while ((at = low.find(w, at)) != std::string::npos) {
+            float x0 = tb.min.x + f->CalcTextSizeA(size, FLT_MAX, 0.f, text, text + at).x;
+            float x1 = tb.min.x + f->CalcTextSizeA(size, FLT_MAX, 0.f, text, text + at + w.size()).x;
+            x1 = std::min(x1, tb.max.x);
+            if (x1 > x0) dl->AddRectFilled(ImVec2(x0 - 2_dp, cy - h), ImVec2(x1 + 2_dp, cy + h), col(c.theme.accent, 0.24f), 4_dp);
+            at += w.size();
         }
     }
-}
-
-std::string format_value(Item& it, const Value& v) {
-    char b[64];
-    switch (v.kind) {
-    case Kind::Bool: return v.b ? ui_text("ui.on") : ui_text("ui.off");
-    case Kind::Int:
-        if (has_options(it)) return v.i >= 0 && v.i < (int)it.options.size() ? it.options[v.i] : "-";
-        snprintf(b, sizeof b, it.fmt.empty() ? "%d" : it.fmt.c_str(), v.i);
-        return b;
-    case Kind::Float: snprintf(b, sizeof b, it.fmt.empty() ? "%.2f" : it.fmt.c_str(), v.f); return b;
-    case Kind::Vec2: {
-        char lo[24], hi[24];
-        snprintf(lo, sizeof lo, it.fmt.empty() ? "%.0f" : it.fmt.c_str(), v.v.x);
-        snprintf(hi, sizeof hi, it.fmt.empty() ? "%.0f" : it.fmt.c_str(), v.v.y);
-        return std::string(lo) + " - " + hi;
-    }
-    case Kind::Mask: {
-        std::string r;
-        for (size_t i = 0; i < it.options.size(); i++) if (v.m & (1ull << i)) r += (r.empty() ? "" : ", ") + it.options[i];
-        return r.empty() ? ui_text("ui.none") : r;
-    }
-    default: return value_to_text(v);
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Editor popup (from the right-click menu)
-// ---------------------------------------------------------------------------------------------
-void open_value_binds(ImVec2 at) {
-    ctx().vb_menu_at = at;
-    popup_open("##vbinds", false);
-}
-
-static const char* action_name(Item& it, int a) {
-    if (a == VB_Hold) return ui_text("ui.vb_hold");
-    if (a == VB_Toggle) return ui_text("ui.vb_toggle");
-    return is_bool(it) ? ui_text("ui.vb_flip") : ui_text("ui.vb_next");
-}
-
-void value_binds_popup(Item& it) {
-    Context& c = ctx();
-    Setting* s = it.s;
-    if (!s || !s->vb) return;
-    const float pw = 320_dp, pad = 10_dp, iw = pw - pad * 2.f;
-    int n = (int)s->vbinds.size();
-    float est = 30_dp + std::max(n, 1) * 34_dp + 40_dp + 60_dp + (it.bind ? 41_dp : 0.f);
-    if (!begin_popup_anim("##vbinds", c.vb_menu_at + ImVec2(2_dp, 2_dp), pw, pad, est)) return;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    vb_sync(s);
-    std::vector<ValueBind> binds = s->vbinds;
-    bool changed = false;
-    int remove = -1;
-
-    // header
-    ImVec2 hp = ImGui::GetCursorScreenPos();
-    Box head = Box::at(hp, ImVec2(iw, 24_dp));
-    icon_in(dl, head.take_left(16_dp, 8_dp), 15_dp, col(T().accent_text), TS_ICON_KEYBOARD);
-    float tw = text_w(c.bold, c.fs - 0.5_dp, ui_text("ui.key_binds"));
-    text_in(dl, c.bold, c.fs - 0.5_dp, head.take_left(tw, 8_dp), col(T().text), ui_text("ui.key_binds"));
-    text_in(dl, c.body, c.fs - 1_dp, head, col(T().faint), it.label.c_str());
-    ImGui::Dummy(ImVec2(iw, 24_dp));
-    ImGui::Dummy(ImVec2(1, 6_dp));
-
-    // the key column is as wide as the widest chip, so the rows line up without a gap
-    auto chip_w = [&](const Keybind& k, const void* id) {
-        char kl[64];
-        if (c.capture_id == id) snprintf(kl, sizeof kl, "%s", ui_text("ui.press_key")); else key_label(k, kl, sizeof kl);
-        return std::min(120_dp, std::round(std::max(64_dp, text_w(c.body, c.fs - 1_dp, kl) + 22_dp)));
-    };
-    float key_col = 64_dp;
-    if (it.bind) key_col = std::max(key_col, chip_w(*(Keybind*)it.bind->ptr(), it.bind));
-    for (int i = 0; i < (int)binds.size(); i++) key_col = std::max(key_col, chip_w(binds[i].key, (const void*)((uintptr_t)s ^ (0x9E3779B1u * (uintptr_t)(i + 1)))));
-
-    // the key that switches the setting on (toggles with .keybind()): same row layout as value binds
-    if (it.bind) {
-        Keybind& ak = *(Keybind*)it.bind->ptr();
-        ImGui::PushID("##activation");
-        ImVec2 rp = ImGui::GetCursorScreenPos();
-        const float rh = 30_dp;
-        float cw = chip_w(ak, it.bind);
-        Keybind kb = ak;
-        key_chip_ex(kb, it.bind, ImVec2(rp.x + cw, rp.y + 2_dp), rh - 4_dp, false, nullptr);
-        if (!(kb == ak)) { kb.mode = ak.mode; ak = kb; it.bind->latch = false; fire_changed(it.bind); }
-        ImVec2 ap(rp.x + key_col + 8_dp, rp.y + 4_dp);
-        const float aw = 64_dp, ah = rh - 8_dp;
-        ImGui::SetCursorScreenPos(ap);
-        if (ImGui::InvisibleButton("##mode", ImVec2(aw, ah))) { ak.mode = (BindMode)(((int)ak.mode + 1) % 3); it.bind->latch = false; fire_changed(it.bind); }
-        bool mhov = ImGui::IsItemHovered();
-        float mh = anim(ImGui::GetID("mh"), mhov ? 1.f : 0.f, 18.f);
-        tip(mhov, &ak, ui_text("ui.vb_mode_hint"));
-        const char* mode = ak.mode == BindMode::Hold ? ui_text("ui.mode_hold") : ak.mode == BindMode::Toggle ? ui_text("ui.mode_toggle") : ui_text("ui.mode_always");
-        dl->AddRectFilled(ap, ap + ImVec2(aw, ah), col(mix(T().raised, T().hover, mh)), 6_dp);
-        text_in(dl, c.body, c.fs - 1.5_dp, Box::at(ap, ImVec2(aw, ah)), col(mix(T().muted, T().text, mh)), mode, AlignCenter);
-        Box vb = Box::at(ImVec2(ap.x + aw + 8_dp, rp.y), ImVec2(iw - (ap.x - rp.x + aw + 8_dp) - 28_dp, rh));
-        icon_in(dl, vb.take_left(12_dp, 6_dp), 12_dp, col(T().faint), TS_ICON_ARROW_RIGHT);
-        bool on = detail::key_active(it.bind) && ak.key != ImGuiKey_None;
-        text_in(dl, c.body, c.fs - 0.5_dp, vb, col(on ? T().accent_text : T().text), ui_text("ui.vb_activates"));
-        if (ak.key != ImGuiKey_None) {
-            ImVec2 xp(rp.x + iw - 24_dp, rp.y + (rh - 24_dp) * 0.5f);
-            ImGui::SetCursorScreenPos(xp);
-            if (ImGui::InvisibleButton("##clear", ImVec2(24_dp, 24_dp))) { ak.key = ImGuiKey_None; ak.mods = 0; fire_changed(it.bind); }
-            float xh = anim(ImGui::GetID("xh"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
-            if (xh > 0.f) dl->AddRectFilled(xp, xp + ImVec2(24_dp, 24_dp), col(with_alpha(T().danger, 0.14f), xh), 6_dp);
-            icon_centered(dl, xp + ImVec2(12_dp, 12_dp), 13_dp, col(mix(T().faint, T().danger, xh)), TS_ICON_X);
-        }
-        ImGui::SetCursorScreenPos(rp);
-        ImGui::Dummy(ImVec2(iw, rh));
-        ImGui::PopID();
-        ImVec2 sp = ImGui::GetCursorScreenPos();
-        dl->AddLine(ImVec2(sp.x, sp.y + 4_dp), ImVec2(sp.x + iw, sp.y + 4_dp), col(T().border));
-        ImGui::Dummy(ImVec2(iw, 9_dp));
-    }
-    if (binds.empty() && !it.bind) {
-        ImVec2 ep = ImGui::GetCursorScreenPos();
-        text_in(dl, c.body, c.fs - 1_dp, Box::at(ep, ImVec2(iw, 28_dp)), col(T().faint), ui_text("ui.vb_none"), AlignCenter);
-        ImGui::Dummy(ImVec2(iw, 28_dp));
-    }
-    for (int i = 0; i < (int)binds.size(); i++) {
-        ValueBind& b = binds[i];
-        ImGui::PushID(i);
-        ImVec2 rp = ImGui::GetCursorScreenPos();
-        const float rh = 30_dp;
-        const void* cid = (const void*)((uintptr_t)s ^ (0x9E3779B1u * (uintptr_t)(i + 1)));
-        // [key chip] [action] [= value] [x]
-        bool kch = false;
-        Keybind kb = b.key;
-        // chips sit left-aligned in a 96dp column (the width key_chip_ex will use)
-        float cw = chip_w(kb, cid);
-        key_chip_ex(kb, cid, ImVec2(rp.x + cw, rp.y + 2_dp), rh - 4_dp, false, nullptr);
-        if (!(kb == b.key)) { b.key = kb; b.key.mode = BindMode::Hold; kch = true; }
-        if (kch) changed = true;
-        // action pill: click to cycle
-        int na = has_options(it) || is_bool(it) ? 3 : 2;
-        ImVec2 ap(rp.x + key_col + 8_dp, rp.y + 4_dp);
-        const float aw = 64_dp, ah = rh - 8_dp;
-        ImGui::SetCursorScreenPos(ap);
-        if (ImGui::InvisibleButton("##act", ImVec2(aw, ah))) { b.action = (uint8_t)((b.action + 1) % na); b.latched = false; changed = true; }
-        bool ahov = ImGui::IsItemHovered();
-        float ah_t = anim(ImGui::GetID("ah"), ahov ? 1.f : 0.f, 18.f);
-        tip(ahov, &b, ui_text("ui.vb_action_hint"));
-        dl->AddRectFilled(ap, ap + ImVec2(aw, ah), col(mix(T().raised, T().hover, ah_t)), 6_dp);
-        text_in(dl, c.body, c.fs - 1.5_dp, Box::at(ap, ImVec2(aw, ah)), col(mix(T().muted, T().text, ah_t)), action_name(it, b.action), AlignCenter);
-        // value: bools flip, options step, numbers take the slider's current value
-        ImVec2 vp(ap.x + aw + 8_dp, rp.y);
-        float vw = iw - (vp.x - rp.x) - 28_dp;
-        if (b.action != VB_Cycle) {
-            ImGui::SetCursorScreenPos(vp);
-            if (ImGui::InvisibleButton("##val", ImVec2(vw, rh))) {
-                Value cur = s->stored();
-                if (s->kind == Kind::Bool) b.value.b = !b.value.b;
-                else if (has_options(it)) b.value.i = (b.value.i + 1) % std::max(1, (int)it.options.size());
-                else b.value = cur;
-                changed = true;
-            }
-            bool vhov = ImGui::IsItemHovered();
-            float vh = anim(ImGui::GetID("vh"), vhov ? 1.f : 0.f, 18.f);
-            tip(vhov, &b.value, s->kind == Kind::Float || (s->kind == Kind::Int && !has_options(it)) ? ui_text("ui.vb_value_hint_number") : ui_text("ui.vb_value_hint"));
-            Box vb = Box::at(vp, ImVec2(vw, rh));
-            icon_in(dl, vb.take_left(12_dp, 6_dp), 12_dp, col(T().faint), TS_ICON_ARROW_RIGHT);
-            std::string vt = format_value(it, b.value);
-            text_in(dl, c.body, c.fs - 0.5_dp, vb, col(mix(b.active ? T().accent_text : T().text, T().accent_text, vh)), vt.c_str());
-        }
-        // remove
-        ImVec2 xp(rp.x + iw - 24_dp, rp.y + (rh - 24_dp) * 0.5f);
-        ImGui::SetCursorScreenPos(xp);
-        if (ImGui::InvisibleButton("##rm", ImVec2(24_dp, 24_dp))) remove = i;
-        float xh = anim(ImGui::GetID("xh"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
-        if (xh > 0.f) dl->AddRectFilled(xp, xp + ImVec2(24_dp, 24_dp), col(with_alpha(T().danger, 0.14f), xh), 6_dp);
-        icon_centered(dl, xp + ImVec2(12_dp, 12_dp), 13_dp, col(mix(T().faint, T().danger, xh)), TS_ICON_X);
-        ImGui::SetCursorScreenPos(rp);
-        ImGui::Dummy(ImVec2(iw, rh));
-        ImGui::Dummy(ImVec2(1, 4_dp));
-        ImGui::PopID();
-    }
-    if (remove >= 0) { binds.erase(binds.begin() + remove); changed = true; }
-
-    ImGui::Dummy(ImVec2(1, 2_dp));
-    if (small_button("##vbadd", TS_ICON_PLUS, ui_text("ui.vb_add"), ImVec2(iw, 32_dp))) {
-        ValueBind b;
-        b.value = s->stored();
-        if (s->kind == Kind::Bool) b.value.b = !b.value.b;   // a bind that does what the switch doesn't
-        binds.push_back(b);
-        changed = true;
-        begin_capture((const void*)((uintptr_t)s ^ (0x9E3779B1u * (uintptr_t)binds.size())));
-    }
-    ImGui::Dummy(ImVec2(1, 6_dp));
-    ImVec2 tp = ImGui::GetCursorScreenPos();
-    const char* help = ui_text("ui.vb_help");
-    float th = c.body->CalcTextSizeA(c.fs - 2_dp, FLT_MAX, iw, help).y;
-    add_text(dl, c.body, c.fs - 2_dp, tp, col(T().faint), help, nullptr, iw);
-    ImGui::Dummy(ImVec2(iw, th));
-    if (changed) vb_store(s, binds);
-    end_popup_anim();
 }
 
 } // namespace ts
-// ---- history.cpp -------------------------------------------------------------------------------
-// Tessera undo / redo. Instead of hooking every widget, the history compares each setting with a
-// shadow copy once nothing is being dragged, typed or clicked: whatever changed since the last
-// quiet frame is one step. A slider drag, a config load or a group paste therefore undo at once.
-
-#include <algorithm>
-#include <cstdio>
-#include <cstdlib>
-
-namespace ts {
-
-static const size_t kMaxSteps = 256;
-
-void history_init() {
-    Context& c = ctx();
-    c.shadow.clear();
-    for (Setting& s : c.settings) c.shadow.push_back(s.stored());
-    c.history_ready = true;
-}
-
-void history_frame() {
-    Context& c = ctx();
-    if (!c.history_ready) return;
-    while (c.shadow.size() < c.settings.size()) c.shadow.push_back(c.settings[c.shadow.size()].stored());
-    // wait for the gesture to finish
-    if (ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsAnyItemActive() || c.capture_id) return;
-    HistoryEntry e;
-    for (Setting& s : c.settings) {
-        Value& sh = c.shadow[s.index];
-        if (stored_equals(&s, sh)) continue;   // compared in place: no copies on quiet frames
-        Value v = s.stored();
-        if (s.history) e.changes.push_back({s.index, sh, v});
-        sh = std::move(v);
-    }
-    if (e.changes.empty()) return;
-    e.time = c.time;
-    c.redo.clear();
-    // repeated nudges of one setting (arrow keys, typing) merge into one step
-    if (!c.undo.empty() && e.changes.size() == 1) {
-        HistoryEntry& last = c.undo.back();
-        if (last.changes.size() == 1 && last.changes[0].index == e.changes[0].index && c.time - last.time < 1.0) {
-            last.changes[0].after = e.changes[0].after;
-            last.time = c.time;
-            return;
-        }
-    }
-    c.undo.push_back(std::move(e));
-    if (c.undo.size() > kMaxSteps) c.undo.erase(c.undo.begin());
-}
-
-static void apply(Setting& s, const Value& v) {
-    store_value(&s, v);
-    fire_changed(&s);
-}
-
-// A value as its widget shows it: On / Off, an option's name, the slider's format, a key chord...
-static std::string describe(Setting* s, const Value& v) {
-    std::string r;
-    if (s->owner && s->owner->s == s && s->kind != Kind::Curve && s->kind != Kind::List && s->kind != Kind::Key) r = format_value(*s->owner, v);
-    else switch (s->kind) {
-    case Kind::Key: { char b[64]; key_label(v.k, b, sizeof b); r = b; break; }
-    case Kind::Curve: r = std::to_string(v.cv.points.size()) + " pts"; break;
-    case Kind::List:
-        for (size_t i = 0; i < v.l.size(); i++) r += (i ? ", " : "") + v.l[i];
-        if (v.l.empty()) r = ui_text("ui.none");
-        break;
-    case Kind::Text:
-        if (s->role && !strcmp(s->role, "animation")) {   // colour animation: its mode
-            static const char* modes[] = {"ui.fx_static", "ui.fx_rainbow", "ui.fx_pulse", "ui.fx_gradient"};
-            int m = v.s.empty() ? 0 : std::min(std::max(atoi(v.s.c_str()), 0), 3);
-            r = ui_text(modes[m]);
-        } else if (s->role && !strcmp(s->role, "key binds")) {   // value binds: how many
-            r = v.s.empty() ? "0" : std::to_string(1 + std::count(v.s.begin(), v.s.end(), ';'));
-        } else r = v.s.empty() ? ui_text("ui.none") : v.s;
-        break;
-    default: r = value_to_text(v); break;
-    }
-    for (char& ch : r) if (ch == '\n') ch = ' ';
-    // keep the toast short: cut on a UTF-8 boundary
-    const size_t max_len = 28;
-    if (r.size() > max_len) {
-        size_t cut = max_len;
-        while (cut > 0 && ((unsigned char)r[cut] & 0xC0) == 0x80) cut--;
-        r = r.substr(0, cut) + "\xE2\x80\xA6";
-    }
-    return r;
-}
-
-// "Enabled: On -> Off" for one setting (the values it had and now has), "3 settings" for more
-static void announce(const char* verb, const HistoryEntry& e, bool backwards) {
-    Context& c = ctx();
-    std::string body;
-    if (e.changes.size() == 1) {
-        const Change& ch = e.changes[0];
-        Setting* s = &c.settings[ch.index];
-        const Value& from = backwards ? ch.after : ch.before;
-        const Value& to = backwards ? ch.before : ch.after;
-        body = setting_label(s) + ": " + describe(s, from) + "  \xE2\x86\x92  " + describe(s, to);
-    } else { char b[48]; snprintf(b, sizeof b, ui_text("ui.n_settings"), (int)e.changes.size()); body = b; }
-    notify(verb, body, Toast::Info, 1.6f);
-}
-
-static bool step(std::vector<HistoryEntry>& from, std::vector<HistoryEntry>& to, bool backwards) {
-    Context& c = ctx();
-    if (from.empty()) return false;
-    history_frame();   // record anything pending first, so it isn't lost
-    if (from.empty()) return false;
-    HistoryEntry e = std::move(from.back());
-    from.pop_back();
-    if (backwards) for (auto it = e.changes.rbegin(); it != e.changes.rend(); ++it) { apply(c.settings[it->index], it->before); c.shadow[it->index] = it->before; }
-    else for (auto& ch : e.changes) { apply(c.settings[ch.index], ch.after); c.shadow[ch.index] = ch.after; }
-    announce(backwards ? ui_text("ui.undone") : ui_text("ui.redone"), e, backwards);
-    e.time = -1.0;   // never merge into a step that came back from the other stack
-    to.push_back(std::move(e));
-    return true;
-}
-
-bool settings::undo() { return step(ctx().undo, ctx().redo, true); }
-bool settings::redo() { return step(ctx().redo, ctx().undo, false); }
-bool settings::can_undo() { return !ctx().undo.empty(); }
-bool settings::can_redo() { return !ctx().redo.empty(); }
-
-} // namespace ts
-// ---- config.cpp --------------------------------------------------------------------------------
-// Tessera configs.
-//
-// Binary format (version 1), smallest-first by design:
-//   varint  version
-//   u8      crc8 of everything after this byte (catches truncated or mangled pastes)
-//   entry*  only settings that differ from their defaults
-// entry:
-//   u24 LE  (hash21(path) << 3) | type
-//   payload by type:
-//     0 false, 1 true            (no payload)
-//     2 number                   varint(zigzag(q) << 2 | d), value = q / 10^d, d in 0..3
-//     3 f32                      4 bytes LE (numbers that don't fit the decimal form)
-//     4 colour                   RGBA8, 4 bytes
-//     5 keybind                  varint((key | mods << 16) << 2 | mode), mods = Ctrl 1, Shift 2, Alt 4, Super 8
-//     6 vec2                     two numbers (type 2 payloads)
-//     7 bytes                    varint length + UTF-8 (lists: entries joined by '\n')
-// Types are self-describing, so unknown keys (settings removed in a later build) are skipped.
-// Text form (clipboard) is base85 (Z85 alphabet) of the same bytes.
+// ---- shell/settings_tab.cpp --------------------------------------------------------------------
+// Tessera Settings tab: configs, theme, interface (overlays are added by overlays.cpp).
 
 #include <algorithm>
 #include <chrono>
@@ -19976,525 +24062,6 @@ bool settings::can_redo() { return !ctx().redo.empty(); }
 namespace fs = std::filesystem;
 
 namespace ts {
-
-static const uint32_t kFormatVersion = 1;
-static bool g_only_new = false;   // first-frame pass: only touch settings registered after init()
-static const char* kExt = ".tcfg";
-static const char* kThemeExt = ".ttheme";
-
-// ---------------------------------------------------------------------------------------------
-// Codec
-// ---------------------------------------------------------------------------------------------
-static uint8_t crc8(const uint8_t* d, size_t n) {
-    uint8_t c = 0;
-    for (size_t i = 0; i < n; i++) {
-        c ^= d[i];
-        for (int b = 0; b < 8; b++) c = (c & 0x80) ? (uint8_t)((c << 1) ^ 0x07) : (uint8_t)(c << 1);
-    }
-    return c;
-}
-
-static void put_varint(std::vector<uint8_t>& o, uint64_t v) {
-    while (v >= 0x80) { o.push_back((uint8_t)(v | 0x80)); v >>= 7; }
-    o.push_back((uint8_t)v);
-}
-static uint64_t zigzag(int64_t v) { return ((uint64_t)v << 1) ^ (uint64_t)(v >> 63); }
-static int64_t unzigzag(uint64_t v) { return (int64_t)(v >> 1) ^ -(int64_t)(v & 1); }
-static size_t varint_len(uint64_t v) { size_t n = 1; while (v >= 0x80) { v >>= 7; n++; } return n; }
-
-// Smallest exact decimal form of a float, or false if it needs raw f32.
-static bool decimal_form(float f, uint64_t& out) {
-    if (!std::isfinite(f)) return false;
-    double m = 1.0;
-    for (int d = 0; d <= 3; d++, m *= 10.0) {
-        double q = std::round((double)f * m);
-        if (std::fabs(q) > 1e15) return false;
-        if ((float)(q / m) == f) { out = (zigzag((int64_t)q) << 2) | (uint64_t)d; return true; }
-    }
-    return false;
-}
-
-static void put_number(std::vector<uint8_t>& o, float f) {
-    uint64_t v;
-    if (decimal_form(f, v)) put_varint(o, v);
-    else put_varint(o, 0);   // unreachable for vec2 in practice; keeps the stream valid
-}
-
-static uint32_t mods_bits(int mods) {
-    return ((mods & ImGuiMod_Ctrl) ? 1u : 0u) | ((mods & ImGuiMod_Shift) ? 2u : 0u) | ((mods & ImGuiMod_Alt) ? 4u : 0u) | ((mods & ImGuiMod_Super) ? 8u : 0u);
-}
-static int mods_from_bits(uint32_t b) {
-    return ((b & 1) ? ImGuiMod_Ctrl : 0) | ((b & 2) ? ImGuiMod_Shift : 0) | ((b & 4) ? ImGuiMod_Alt : 0) | ((b & 8) ? ImGuiMod_Super : 0);
-}
-
-static void put_bytes(std::vector<uint8_t>& o, const std::string& t) { put_varint(o, t.size()); o.insert(o.end(), t.begin(), t.end()); }
-
-static void put_entry(std::vector<uint8_t>& o, Setting& s, const Value& v) {
-    auto head = [&](uint32_t type) {
-        uint32_t k = (s.key << 3) | type;
-        o.push_back((uint8_t)k); o.push_back((uint8_t)(k >> 8)); o.push_back((uint8_t)(k >> 16));
-    };
-    switch (s.kind) {
-    case Kind::Bool: head(v.b ? 1 : 0); break;
-    case Kind::Int: head(2); put_varint(o, zigzag(v.i) << 2); break;
-    case Kind::Mask: head(2); put_varint(o, zigzag((int64_t)v.m) << 2); break;
-    case Kind::Float: {
-        uint64_t d;
-        if (decimal_form(v.f, d) && varint_len(d) < 4) { head(2); put_varint(o, d); }
-        else { head(3); uint32_t u; memcpy(&u, &v.f, 4); for (int i = 0; i < 4; i++) o.push_back((uint8_t)(u >> (8 * i))); }
-        break;
-    }
-    case Kind::Color: {
-        head(4);
-        ImU32 u = ImGui::ColorConvertFloat4ToU32(v.c);   // ABGR in memory order RGBA
-        for (int i = 0; i < 4; i++) o.push_back((uint8_t)(u >> (8 * i)));
-        break;
-    }
-    case Kind::Key: {
-        head(5);
-        uint64_t code = ((uint64_t)v.k.key & 0xFFFF) | ((uint64_t)mods_bits(v.k.mods) << 16);
-        put_varint(o, (code << 2) | (uint64_t)v.k.mode);
-        break;
-    }
-    case Kind::Vec2: {
-        ImVec2 p(std::round(v.v.x * 10.f) / 10.f, std::round(v.v.y * 10.f) / 10.f);
-        head(6); put_number(o, p.x); put_number(o, p.y);
-        break;
-    }
-    case Kind::Text: head(7); put_bytes(o, v.s); break;
-    case Kind::List: head(7); put_bytes(o, value_to_text(v)); break;
-    case Kind::Curve: {   // bytes: varint(x * 1000), varint(y * 1000) per point
-        std::vector<uint8_t> b;
-        for (const ImVec2& p : v.cv.points) { put_varint(b, (uint64_t)std::lround(saturate(p.x) * 1000.f)); put_varint(b, (uint64_t)std::lround(saturate(p.y) * 1000.f)); }
-        head(7); put_bytes(o, std::string(b.begin(), b.end()));
-        break;
-    }
-    }
-}
-
-std::vector<uint8_t> encode_filtered(const SettingFilter& f, bool with_defaults) {
-    std::vector<uint8_t> o;
-    put_varint(o, kFormatVersion);
-    o.push_back(0);   // crc placeholder
-    size_t crc_at = o.size() - 1;
-    for (Setting& s : ctx().settings) {
-        if (s.transient || !f(s) || (!with_defaults && s.is_default())) continue;
-        put_entry(o, s, s.stored());   // a value bind's temporary value is never saved
-    }
-    o[crc_at] = crc8(o.data() + crc_at + 1, o.size() - crc_at - 1);
-    return o;
-}
-
-std::vector<uint8_t> config::encode(bool local) {
-    return encode_filtered([local](Setting& s) { return s.local == local; });
-}
-
-struct Reader {
-    const uint8_t* p; const uint8_t* e; bool ok = true;
-    uint8_t u8() { if (p >= e) { ok = false; return 0; } return *p++; }
-    uint64_t varint() {
-        uint64_t v = 0; int shift = 0;
-        while (ok) {
-            uint8_t b = u8();
-            v |= (uint64_t)(b & 0x7F) << shift;
-            if (!(b & 0x80)) break;
-            shift += 7;
-            if (shift > 63) ok = false;
-        }
-        return v;
-    }
-    double number() { return number_of(varint()); }
-    static double number_of(uint64_t v) {
-        static const double pow10[] = {1, 10, 100, 1000};
-        return (double)unzigzag(v >> 2) / pow10[v & 3];
-    }
-};
-
-bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const SettingFilter& f, int* matched, int* dry_entries) {
-    auto fail = [&](const char* m) { if (error) *error = m; return false; };
-    Reader r{data, data + size};
-    uint64_t version = r.varint();
-    if (!r.ok || size < 2) return fail(ui_text("ui.err_not_config"));
-    if (version > kFormatVersion) return fail(ui_text("ui.err_newer"));
-    if (version < 1) return fail(ui_text("ui.err_not_config"));
-    uint8_t crc = r.u8();
-    if (crc8(r.p, (size_t)(r.e - r.p)) != crc) return fail(ui_text("ui.err_damaged"));
-
-    // parse fully before touching any value, so a bad config never half-applies
-    struct Val { Setting* s; uint32_t type; double num = 0; uint64_t raw = 0; uint32_t u = 0; uint64_t key = 0; float f = 0; ImVec2 v; std::string t; };
-    std::vector<Val> vals;
-    int entries = 0, hits = 0;
-    while (r.ok && r.p < r.e) {
-        uint32_t k = r.u8(); k |= (uint32_t)r.u8() << 8; k |= (uint32_t)r.u8() << 16;
-        Val v;
-        v.type = k & 7;
-        auto it = ctx().by_key.find(k >> 3);
-        v.s = it != ctx().by_key.end() ? it->second : nullptr;
-        switch (v.type) {
-        case 0: case 1: break;
-        case 2: v.raw = r.varint(); v.num = Reader::number_of(v.raw); break;
-        case 3: case 4: for (int i = 0; i < 4; i++) v.u |= (uint32_t)r.u8() << (8 * i); memcpy(&v.f, &v.u, 4); break;
-        case 5: v.key = r.varint(); break;
-        case 6: v.v.x = (float)r.number(); v.v.y = (float)r.number(); break;
-        case 7: {
-            uint64_t n = r.varint();
-            if (n > (uint64_t)(r.e - r.p)) { r.ok = false; break; }
-            v.t.assign((const char*)r.p, (size_t)n); r.p += n;
-            break;
-        }
-        }
-        if (!r.ok) return fail(ui_text("ui.err_damaged"));
-        entries++;
-        if (v.s && !v.s->transient && f(*v.s)) { hits++; vals.push_back(std::move(v)); }
-    }
-    if (matched) *matched = hits;
-    if (dry_entries) { *dry_entries = entries; return true; }
-
-    std::vector<Setting*> touched;
-    for (Setting& s : ctx().settings) if (!s.transient && f(s)) { s.reset(); touched.push_back(&s); }
-    // which stored types each kind reads (see the format at the top)
-    auto readable = [](Kind k, uint32_t t) {
-        switch (k) {
-        case Kind::Bool: case Kind::Int: case Kind::Float: return t <= 3;
-        case Kind::Mask: return t <= 2;
-        case Kind::Color: return t == 4;
-        case Kind::Key: return t == 5;
-        case Kind::Vec2: return t == 6;
-        case Kind::Text: case Kind::List: case Kind::Curve: return t == 7;
-        }
-        return false;
-    };
-    for (Val& v : vals) {
-        Setting& s = *v.s;
-        if (!readable(s.kind, v.type)) {
-            // the setting changed type since this was saved: it keeps its default. Give a setting
-            // a new id when its type changes, so old values are skipped instead of misread
-            fprintf(stderr, "[tessera] config: '%s' was saved as another type; using its default\n", s.path.c_str());
-            continue;
-        }
-        Value nv = s.stored();
-        double num = v.type == 0 ? 0.0 : v.type == 1 ? 1.0 : v.type == 3 ? (double)v.f : v.num;
-        bool numeric = v.type <= 3;
-        switch (s.kind) {
-        case Kind::Bool: if (numeric) nv.b = num != 0.0; break;
-        case Kind::Int:
-            if (v.type == 2 && (v.raw & 3) == 0) nv.i = (int)unzigzag(v.raw >> 2);   // exact, no float rounding
-            else if (numeric) nv.i = (int)std::lround(num);
-            break;
-        case Kind::Float: if (numeric) nv.f = (float)num; break;
-        case Kind::Mask:   // exact: a double only holds 53 bits, masks use up to 60
-            if (v.type == 2 && (v.raw & 3) == 0) nv.m = (uint64_t)unzigzag(v.raw >> 2);
-            else if (v.type <= 1) nv.m = v.type;
-            break;
-        case Kind::Color: if (v.type == 4) nv.c = ImGui::ColorConvertU32ToFloat4(v.u); break;
-        case Kind::Key:
-            if (v.type == 5) {
-                uint64_t code = v.key >> 2;
-                ImGuiKey key = (ImGuiKey)(code & 0xFFFF);
-                // a crafted config could name any 16-bit code; ImGui indexes its key tables with it
-                if (key != ImGuiKey_None && !ImGui::IsNamedKey(key)) key = ImGuiKey_None;
-                nv.k = Keybind(key, (BindMode)std::min<uint64_t>(v.key & 3u, 2u), key == ImGuiKey_None ? 0 : mods_from_bits((uint32_t)(code >> 16) & 0xF));
-            }
-            break;
-        case Kind::Vec2: if (v.type == 6) nv.v = v.v; break;
-        case Kind::Text: if (v.type == 7) nv.s = v.t; break;
-        case Kind::List: if (v.type == 7) value_from_text(Kind::List, v.t.c_str(), nv); break;
-        case Kind::Curve:
-            if (v.type == 7) {
-                Reader cr{(const uint8_t*)v.t.data(), (const uint8_t*)v.t.data() + v.t.size()};
-                Curve c;
-                c.points.clear();
-                while (cr.ok && cr.p < cr.e && (int)c.points.size() < Curve::kMaxPoints * 2) {
-                    float x = (float)cr.varint() / 1000.f, y = (float)cr.varint() / 1000.f;
-                    if (cr.ok) c.points.push_back(ImVec2(x, y));
-                }
-                if (cr.ok && c.points.size() >= 2) nv.cv = c;   // sanitize() below normalises it
-            }
-            break;
-        }
-        store_value(&s, nv);
-        // shared configs come from other people: keep what they set inside what the widget allows.
-        // Only these: settings left at their default keep it, even one outside the range on purpose
-        // (a combo at -1 for "nothing chosen")
-        sanitize(&s);
-    }
-    for (Setting* s : touched) fire_changed(s);
-    return true;
-}
-
-bool config::decode(const uint8_t* data, size_t size, std::string* error, bool local) {
-    bool only_new = g_only_new;
-    bool ok = decode_filtered(data, size, error, [local, only_new](Setting& s) { return s.local == local && !(only_new && s.loaded); });
-    if (ok && local) for (Setting& s : ctx().settings) if (s.local) s.loaded = true;
-    return ok;
-}
-
-// Z85 alphabet: no quotes, backslashes or spaces, so it survives chat apps and JSON.
-static const char kB85[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#";
-
-std::string config::to_text(const std::vector<uint8_t>& b) {
-    std::string out;
-    out.reserve(b.size() * 5 / 4 + 5);
-    for (size_t i = 0; i < b.size(); i += 4) {
-        size_t n = std::min<size_t>(4, b.size() - i);
-        uint32_t v = 0;
-        for (size_t j = 0; j < 4; j++) v = (v << 8) | (j < n ? b[i + j] : 0);
-        char chunk[5];
-        for (int j = 4; j >= 0; j--) { chunk[j] = kB85[v % 85]; v /= 85; }
-        out.append(chunk, n + 1);   // a partial group of n bytes needs n+1 characters
-    }
-    return out;
-}
-
-bool config::from_text(std::string_view text, std::vector<uint8_t>& out) {
-    int8_t map[256];
-    memset(map, -1, sizeof map);
-    for (int i = 0; i < 85; i++) map[(uint8_t)kB85[i]] = (int8_t)i;
-    std::string clean;
-    for (char ch : text) {
-        if (ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t') continue;
-        if (map[(uint8_t)ch] < 0) return false;
-        clean += ch;
-    }
-    if (clean.size() % 5 == 1) return false;
-    out.clear();
-    for (size_t i = 0; i < clean.size(); i += 5) {
-        size_t n = std::min<size_t>(5, clean.size() - i);
-        uint64_t v = 0;
-        for (size_t j = 0; j < 5; j++) v = v * 85 + (uint64_t)(j < n ? map[(uint8_t)clean[i + j]] : 84);
-        if (v > 0xFFFFFFFFull) return false;
-        for (size_t j = 0; j < n - 1; j++) out.push_back((uint8_t)(v >> (24 - 8 * j)));
-    }
-    return true;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Files, clipboard
-// ---------------------------------------------------------------------------------------------
-static fs::path dir() { return fs::path(ctx().opt.config_dir); }
-static fs::path theme_dir() { return dir() / "themes"; }
-
-static std::string clean_name(std::string_view n) {
-    std::string r;
-    for (char ch : n) {
-        unsigned char u = (unsigned char)ch;
-        if (std::isalnum(u) || ch == ' ' || ch == '-' || ch == '_' || ch == '.' || u >= 0x80) r += ch;
-    }
-    while (!r.empty() && (r.back() == ' ' || r.back() == '.')) r.pop_back();
-    while (!r.empty() && (r.front() == ' ' || r.front() == '.')) r.erase(r.begin());
-    return r.substr(0, 48);
-}
-
-static bool write_file(const fs::path& p, const std::vector<uint8_t>& b) {
-    std::error_code ec;
-    fs::create_directories(p.parent_path(), ec);
-    fs::path tmp = p; tmp += ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return false;
-        f.write((const char*)b.data(), (std::streamsize)b.size());
-        if (!f) return false;
-    }
-    fs::rename(tmp, p, ec);   // atomic replace: a crash never leaves half a config
-    return !ec;
-}
-
-static bool read_file(const fs::path& p, std::vector<uint8_t>& out) {
-    std::ifstream f(p, std::ios::binary);
-    if (!f) return false;
-    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    return true;
-}
-
-static std::vector<config::Info> list_dir(const fs::path& d, const char* ext) {
-    std::vector<config::Info> r;
-    std::error_code ec;
-    for (auto& e : fs::directory_iterator(d, ec)) {
-        if (!e.is_regular_file() || e.path().extension() != ext) continue;
-        config::Info i;
-        i.name = e.path().stem().string();
-        i.bytes = (size_t)e.file_size(ec);
-        auto t = e.last_write_time(ec);
-        i.modified = std::chrono::duration_cast<std::chrono::seconds>(t.time_since_epoch()).count();
-        r.push_back(i);
-    }
-    std::sort(r.begin(), r.end(), [](const config::Info& a, const config::Info& b) { return a.modified > b.modified; });
-    return r;
-}
-
-static void snapshot() {
-    Context& c = ctx();
-    c.config_snapshot = config::encode(false);
-    c.config_dirty = false;
-    c.files_epoch++;
-}
-
-std::string config::export_text() { return to_text(encode(false)); }
-
-bool config::import_text(std::string_view text, std::string* error) {
-    std::vector<uint8_t> b;
-    if (!from_text(text, b)) { if (error) *error = ui_text("ui.clipboard_no_config"); return false; }
-    return decode(b.data(), b.size(), error, false);
-}
-
-void config::export_clipboard() {
-    std::string t = export_text();
-    ImGui::SetClipboardText(t.c_str());
-    char body[96];
-    snprintf(body, sizeof body, ui_text("ui.config_copied_body"), t.size());
-    notify(ui_text("ui.config_copied"), body, Toast::Success);
-}
-
-bool config::import_clipboard() {
-    const char* clip = ImGui::GetClipboardText();
-    std::string err;
-    if (!clip || !import_text(clip, &err)) {
-        notify(ui_text("ui.import_failed"), err.empty() ? ui_text("ui.clipboard_empty") : err, Toast::Error);
-        return false;
-    }
-    ctx().config_dirty = true;
-    notify(ui_text("ui.config_imported"), ui_text("ui.config_imported_body"), Toast::Success);
-    return true;
-}
-
-bool config::save(std::string_view name) {
-    std::string n = clean_name(name);
-    if (n.empty()) { notify(ui_text("ui.cant_save"), ui_text("ui.cant_save_body"), Toast::Warning); return false; }
-    if (!write_file(dir() / (n + kExt), encode(false))) { notify(ui_text("ui.save_failed"), dir().string(), Toast::Error); return false; }
-    ctx().config_name = n;
-    snapshot();
-    notify(ui_text("ui.config_saved"), n, Toast::Success, 2.5f);
-    return true;
-}
-
-static bool load_config(std::string_view name, bool quiet) {
-    std::string n = clean_name(name);
-    std::vector<uint8_t> b;
-    std::string err;
-    if (!read_file(dir() / (n + kExt), b)) { notify(ui_text("ui.load_failed"), n, Toast::Error); return false; }
-    if (!config::decode(b.data(), b.size(), &err, false)) { notify(ui_text("ui.load_failed"), err.empty() ? n : err, Toast::Error); return false; }
-    ctx().config_name = n;
-    snapshot();
-    if (!quiet) notify(ui_text("ui.config_loaded"), n, Toast::Success, 2.5f);
-    return true;
-}
-
-bool config::load(std::string_view name) { return load_config(name, false); }
-
-bool config::remove(std::string_view name) {
-    std::error_code ec;
-    std::string n = clean_name(name);
-    bool ok = fs::remove(dir() / (n + kExt), ec);
-    if (ok && ctx().config_name == n) ctx().config_name.clear();
-    ctx().files_epoch++;
-    if (ok) notify(ui_text("ui.config_deleted"), n, Toast::Info, 2.5f);
-    return ok;
-}
-
-bool config::rename(std::string_view from, std::string_view to) {
-    std::error_code ec;
-    std::string a = clean_name(from), b = clean_name(to);
-    if (b.empty()) return false;
-    fs::path src = dir() / (a + kExt), dst = dir() / (b + kExt);
-    // never replace another config (a case-only rename of the same file is fine)
-    if (fs::exists(dst, ec) && !fs::equivalent(src, dst, ec)) return false;
-    fs::rename(src, dst, ec);
-    if (!ec && ctx().config_name == a) ctx().config_name = b;
-    ctx().files_epoch++;
-    return !ec;
-}
-
-std::vector<config::Info> config::list() { return list_dir(dir(), kExt); }
-
-void config::reset() {
-    for (Setting& s : ctx().settings) if (!s.local && !s.transient && !s.is_default()) { s.reset(); fire_changed(&s); }
-}
-
-const std::string& config::current() { return ctx().config_name; }
-bool config::dirty() { return ctx().config_dirty; }
-
-// ---------------------------------------------------------------------------------------------
-// Themes
-// ---------------------------------------------------------------------------------------------
-static bool is_theme(Setting& s) { return s.theme; }
-
-std::string theme::export_text() { return config::to_text(encode_filtered(is_theme)); }
-
-bool theme::import_text(std::string_view text, std::string* error) {
-    std::vector<uint8_t> b;
-    if (!config::from_text(text, b)) { if (error) *error = ui_text("ui.clipboard_no_theme"); return false; }
-    int matched = 0, entries = 0;
-    if (!decode_filtered(b.data(), b.size(), error, is_theme, &matched, &entries)) return false;
-    if (entries > 0 && matched == 0) { if (error) *error = ui_text("ui.clipboard_no_theme"); return false; }
-    return decode_filtered(b.data(), b.size(), error, is_theme);
-}
-
-bool theme::save(std::string_view name) {
-    std::string n = clean_name(name);
-    if (n.empty()) { notify(ui_text("ui.cant_save"), ui_text("ui.cant_save_body"), Toast::Warning); return false; }
-    if (!write_file(theme_dir() / (n + kThemeExt), encode_filtered(is_theme))) { notify(ui_text("ui.save_failed"), theme_dir().string(), Toast::Error); return false; }
-    ctx().files_epoch++;
-    notify(ui_text("ui.theme_saved"), n, Toast::Success, 2.5f);
-    return true;
-}
-
-bool theme::load(std::string_view name) {
-    std::string n = clean_name(name);
-    std::vector<uint8_t> b;
-    std::string err;
-    if (!read_file(theme_dir() / (n + kThemeExt), b) || !decode_filtered(b.data(), b.size(), &err, is_theme)) {
-        notify(ui_text("ui.load_failed"), err.empty() ? n : err, Toast::Error);
-        return false;
-    }
-    notify(ui_text("ui.theme_loaded"), n, Toast::Success, 2.5f);
-    return true;
-}
-
-bool theme::remove(std::string_view name) {
-    std::error_code ec;
-    std::string n = clean_name(name);
-    bool ok = fs::remove(theme_dir() / (n + kThemeExt), ec);
-    ctx().files_epoch++;
-    if (ok) notify(ui_text("ui.theme_deleted"), n, Toast::Info, 2.5f);
-    return ok;
-}
-
-std::vector<config::Info> theme::list() { return list_dir(theme_dir(), kThemeExt); }
-
-void theme::reset() {
-    for (Setting& s : ctx().settings) if (s.theme && !s.is_default()) { s.reset(); fire_changed(&s); }
-}
-
-void apply_palettes_to_theme() {
-    Context& c = ctx();
-    bool dark = raw(c.dark);
-    Palette p = palette_default(dark);
-    for (int i = 0; i < PAL_Count; i++) if (Setting* s = c.pal[dark ? 1 : 0][i]) p.c[i] = *(ImVec4*)s->ptr();
-    c.target = make_theme(p, dark, detail::live_color(c.accent.setting(), 0.f), raw(c.high_contrast));
-}
-
-// Per-machine values (theme, accent, menu key, overlay positions) save themselves.
-static fs::path local_path() { return dir() / ".interface"; }
-
-void config_frame() {
-    Context& c = ctx();
-    c.dirty_timer += c.dt;
-    // files may have been added or edited outside the app: rescan the lists when it comes back
-    bool focused = !ImGui::GetIO().AppFocusLost;
-    if (focused && !c.app_focused) c.files_epoch++;
-    c.app_focused = focused;
-    // remember the config as it changes (load, save, rename, delete), so it is kept while the
-    // option is off and nothing has been loaded yet
-    if (c.config_name != c.config_name_seen) { raw(c.last_config) = c.config_name; c.config_name_seen = c.config_name; }
-    if (c.dirty_timer < 0.25f) return;
-    c.dirty_timer = 0.f;
-    c.config_dirty = config::encode(false) != c.config_snapshot;
-    std::vector<uint8_t> local = config::encode(true);
-    if (local != c.local_snapshot && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        write_file(local_path(), local);
-        c.local_snapshot = local;
-    }
-}
 
 // ---------------------------------------------------------------------------------------------
 // Settings tab: configs, theme, interface (overlays are added by overlay.cpp)
@@ -20843,7 +24410,7 @@ static std::vector<std::string> language_files(std::vector<std::string>* names) 
     return files;
 }
 
-static void apply_language_setting() {
+void apply_language_setting() {
     Context& c = ctx();
     const std::string& v = raw(c.language);
     if (v.empty()) { i18n::reset(); return; }
@@ -20942,3706 +24509,403 @@ void build_settings_tab() {
     if (read_file(local_path(), c.local_blob)) config::decode(c.local_blob.data(), c.local_blob.size(), nullptr, true);
 }
 
-// First frame: everything the app registers after init() exists now (overlay positions, its own
-// local values), so apply per-machine values again and take the "unsaved changes" baseline.
-void config_first_frame() {
-    Context& c = ctx();
-    g_only_new = true;   // values the app set between init() and now win over the file
-    if (!c.local_blob.empty()) config::decode(c.local_blob.data(), c.local_blob.size(), nullptr, true);
-    g_only_new = false;
-    if (!raw(c.language).empty()) apply_language_setting();   // the app's own tabs exist now
-    // the config used last time, now that the app's own settings exist. A missing or damaged file
-    // shows the usual warning and is forgotten, so it isn't tried again on every start
-    if (raw(c.load_last) && !raw(c.last_config).empty() && !load_config(raw(c.last_config), true)) raw(c.last_config).clear();
-    c.local_snapshot = config::encode(true);
-    c.config_snapshot = config::encode(false);
-}
-
-// Settings that only appear later (the keybind list, once the app has binds) missed the loads
-// above: give them their per-machine value and the one from the config in use. A config that had
-// no unsaved changes still has none afterwards.
-void config_load_late(const std::vector<Setting*>& fresh) {
-    Context& c = ctx();
-    if (fresh.empty()) return;
-    bool was_clean = !c.config_dirty;
-    auto in = [&fresh](Setting& s) { return std::find(fresh.begin(), fresh.end(), &s) != fresh.end(); };
-    if (!c.local_blob.empty())
-        decode_filtered(c.local_blob.data(), c.local_blob.size(), nullptr, [&](Setting& s) { return s.local && in(s); });
-    std::vector<uint8_t> b;
-    if (!c.config_name.empty() && read_file(dir() / (c.config_name + kExt), b))
-        decode_filtered(b.data(), b.size(), nullptr, [&](Setting& s) { return !s.local && in(s); });
-    for (Setting* s : fresh) if (s->local) s->loaded = true;
-    if (was_clean) c.config_snapshot = config::encode(false);
-}
-
 } // namespace ts
-// ---- overlay.cpp -------------------------------------------------------------------------------
-// Tessera overlay widgets (watermark, graph, keybinds, spectators, custom) and notifications.
-
-#include <algorithm>
-#include <cfloat>
-#include <cstdio>
-#include <ctime>
-
-namespace ts {
-
-
-static void card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) { draw_card(dl, a, b, alpha, rounding); }
-
-// ---------------------------------------------------------------------------------------------
-// Row animation shared by lists
-// ---------------------------------------------------------------------------------------------
-RowAnim::Row* RowAnim::find(const std::string& key) {
-    for (auto& r : rows) if (r.key == key) return &r;
-    return nullptr;
-}
-
-void RowAnim::update(const std::vector<std::string>& keys) {
-    for (auto& r : rows) r.alive = false;
-    for (size_t i = 0; i < keys.size(); i++) {
-        if (Row* r = find(keys[i])) { r->alive = true; r->order = (int)i; }
-        else { Row n; n.key = keys[i]; n.order = (int)i; rows.push_back(n); }
-    }
-    int frame = ImGui::GetFrameCount();
-    if (frame - last_frame > 1) {   // was hidden: show the current state as-is
-        rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Row& r) { return !r.alive; }), rows.end());
-        for (auto& r : rows) r.t = 1.f;
-        empty_t = keys.empty() ? 1.f : 0.f;
-    }
-    last_frame = frame;
-    float k = anim_k(20.f);
-    for (auto& r : rows) ease_toward(r.t, r.alive ? 1.f : 0.f, k, 0.003f);
-    rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Row& r) { return !r.alive && r.t < 0.01f; }), rows.end());
-    // live rows keep the caller's order; leaving rows stay where they were
-    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.order < b.order; });
-    ease_toward(empty_t, keys.empty() ? 1.f : 0.f, k, 0.003f);
-}
-
-// header shared by list overlays: icon, title, count badge, divider
-static void list_header(ImDrawList* dl, ImVec2 p, float w, float head, const char* icon, const char* title, int count, float a) {
-    Context& c = ctx();
-    Box header = Box::at(p, ImVec2(w, head)).inset(14_dp, 0.f);
-    char n[8];
-    snprintf(n, sizeof n, "%d", count);
-    float cw = std::max(18_dp, std::round(text_w(c.body, c.fs - 2.5_dp, n) + 12_dp));
-    Box badge = header.take_right(cw, 8_dp).right(cw, 18_dp);
-    dl->AddRectFilled(badge.min, badge.max, col(T().raised, a), 9_dp);
-    text_in(dl, c.body, c.fs - 2.5_dp, badge, col(T().muted, a), n, AlignCenter);
-    icon_in(dl, header.take_left(16_dp, 8_dp), 15_dp, col(T().accent_text, a), icon);
-    text_in(dl, c.bold, c.fs - 0.5_dp, header, col(T().text, a), title);
-    dl->AddLine(ImVec2(p.x + 12_dp, p.y + head - 0.5f), ImVec2(p.x + w - 12_dp, p.y + head - 0.5f), col(T().border, a));
-}
-
-// ---------------------------------------------------------------------------------------------
-// Watermark: logo, title, then segments (user, fps, ping, clock)
-// ---------------------------------------------------------------------------------------------
-ImVec2 Watermark::draw(ImDrawList* dl, ImVec2 p, float a) {
-    Context& c = ctx();
-    struct Seg { const char* icon; std::string text; ImVec4 color; };
-    std::vector<Seg> segs;
-    if (c.watermark_fn) for (auto& s : c.watermark_fn()) segs.push_back({nullptr, s, T().muted});
-    else {
-        char fps[32], clock[16];
-        snprintf(fps, sizeof fps, "%.0f fps", ImGui::GetIO().Framerate);
-        std::time_t now = std::time(nullptr);
-        std::strftime(clock, sizeof clock, "%H:%M", std::localtime(&now));
-        segs.push_back({TS_ICON_USER, c.user_name, T().muted});
-        segs.push_back({TS_ICON_ACTIVITY, fps, T().muted});
-        if (c.ping_fn) {
-            float ms = c.ping_fn();
-            if (ms >= 0.f) {
-                char ping[32];
-                snprintf(ping, sizeof ping, "%.0f ms", ms);
-                // green / amber / red, softened so it reads as information rather than an alert
-                ImVec4 pc = ms < 60.f ? T().success : ms < 120.f ? T().warning : T().danger;
-                segs.push_back({TS_ICON_WIFI, ping, mix(T().muted, pc, 0.85f)});
-            }
-        }
-        segs.push_back({TS_ICON_CLOCK, clock, T().muted});
-    }
-    const float h = 34_dp, fs = c.fs - 0.5_dp, logo_s = 20_dp, gap = 12_dp, iw = 13_dp, igap = 6_dp;
-    float title_w = text_w(c.bold, fs, c.opt.title.c_str());
-    float w = gap + logo_s + 8_dp + title_w + gap;
-    for (auto& s : segs) w += 1.f + gap + (s.icon ? iw + igap : 0.f) + text_w(c.body, fs, s.text.c_str()) + gap;
-    w = std::round(w);
-    Box row = Box::at(p, ImVec2(w, h));
-    card(dl, row.min, row.max, a, 9_dp);
-    row = row.inset(gap, 0.f);
-    Box logo = row.take_left(logo_s, 8_dp).left(logo_s, logo_s);
-    dl->AddRectFilled(logo.min, logo.max, col(T().accent, a), 6_dp);
-    icon_in(dl, logo, 12_dp, col(T().on_accent, a), c.opt.logo_icon);
-    text_in(dl, c.bold, fs, row.take_left(title_w, gap), col(T().text, a), c.opt.title.c_str());
-    for (auto& s : segs) {
-        Box div = row.take_left(1.f, gap);
-        dl->AddRectFilled(ImVec2(div.min.x, p.y + 11_dp), ImVec2(div.min.x + 1.f, p.y + h - 11_dp), col(T().border, a));
-        if (s.icon) icon_in(dl, row.take_left(iw, igap), 13_dp, col(s.color, a * 0.85f), s.icon);
-        text_in(dl, c.body, fs, row.take_left(text_w(c.body, fs, s.text.c_str()), gap), col(s.color, a), s.text.c_str());
-    }
-    return ImVec2(w, h);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Keybind list: toggles with a key, standalone keybinds and value binds
-// ---------------------------------------------------------------------------------------------
-static void collect_binds(std::vector<BindRow>& out) {
-    Context& c = ctx();
-    char kb[48];
-    for (auto& tab : c.tabs)
-        for (auto& sub : tab->subs_)
-            for (auto& g : sub->groups_)
-                for (auto& it : g->items_) {
-                    if (it->bind && it->s->stored().b && ((Keybind*)it->bind->ptr())->key != ImGuiKey_None) {
-                        key_label(*(Keybind*)it->bind->ptr(), kb, sizeof kb);
-                        out.push_back({it->bind->path, it->label, kb, detail::active(it->s)});
-                    } else if (it->type == IT_Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {
-                        key_label(*(Keybind*)it->s->ptr(), kb, sizeof kb);
-                        out.push_back({it->s->path, it->label, kb, detail::active(it->s)});
-                    }
-                    if (it->s && it->s->vb) {
-                        for (size_t i = 0; i < it->s->vbinds.size(); i++) {
-                            const ValueBind& b = it->s->vbinds[i];
-                            if (b.key.key == ImGuiKey_None) continue;
-                            key_label(b.key, kb, sizeof kb);
-                            std::string label = it->label;
-                            if (b.action != VB_Cycle) label += "  " + format_value(*it, b.value);
-                            out.push_back({it->s->path + "#" + std::to_string(i), label, kb, b.active});
-                        }
-                    }
-                }
-}
-
-ImVec2 KeybindList::draw(ImDrawList* dl, ImVec2 p, float a) {
-    Context& c = ctx();
-    std::vector<BindRow> binds;
-    collect_binds(binds);
-    bool any_bound = !binds.empty();
-    // by default only what's in effect right now; rows slide in and out as keys activate
-    if (!show_all.valid() || !raw(show_all)) binds.erase(std::remove_if(binds.begin(), binds.end(), [](const BindRow& b) { return !b.on; }), binds.end());
-    std::vector<std::string> keys;
-    for (auto& b : binds) keys.push_back(b.key);
-    anim.update(keys);
-    for (auto& b : binds) last[b.key] = b;
-
-    const float w = 232_dp, head = 38_dp, row = 28_dp;
-    float rows_h = row * ease_out(anim.empty_t);
-    for (auto& r : anim.rows) rows_h += row * ease_out(r.t);
-    float h = std::round(head + rows_h + 8_dp);
-    card(dl, p, p + ImVec2(w, h), a, 10_dp);
-    list_header(dl, p, w, head, TS_ICON_KEYBOARD, ui_text("ui.keybinds"), (int)binds.size(), a);
-
-    dl->PushClipRect(p + ImVec2(0, head), p + ImVec2(w, h - 2_dp), true);
-    float y = p.y + head + 4_dp;
-    if (anim.empty_t > 0.01f) {
-        float ea = a * ease_out(anim.empty_t);
-        text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), col(T().faint, ea), any_bound ? ui_text("ui.no_active_binds") : ui_text("ui.nothing_bound"));
-        y += row * ease_out(anim.empty_t);
-    }
-    for (auto& r : anim.rows) {
-        const BindRow& b = last[r.key];
-        float et = ease_out(r.t);
-        float ra = a * et;
-        float slide = motion_px((1.f - et) * 10_dp);
-        float on = ts::anim(ImHashStr(r.key.c_str()), b.on ? 1.f : 0.f, 14.f);
-        float ry = y - row * (1.f - et) * 0.5f;   // rows grow from their centre
-        float cy = ry + row * 0.5f;
-        dl->AddCircleFilled(ImVec2(p.x + 18_dp + slide, cy), 3_dp, col(mix(T().faint, T().accent, on), ra));
-        if (on > 0.01f) dl->AddCircleFilled(ImVec2(p.x + 18_dp + slide, cy), 3_dp + 3_dp * on, col(T().accent, ra * 0.18f * on));
-        Box line(ImVec2(p.x + 30_dp + slide, ry), ImVec2(p.x + w - 14_dp + slide, ry + row));
-        float kw = std::round(text_w(c.body, c.fs - 2.5_dp, b.chip.c_str()) + 12_dp);
-        Box chip = line.take_right(kw, 8_dp).right(kw, 18_dp);
-        dl->AddRectFilled(chip.min, chip.max, col(mix(T().raised, T().accent, on * 0.18f), ra), 5_dp);
-        text_in(dl, c.body, c.fs - 2.5_dp, chip, col(mix(T().muted, T().accent_text, on), ra), b.chip.c_str(), AlignCenter);
-        text_in(dl, c.body, c.fs - 1_dp, line, col(mix(T().muted, T().text, on), ra), b.label.c_str());
-        y += row * et;
-    }
-    dl->PopClipRect();
-    for (auto it = last.begin(); it != last.end();) it = anim.find(it->first) ? std::next(it) : last.erase(it);
-    return ImVec2(w, h);
-}
-
-ImVec2 KeybindList::default_pos(ImVec2 display, ImVec2 size) const { (void)size; return ImVec2(16_dp, display.y * 0.35f); }
-
-// ---------------------------------------------------------------------------------------------
-// Spectators
-// ---------------------------------------------------------------------------------------------
-ImVec2 SpectatorList::draw(ImDrawList* dl, ImVec2 p, float a) {
-    Context& c = ctx();
-    std::vector<Spectator> now = fn ? fn() : std::vector<Spectator>();
-    std::vector<std::string> keys;
-    for (auto& s : now) { keys.push_back(s.name); last[s.name] = s; }
-    anim.update(keys);
-
-    const float w = 232_dp, head = 38_dp, row = 30_dp;
-    float rows_h = row * ease_out(anim.empty_t);
-    for (auto& r : anim.rows) rows_h += row * ease_out(r.t);
-    float h = std::round(head + rows_h + 8_dp);
-    card(dl, p, p + ImVec2(w, h), a, 10_dp);
-    list_header(dl, p, w, head, TS_ICON_EYE, ui_text("ui.spectators"), (int)now.size(), a);
-
-    dl->PushClipRect(p + ImVec2(0, head), p + ImVec2(w, h - 2_dp), true);
-    float y = p.y + head + 4_dp;
-    if (anim.empty_t > 0.01f) {
-        float ea = a * ease_out(anim.empty_t);
-        text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), col(T().faint, ea), ui_text("ui.nobody_watching"));
-        y += row * ease_out(anim.empty_t);
-    }
-    for (auto& r : anim.rows) {
-        const Spectator& s = last[r.key];
-        float et = ease_out(r.t);
-        float ra = a * et;
-        float slide = motion_px((1.f - et) * 10_dp);
-        float ry = y - row * (1.f - et) * 0.5f;
-        Box line(ImVec2(p.x + 12_dp + slide, ry), ImVec2(p.x + w - 14_dp + slide, ry + row));
-        Box av = line.take_left(20_dp, 8_dp).left(20_dp, 20_dp);
-        initials_disc(dl, av.center(), 10_dp, s.name, mix(T().raised, T().accent, 0.2f), T().accent_text, ra);
-        if (!s.detail.empty()) {
-            float dw = std::round(text_w(c.body, c.fs - 2.5_dp, s.detail.c_str()) + 12_dp);
-            Box chip = line.take_right(dw, 8_dp).right(dw, 18_dp);
-            dl->AddRectFilled(chip.min, chip.max, col(T().raised, ra), 5_dp);
-            text_in(dl, c.body, c.fs - 2.5_dp, chip, col(T().muted, ra), s.detail.c_str(), AlignCenter);
-        }
-        text_in(dl, c.body, c.fs - 1_dp, line, col(T().text, ra), s.name.c_str());
-        y += row * et;
-    }
-    dl->PopClipRect();
-    for (auto it = last.begin(); it != last.end();) it = anim.find(it->first) ? std::next(it) : last.erase(it);
-    return ImVec2(w, h);
-}
-
-ImVec2 SpectatorList::default_pos(ImVec2 display, ImVec2 size) const { return ImVec2(display.x - size.x - 16_dp, display.y * 0.35f); }
-
-// ---------------------------------------------------------------------------------------------
-// Graph
-// ---------------------------------------------------------------------------------------------
-void Graph::push(float v) {
-    if (samples.empty()) return;
-    samples[head] = v;
-    head = (head + 1) % (int)samples.size();
-    count = std::min(count + 1, (int)samples.size());
-}
-
-ImVec2 Graph::default_pos(ImVec2 display, ImVec2 sz) const { return ImVec2((display.x - sz.x) * 0.5f, display.y - sz.y - 28_dp); }
-
-ImVec2 Graph::draw(ImDrawList* dl, ImVec2 p, float a) {
-    Context& c = ctx();
-    ImVec2 sz(dp(size.x), dp(size.y));
-    ImVec2 b = p + sz;
-    card(dl, p, b, a, 10_dp);
-    int n = (int)samples.size();
-    float cur = count ? samples[(head - 1 + n) % n] : 0.f;
-
-    // title, value and unit share one baseline
-    char val[32];
-    snprintf(val, sizeof val, fmt, cur);
-    float base = std::round(p.y + 14_dp + cap_height(c.bold, c.fs + 2_dp));
-    float uw = unit.empty() ? 0.f : text_w(c.body, c.fs - 2_dp, unit.c_str()) + 4_dp;
-    float vw = text_w(c.bold, c.fs + 2_dp, val);
-    text_on_baseline(dl, c.body, c.fs - 1.5_dp, p.x + 14_dp, base, col(T().muted, a), title.c_str());
-    text_on_baseline(dl, c.bold, c.fs + 2_dp, b.x - 14_dp - uw - vw, base, col(T().text, a), val);
-    if (!unit.empty()) text_on_baseline(dl, c.body, c.fs - 2_dp, b.x - 14_dp - uw + 4_dp, base, col(T().faint, a), unit.c_str());
-
-    // auto range eases so the curve doesn't jump
-    float hi = max, lo = min;
-    if (max <= min) {
-        float m = 1e-3f;
-        for (int i = 0; i < count; i++) m = std::max(m, samples[(head - count + i + n) % n]);
-        float target = m * 1.15f;
-        shown_max += (target - shown_max) * (1.f - std::exp(-4.f * c.dt));
-        hi = shown_max;
-    }
-    ImVec2 pa(p.x + 14_dp, p.y + 38_dp), pb(b.x - 14_dp, b.y - 12_dp);
-    for (int i = 1; i <= 2; i++) {
-        float gy = std::floor(pa.y + (pb.y - pa.y) * i / 3.f) + 0.5f;
-        for (float x = pa.x; x < pb.x; x += 6_dp) dl->AddLine(ImVec2(x, gy), ImVec2(std::min(x + 2_dp, pb.x), gy), col(T().border, a));
-    }
-    if (count < 2) return sz;
-
-    std::vector<ImVec2> pts((size_t)count);
-    for (int i = 0; i < count; i++) {
-        float v = samples[(head - count + i + n) % n];
-        float t = saturate((v - lo) / std::max(1e-6f, hi - lo));
-        pts[i] = ImVec2(pa.x + (pb.x - pa.x) * (float)(i + (n - count)) / (float)(n - 1), pb.y - (pb.y - pa.y) * t);
-    }
-    // gradient fill under the line
-    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
-    ImU32 bot = col(T().accent, 0.f);
-    dl->PrimReserve((count - 1) * 6, (count - 1) * 4);
-    for (int i = 0; i < count - 1; i++) {
-        ImDrawIdx idx = (ImDrawIdx)dl->_VtxCurrentIdx;
-        float t0 = (pb.y - pts[i].y) / (pb.y - pa.y), t1 = (pb.y - pts[i + 1].y) / (pb.y - pa.y);
-        ImU32 c0 = col(T().accent, a * 0.28f * t0 + 0.02f * a), c1 = col(T().accent, a * 0.28f * t1 + 0.02f * a);
-        dl->PrimWriteVtx(pts[i], uv, c0);
-        dl->PrimWriteVtx(pts[i + 1], uv, c1);
-        dl->PrimWriteVtx(ImVec2(pts[i + 1].x, pb.y), uv, bot);
-        dl->PrimWriteVtx(ImVec2(pts[i].x, pb.y), uv, bot);
-        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 1)); dl->PrimWriteIdx((ImDrawIdx)(idx + 2));
-        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 2)); dl->PrimWriteIdx((ImDrawIdx)(idx + 3));
-    }
-    polyline(dl, pts.data(), count, col(T().accent, a), 1.75_dp);
-    dl->AddCircleFilled(pts.back(), 3_dp, col(T().accent, a));
-    dl->AddCircleFilled(pts.back(), 6_dp, col(T().accent, a * 0.2f));
-    return sz;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Registry, dragging
-// ---------------------------------------------------------------------------------------------
-// Settings > Overlays exists only while there's an overlay to list. It's created with the first
-// one, in the place it had when init() ran (hosts may add their own Settings subtabs afterwards).
-static Subtab& overlays_subtab() {
-    Context& c = ctx();
-    Tab* t = c.settings_tab;
-    std::string slug = slugify("Overlays");
-    for (auto& s : t->subs_) if (s->slug_ == slug) return *s;
-    Subtab* active = t->subs_.empty() ? nullptr : t->subs_[(size_t)std::min(std::max(t->active_, 0), (int)t->subs_.size() - 1)].get();
-    Subtab& sub = t->subtab("Overlays");
-    int at = c.overlays_sub_at;
-    if (at >= 0 && at < (int)t->subs_.size() - 1) std::rotate(t->subs_.begin() + at, t->subs_.end() - 1, t->subs_.end());
-    for (size_t i = 0; i < t->subs_.size(); i++) if (t->subs_[i].get() == active) t->active_ = (int)i;   // keep the open subtab open
-    sub.group("Widgets", 0);
-    Group& g = sub.group("Layout", 1);
-    g.text("Open the menu and drag any widget to move it. Hold Shift while dragging to snap it to the grid.");
-    g.button("Reset positions", [] {
-        for (auto& o : ctx().overlays) o->pos.set(ImVec2(-1, -1));
-    }, TS_ICON_ROTATE_CCW);
-    return sub;
-}
-
-static Group* overlays_group() { return &overlays_subtab().group("Widgets", 0); }
-
-static void register_overlay(Overlay* o, std::string_view id, std::string_view name, bool enabled, bool listed = true) {
-    o->id = std::string(id);
-    o->name = std::string(name);
-    Setting* en = make_setting("overlays." + o->id + ".enabled", Kind::Bool);
-    en->cur.b = en->def.b = enabled;
-    if (!listed) { en->transient = true; en->history = false; }   // the host's to show and hide
-    // where it sits, as a fraction of the free space (x10000), so a resolution change keeps it in
-    // the same place relative to the screen: right-edge widgets stay on the right edge, centred stay centred
-    Setting* pos = make_setting("overlays." + o->id + ".anchor", Kind::Vec2);
-    pos->cur.v = pos->def.v = ImVec2(-1, -1);
-    pos->local = true;
-    o->enabled = Var<bool>(en);
-    o->pos = Var<ImVec2>(pos);
-    o->alpha_ = enabled ? 1.f : 0.f;
-    o->opts.listed = listed;
-    if (!listed) return;
-    // a toggle for it in Settings > Overlays
-    Item* it = overlays_group()->add(IT_Toggle, id, name);
-    it->s = en;
-    en->owner = it;
-    pos->owner = it;
-    pos->role = "position";
-    if (!ctx().first_frame) apply_language();   // registered after the language was applied
-}
-
-// The keybind list sits right after the watermark (in the overlay order and in Settings), however
-// late it's registered, so it looks the same as when it was always there.
-static void register_keybind_list(bool late) {
-    Context& c = ctx();
-    if (c.keybinds_registered) return;
-    c.keybinds_registered = true;
-    size_t first_setting = c.settings.size();
-    Group* g = overlays_group();
-    size_t first_item = g->items_.size();
-    auto* kb = new KeybindList();
-    register_overlay(kb, "keybinds", "Keybind list", false);
-    Var<bool> kb_on = kb->enabled;
-    kb->show_all = g->toggle("keybinds_all", "Show inactive binds", false).local()
-        .tooltip("List every bound key, not just the ones in effect. Handy while you learn your binds.")
-        .visible_if([kb_on] { return raw(kb_on); });
-    size_t at = 0;
-    for (size_t i = 0; i < c.overlays.size(); i++) if (c.overlays[i]->id == "watermark") at = i + 1;
-    c.overlays.emplace(c.overlays.begin() + (std::ptrdiff_t)at, kb);
-    size_t item_at = 0;
-    for (size_t i = 0; i < first_item; i++) if (g->items_[i]->id == "watermark") item_at = i + 1;
-    std::rotate(g->items_.begin() + (std::ptrdiff_t)item_at, g->items_.begin() + (std::ptrdiff_t)first_item, g->items_.end());
-    if (late) {
-        std::vector<Setting*> fresh;
-        for (size_t i = first_setting; i < c.settings.size(); i++) fresh.push_back(&c.settings[i]);
-        config_load_late(fresh);
-    }
-    if (!c.first_frame) apply_language();
-}
-
-// Anything for the keybind list to show: a key slot on a toggle, a keybind row (other than the
-// menu key) or a value bind.
-static bool app_has_binds() {
-    Context& c = ctx();
-    Setting* menu = c.menu_key.setting();
-    for (Setting& s : c.settings) {
-        if (s.kind == Kind::Key && &s != menu) return true;
-        if (s.vb && !((std::string*)s.vb->ptr())->empty()) return true;
-    }
-    return false;
-}
-
-void overlays_init() {
-    Context& c = ctx();
-    c.overlays_sub_at = (int)c.settings_tab->subs_.size();
-    if (c.opt.watermark) {
-        auto* wm = new Watermark();
-        register_overlay(wm, "watermark", "Watermark", true);
-        c.overlays.emplace_back(wm);
-    }
-    if (c.opt.keybind_list == KeybindListMode::Always) register_keybind_list(false);
-}
-
-void overlays_poll(bool late) {
-    Context& c = ctx();
-    if (c.keybinds_registered || c.opt.keybind_list != KeybindListMode::Auto) return;
-    if (app_has_binds()) register_keybind_list(late);
-}
-
-Graph& overlay::graph(std::string_view id, std::string_view title, std::string_view unit, float mn, float mx, int n) {
-    Context& c = ctx();
-    std::string reg_id(id);
-    for (auto& o : c.overlays) {
-        if (o->id != reg_id) continue;
-        if (Graph* g = dynamic_cast<Graph*>(o.get())) return *g;
-        IM_ASSERT(false && "overlay id already used by another kind of overlay");
-        reg_id += ".graph";   // release builds: register it under a distinct id instead
-    }
-    auto* g = new Graph();
-    g->title = g->title_src = std::string(title);
-    g->unit = g->unit_src = std::string(unit);
-    g->min = mn;
-    g->max = mx;
-    g->samples.assign((size_t)std::max(2, n), 0.f);
-    register_overlay(g, reg_id, title, true);
-    c.overlays.emplace_back(g);
-    return *g;
-}
-
-Overlay& overlay::custom(std::string_view id, std::string_view name, std::function<ImVec2(ImDrawList*, ImVec2, float)> fn, bool enabled) {
-    Context& c = ctx();
-    std::string reg_id(id);
-    for (auto& e : c.overlays) {
-        if (e->id != reg_id) continue;
-        if (auto* co = dynamic_cast<CustomOverlay*>(e.get())) { co->fn = std::move(fn); return *co; }   // same id: replace its drawing
-        IM_ASSERT(false && "overlay id already used by another kind of overlay");
-        reg_id += ".custom";
-    }
-    auto* o = new CustomOverlay();
-    o->fn = std::move(fn);
-    register_overlay(o, reg_id, name, enabled);
-    c.overlays.emplace_back(o);
-    return *o;
-}
-
-Overlay& overlay::custom(std::string_view id, std::string_view name, std::function<ImVec2(ImDrawList*, ImVec2, float)> fn, const OverlayOpts& opts) {
-    Context& c = ctx();
-    std::string reg_id(id);
-    for (auto& e : c.overlays) {
-        if (e->id != reg_id) continue;
-        if (auto* co = dynamic_cast<CustomOverlay*>(e.get())) {   // same id: replace its drawing and options
-            co->fn = std::move(fn);
-            co->style_fade = true;
-            bool listed = co->opts.listed;
-            co->opts = opts;
-            co->opts.listed = listed;   // fixed at registration
-            return *co;
-        }
-        IM_ASSERT(false && "overlay id already used by another kind of overlay");
-        reg_id += ".custom";
-    }
-    auto* o = new CustomOverlay();
-    o->fn = std::move(fn);
-    o->style_fade = true;
-    o->opts = opts;
-    register_overlay(o, reg_id, name, opts.visible, opts.listed);
-    c.overlays.emplace_back(o);
-    return *o;
-}
-
-Overlay& overlay::spectators(std::function<std::vector<Spectator>()> fn, bool enabled) {
-    Context& c = ctx();
-    for (auto& o : c.overlays)
-        if (auto* sl = dynamic_cast<SpectatorList*>(o.get())) { sl->fn = std::move(fn); return *sl; }
-    auto* s = new SpectatorList();
-    s->fn = std::move(fn);
-    std::string reg_id = "spectators";
-    for (auto& o : c.overlays) if (o->id == reg_id) { IM_ASSERT(false && "overlay id already used by another kind of overlay"); reg_id += ".list"; }
-    register_overlay(s, reg_id, "Spectators", enabled);
-    c.overlays.emplace_back(s);
-    return *s;
-}
-
-void overlay::watermark_segments(std::function<std::vector<std::string>()> fn) { ctx().watermark_fn = std::move(fn); }
-void overlay::watermark_ping(std::function<float()> fn) { ctx().ping_fn = std::move(fn); }
-
-// An anchored position: left / centre / right and top / middle / bottom of the display, the offset
-// (design px) in from the anchored edges, so it lands in the same place at any resolution.
-static ImVec2 anchored_pos(const OverlayOpts& o, ImVec2 disp, ImVec2 sz) {
-    int col_ = 0, row_ = 0;
-    switch (o.anchor) {
-    case Anchor::None: case Anchor::TopLeft: break;
-    case Anchor::Top: col_ = 1; break;
-    case Anchor::TopRight: col_ = 2; break;
-    case Anchor::Left: row_ = 1; break;
-    case Anchor::Center: col_ = 1; row_ = 1; break;
-    case Anchor::Right: col_ = 2; row_ = 1; break;
-    case Anchor::BottomLeft: row_ = 2; break;
-    case Anchor::Bottom: col_ = 1; row_ = 2; break;
-    case Anchor::BottomRight: col_ = 2; row_ = 2; break;
-    }
-    ImVec2 off(dp(o.offset.x), dp(o.offset.y));
-    float x = col_ == 0 ? off.x : col_ == 1 ? (disp.x - sz.x) * 0.5f + off.x : disp.x - sz.x - off.x;
-    float y = row_ == 0 ? off.y : row_ == 1 ? (disp.y - sz.y) * 0.5f + off.y : disp.y - sz.y - off.y;
-    return ImVec2(std::round(x), std::round(y));
-}
-
-// While dragging, widgets snap to a grid (either edge of the widget can land on a line) and to
-// the screen's centre lines. The widget eases to its snapped spot.
-static float grid() { return 16_dp; }
-
-static float snap_axis(float raw, float size, float disp, float& guide) {
-    float centre = disp * 0.5f, g = grid();
-    if (std::fabs(raw + size * 0.5f - centre) < 10_dp) { guide = centre; return centre - size * 0.5f; }
-    float lead = std::round(raw / g) * g;
-    float trail = std::round((raw + size) / g) * g - size;
-    float v = std::fabs(lead - raw) <= std::fabs(trail - raw) ? lead : trail;
-    // keep a grid-aligned margin from the screen edges
-    return clampf(v, g, std::max(g, disp - size - g));
-}
-
-static void draw_grid(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
-    Context& c = ctx();
-    const Theme& th = c.theme;
-    float a = ease_out(t), g = grid();
-    dl->AddRectFilled(ImVec2(0, 0), disp, col(ImVec4(0, 0, 0, 1), 0.38f * a));
-    // cells, with heavier lines and little squares every 4 cells so you can count at a glance
-    float minor = (0.05f + 0.05f * snap_t) * a, major = (0.10f + 0.10f * snap_t) * a;
-    int i = 1;
-    for (float x = g; x < disp.x; x += g, i++) dl->AddRectFilled(ImVec2(std::floor(x), 0), ImVec2(std::floor(x) + 1.f, disp.y), col(ImVec4(1, 1, 1, 1), i % 4 == 0 ? major : minor));
-    i = 1;
-    for (float y = g; y < disp.y; y += g, i++) dl->AddRectFilled(ImVec2(0, std::floor(y)), ImVec2(disp.x, std::floor(y) + 1.f), col(ImVec4(1, 1, 1, 1), i % 4 == 0 ? major : minor));
-    float sq = 2_dp;
-    for (float x = g * 4.f; x < disp.x; x += g * 4.f)
-        for (float y = g * 4.f; y < disp.y; y += g * 4.f)
-            dl->AddRectFilled(ImVec2(std::floor(x) - sq + 0.5f, std::floor(y) - sq + 0.5f), ImVec2(std::floor(x) + sq + 0.5f, std::floor(y) + sq + 0.5f), col(ImVec4(1, 1, 1, 1), (0.30f + 0.25f * snap_t) * a));
-    // centre guides light up when a widget snaps to them
-    float gx = anim(ImHashStr("tessera_guide_x"), c.snap_guides.x >= 0.f ? 1.f : 0.f, 20.f);
-    float gy = anim(ImHashStr("tessera_guide_y"), c.snap_guides.y >= 0.f ? 1.f : 0.f, 20.f);
-    float cx = std::floor(disp.x * 0.5f), cy = std::floor(disp.y * 0.5f);
-    dl->AddRectFilled(ImVec2(cx, 0), ImVec2(cx + 1.f, disp.y), col(th.accent, (0.10f + 0.7f * gx) * a));
-    dl->AddRectFilled(ImVec2(0, cy), ImVec2(disp.x, cy + 1.f), col(th.accent, (0.10f + 0.7f * gy) * a));
-}
-
-// "Hold Shift to snap" pill at the top of the screen while dragging
-static void draw_drag_hint(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
-    Context& c = ctx();
-    const Theme& th = c.theme;
-    float a = ease_out(t), ca = 1.f;
-    push_panel_fade(a);
-    const char* text = snap_t > 0.5f ? ui_text("ui.snapping") : ui_text("ui.hold_shift");
-    const float h = 34_dp, fs = c.fs - 1_dp;
-    float tw = text_w(c.body, fs, text);
-    float w = std::round(14_dp + 16_dp + 8_dp + tw + 14_dp);
-    Box pill = Box::at(ImVec2(std::round((disp.x - w) * 0.5f), std::round(18_dp - motion_px((1.f - a) * 8_dp))), ImVec2(w, h));
-    draw_card(dl, pill.min, pill.max, 1.f, h * 0.5f);
-    Box row = pill.inset(14_dp, 0.f);
-    ImVec4 ic = mix(th.muted, th.accent_text, snap_t);
-    icon_in(dl, row.take_left(16_dp, 8_dp), 15_dp, col(ic, ca), snap_t > 0.5f ? TS_ICON_MAGNET : TS_ICON_ARROW_BIG_UP);
-    text_in(dl, c.body, fs, row, col(mix(th.text, th.accent_text, snap_t), ca), text);
-    pop_fade();
-}
-
-void overlays_frame() {
-    Context& c = ctx();
-    ImGuiIO& io = ImGui::GetIO();
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
-    ImVec2 disp = io.DisplaySize;
-    bool editing = c.open && c.open_t > 0.5f;
-    bool over_window = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) || ImGui::IsAnyItemActive();
-
-    if (c.dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { fire_changed(c.dragging->pos.setting()); c.dragging = nullptr; }
-    if (!editing || (c.dragging && !c.dragging->opts.draggable)) c.dragging = nullptr;
-    ease_toward(c.grid_t, c.dragging ? 1.f : 0.f, anim_k(14.f), 0.001f);   // also drives the menu's fade (draw_menu)
-    c.snap_guides = ImVec2(-1, -1);
-
-    // positions first (so the grid can show guides), then the grid, then the widgets
-    std::vector<ImVec2> target(c.overlays.size());
-    for (size_t i = 0; i < c.overlays.size(); i++) {
-        Overlay& o = *c.overlays[i];
-        ImVec2 sz = o.size_.x > 0.f ? o.size_ : ImVec2(200_dp, 60_dp);
-        ImVec2 room(std::max(0.f, disp.x - sz.x), std::max(0.f, disp.y - sz.y));
-        ImVec2 n = raw(o.pos), p;
-        if ((n.x < 0.f && n.y < 0.f) || !o.opts.draggable)   // not moved by the user (or can't be): its anchor or default
-            p = o.opts.anchor != Anchor::None ? anchored_pos(o.opts, disp, sz) : o.default_pos(disp, sz);
-        else p = ImVec2(n.x / 10000.f * room.x, n.y / 10000.f * room.y);
-        if (c.dragging == &o) {
-            ImVec2 want = io.MousePos - c.drag_offset;
-            if (io.KeyShift) p = ImVec2(snap_axis(want.x, sz.x, disp.x, c.snap_guides.x), snap_axis(want.y, sz.y, disp.y, c.snap_guides.y));
-            else p = want;   // free move; Shift snaps
-            raw(o.pos) = ImVec2(room.x > 0.f ? std::round(saturate(p.x / room.x) * 10000.f) : 0.f, room.y > 0.f ? std::round(saturate(p.y / room.y) * 10000.f) : 0.f);
-        }
-        p.x = clampf(p.x, 0.f, std::max(0.f, disp.x - sz.x));
-        p.y = clampf(p.y, 0.f, std::max(0.f, disp.y - sz.y));
-        target[i] = p;
-    }
-    float snap_t = anim(ImHashStr("tessera_snap"), c.dragging && io.KeyShift ? 1.f : 0.f, 18.f);
-    if (c.grid_t > 0.01f) {
-        draw_grid(dl, disp, c.grid_t, snap_t);
-        draw_drag_hint(ImGui::GetForegroundDrawList(), disp, c.grid_t, snap_t);
-    }
-
-    Overlay* hovered = nullptr;
-    float k = 1.f - std::exp(-40.f * c.dt);   // snaps settle quickly; the outline is drawn from the same position
-    for (size_t i = 0; i < c.overlays.size(); i++) {
-        Overlay& o = *c.overlays[i];
-        ease_toward(o.alpha_, raw(o.enabled) ? 1.f : 0.f, anim_k(20.f));
-        if (o.shown_.x < 0.f) o.shown_ = target[i];
-        if ((c.dragging == &o && !io.KeyShift) || reduced_motion()) o.shown_ = target[i];
-        else {
-            o.shown_ = o.shown_ + (target[i] - o.shown_) * k;
-            if (ImLengthSqr(target[i] - o.shown_) < 0.01f) o.shown_ = target[i];
-            else keep_animating();
-        }
-        if (o.alpha_ < 0.01f) { o.shown_ = target[i]; continue; }
-        ImVec2 p(std::round(o.shown_.x), std::round(o.shown_.y));
-        // fade + a slight scale from the centre: the motion keeps card and content reading as one piece
-        float e = ease_out(o.alpha_);
-        // built-in overlays fade through the style alpha (uniformly, see style_alpha_for); others get it as `alpha`
-        bool styled = o.fades_with_style();
-        bool drag_target = editing && o.opts.draggable;   // menu open: a draggable overlay is moved, not used
-        ImDrawList* odl;
-        if (o.opts.interactive) {
-            // its own borderless window exactly over it, so ImGui items in it take clicks; kept just
-            // behind the menu. While it's a drag target (or fading out) it ignores input.
-            char name[96];
-            snprintf(name, sizeof name, "##tsov_%s", o.id.c_str());
-            ImGui::SetNextWindowPos(p);
-            ImGui::SetNextWindowSize(ImVec2(std::max(o.size_.x, 1.f), std::max(o.size_.y, 1.f)));
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
-            ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-                                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse;
-            if (drag_target || !raw(o.enabled)) flags |= ImGuiWindowFlags_NoInputs;
-            ImGui::Begin(name, nullptr, flags);
-            if (ImGuiWindow* menu = ImGui::FindWindowByName("##tessera")) ImGui::BringWindowToDisplayBehind(ImGui::GetCurrentWindow(), menu);
-            odl = ImGui::GetWindowDrawList();
-            odl->PushClipRectFullScreen();   // shadows reach outside the window
-            ImGui::SetCursorScreenPos(p);
-            if (styled) push_panel_fade(e);
-            o.size_ = o.draw(odl, p, styled ? 1.f : e);
-            if (styled) pop_fade();
-            odl->PopClipRect();
-            ImGui::End();
-            ImGui::PopStyleVar(3);
-        } else {
-            // the lifted widget draws above everything, menu included
-            odl = c.dragging == &o ? ImGui::GetForegroundDrawList() : dl;
-            int vtx0 = odl->VtxBuffer.Size;
-            if (styled) push_panel_fade(e);
-            o.size_ = o.draw(odl, p, styled ? 1.f : e);
-            if (styled) pop_fade();
-            float sc = reduced_motion() ? 1.f : 0.94f + 0.06f * e;   // (interactive ones don't scale: their items must stay under the mouse)
-            if (sc < 0.999f) scale_verts(odl, vtx0, p + o.size_ * 0.5f, sc, false);
-        }
-        bool hov = drag_target && !over_window && ImGui::IsMouseHoveringRect(p, p + o.size_, false);
-        if (hov) hovered = &o;
-        if (o.opts.draggable) {
-            float hl = anim(ImHashStr(o.id.c_str()), (hov || c.dragging == &o) ? 1.f : 0.f, 16.f);
-            if (hl > 0.01f) stroke_rect(odl, p - ImVec2(3_dp, 3_dp), p + o.size_ + ImVec2(3_dp, 3_dp), col(c.theme.accent, 0.8f * hl), 12_dp, 1.5_dp);
-            tip(hov && !c.dragging, &o, ui_text("ui.drag_to_move"));
-        }
-    }
-    if (hovered && !c.dragging && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        c.dragging = hovered;
-        c.drag_offset = io.MousePos - hovered->shown_;
-    }
-    if (hovered || c.dragging) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-    c.overlay_hovered = hovered != nullptr;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Notifications
-// ---------------------------------------------------------------------------------------------
-void shell::notify(std::string_view title, std::string_view body, Toast type, float seconds) {
-    Context& c = ctx();
-    ToastItem t;
-    t.title = std::string(title);
-    t.body = std::string(body);
-    t.type = type;
-    t.duration = seconds;
-    t.id = ++c.toast_counter;
-    c.toasts.insert(c.toasts.begin(), std::move(t));
-    int live = 0;
-    for (auto& x : c.toasts) if (!x.closing && ++live > 4) x.closing = true;
-}
-
-void toasts_frame() {
-    Context& c = ctx();
-    ImGuiIO& io = ImGui::GetIO();
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const float w = 320_dp, pad = 14_dp, gap = 10_dp, icon_r = 16_dp;
-    const float title_fs = c.fs, body_fs = c.fs - 1_dp;
-    float bottom = io.DisplaySize.y - 20_dp;
-    float k = anim_k(14.f);
-    c.toast_hovered = false;
-    if (!c.toasts.empty()) keep_animating();   // they age, slide and fade
-
-    for (size_t i = 0; i < c.toasts.size(); i++) {
-        ToastItem& t = c.toasts[i];
-        // layout: [icon disc] [title / body]  [x]
-        const float text_x = pad + icon_r * 2.f + 12_dp;
-        const float text_w_max = w - text_x - pad - 18_dp;
-        float title_h = title_fs + 2_dp;
-        float body_h = t.body.empty() ? 0.f : c.body->CalcTextSizeA(body_fs, FLT_MAX, text_w_max, t.body.c_str()).y;
-        float block_h = title_h + (body_h > 0.f ? 3_dp + body_h : 0.f);
-        float h = std::round(std::max(icon_r * 2.f, block_h) + pad * 2.f);
-        float target_y = bottom - h;
-        if (t.y < 0.f) t.y = target_y;
-        t.y += (target_y - t.y) * k;
-        t.in += ((t.closing ? 0.f : 1.f) - t.in) * k;
-        float e = ease_out(t.in);
-        float x = io.DisplaySize.x - 20_dp - w + motion_px((1.f - e) * 40_dp);
-        ImVec2 a(std::round(x), std::round(t.y)), b(a.x + w, a.y + h);
-        bool hov = ImGui::IsMouseHoveringRect(a, b, false);
-        if (hov) c.toast_hovered = true;
-        float hv = anim(ImHashStr("tessera_toast") ^ t.id, hov ? 1.f : 0.f, 16.f);
-        if (!hov && !t.closing) t.age += c.dt;
-        if (hov && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) t.closing = true;
-        if (t.age >= t.duration) t.closing = true;
-
-        const Theme& th = T();
-        ImVec4 tint = t.type == Toast::Success ? th.success : t.type == Toast::Warning ? th.warning : t.type == Toast::Error ? th.danger : th.info;
-        const char* icon = t.type == Toast::Success ? TS_ICON_CHECK : t.type == Toast::Warning ? TS_ICON_TRIANGLE_ALERT : t.type == Toast::Error ? TS_ICON_X : TS_ICON_INFO;
-        push_panel_fade(e);   // card first, then its content (see push_panel_fade)
-        card(dl, a, b, 1.f, 12_dp);
-        const float ce = 1.f;
-
-        // icon in a tinted disc, centred on the text block (near the title when the body is long)
-        float block_top = a.y + (h - block_h) * 0.5f;
-        ImVec2 ic(a.x + pad + icon_r, std::round(block_top + block_h * 0.5f));
-        if (block_h > icon_r * 2.f + 16_dp) ic.y = std::round(block_top + title_h * 0.5f + icon_r * 0.5f);
-        dl->AddCircleFilled(ic, icon_r, col(tint, 0.15f * ce));
-        icon_centered(dl, ic, 15_dp, col(tint, ce), icon);
-
-        // time left: a full-width bar flush with the bottom edge, following the card's corners
-        float left = 1.f - saturate(t.age / t.duration);
-        const float bar_h = 3_dp;
-        fill_clipped(dl, ImVec2(a.x, b.y - bar_h), b, a, b, 12_dp, col(tint, 0.14f * ce));
-        fill_clipped(dl, ImVec2(a.x, b.y - bar_h), ImVec2(a.x + w * left, b.y), a, b, 12_dp, col(tint, 0.9f * ce));
-
-        Box title(ImVec2(a.x + text_x, block_top), ImVec2(a.x + text_x + text_w_max, block_top + title_h));
-        text_in(dl, c.bold, title_fs, title, col(th.text, ce), t.title.c_str());
-        if (!t.body.empty()) add_text(dl, c.body, body_fs, ImVec2(a.x + text_x, block_top + title_h + 3_dp), col(th.muted, ce), t.body.c_str(), nullptr, text_w_max);
-
-        // close affordance, only on hover
-        if (hv > 0.01f) {
-            ImVec2 xc(b.x - 16_dp, a.y + 16_dp);
-            dl->AddCircleFilled(xc, 9_dp, col(th.hover, hv * ce));
-            icon_centered(dl, xc, 12_dp, col(th.muted, hv * ce), TS_ICON_X);
-        }
-        pop_fade();
-        bottom -= (h + gap) * (t.closing ? e : 1.f);   // closing toasts hand their space back
-    }
-    for (const ToastItem& t : c.toasts)
-        if (t.closing && t.in < 0.02f) c.anims.erase(ImHashStr("tessera_toast") ^ t.id);   // its hover animation goes with it
-    c.toasts.erase(std::remove_if(c.toasts.begin(), c.toasts.end(), [](const ToastItem& t) { return t.closing && t.in < 0.02f; }), c.toasts.end());
-}
-
-} // namespace ts
-// ---- i18n.cpp ----------------------------------------------------------------------------------
-// Tessera translations.
-//
-// A language is a flat map id -> text. Files are either lines of "key = text" ('#' comments,
-// "\n" for a line break) or a JSON object whose nested objects join with dots ("_" is the
-// object's own text). Settings are
-// keyed by their path, so the same ids you use in code ("aim.general.fov") translate them.
-// Built-in strings use "ui.*" keys; i18n::export_template() writes every key in use.
+// ---- shell/sidebar.cpp -------------------------------------------------------------------------
+// Tessera sidebar: logo, tabs, profile.
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <cstdio>
-#include <ctime>
-#include <fstream>
-#include <sstream>
+#include <cstdlib>
 
 namespace ts {
 
-// Built-in strings and their English text.
-struct UiString { const char* key; const char* en; };
-static const UiString kUi[] = {
-    {"ui.search_title", "Search"},
-    {"ui.search_placeholder", "Search settings"},
-    {"ui.search_hint", "Search (%s+F)"},
-    {"ui.key_ctrl", "Ctrl"},
-    {"ui.key_cmd", "Cmd"},
-    {"ui.result", "%d result"},
-    {"ui.results", "%d results"},
-    {"ui.no_results", "Nothing matches \"%s\""},
-    {"ui.no_results_hint", "Try a shorter word, or the name of a tab"},
-    {"ui.open_page", "Open this page"},
-    {"ui.undone", "Undone"},
-    {"ui.redone", "Redone"},
-    {"ui.n_settings", "%d settings"},
-    {"ui.to_light", "Switch to light theme"},
-    {"ui.to_dark", "Switch to dark theme"},
-    {"ui.expand_sidebar", "Expand sidebar"},
-    {"ui.collapse_sidebar", "Collapse sidebar"},
-    {"ui.unsaved_changes", "Unsaved config changes"},
-    {"ui.no_config_to_save", "No config to save to"},
-    {"ui.no_config_to_save_body", "Name one in Settings > Configs"},
-    // groups
-    {"ui.group_menu", "Group actions"},
-    {"ui.group_reset", "Reset group"},
-    {"ui.group_copy", "Copy group"},
-    {"ui.group_paste", "Paste group"},
-    {"ui.group_copied", "Group copied"},
-    {"ui.group_copied_body", "%d changed, %d characters"},
-    {"ui.group_pasted", "Group pasted"},
-    {"ui.group_turn_on", "Turn this group on"},
-    {"ui.group_turn_off", "Turn this group off"},
-    {"ui.group_off", "This group is turned off"},
-    {"ui.paste_failed", "Can't paste that"},
-    {"ui.paste_other_group", "Those settings belong to another group"},
-    {"ui.subtab_reset", "Reset subtab"},
-    {"ui.subtab_copy", "Copy subtab"},
-    {"ui.subtab_paste", "Paste subtab"},
-    {"ui.subtab_copied", "Subtab copied"},
-    {"ui.subtab_pasted", "Subtab pasted"},
-    {"ui.paste_other_subtab", "Those settings belong to another subtab"},
-    {"ui.tab_reset", "Reset tab"},
-    {"ui.tab_copy", "Copy tab"},
-    {"ui.tab_paste", "Paste tab"},
-    {"ui.tab_copied", "Tab copied"},
-    {"ui.tab_pasted", "Tab pasted"},
-    {"ui.paste_other_tab", "Those settings belong to another tab"},
-    {"ui.clipboard_no_settings", "The clipboard doesn't hold copied settings"},
-    // settings rows
-    {"ui.reset_default", "Reset to default"},
-    {"ui.copy_value", "Copy value"},
-    {"ui.paste_value", "Paste value"},
-    {"ui.copy_color", "Copy colour"},
-    {"ui.paste_color", "Paste colour"},
-    {"ui.cant_paste", "Can't paste that here"},
-    {"ui.cant_paste_kind", "The clipboard holds a different kind of value"},
-    {"ui.clipboard_empty", "The clipboard is empty"},
-    {"ui.type_value", "Click to type a value"},
-    {"ui.none", "None"},
-    {"ui.on", "On"},
-    {"ui.off", "Off"},
-    {"ui.curve_hint", "Click to add a point and drag to move it. Double-click a point to remove it."},
-    {"ui.list_empty", "No entries yet"},
-    {"ui.list_add", "Add"},
-    {"ui.list_add_hint", "Add an entry"},
-    // keys
-    {"ui.key_none", "None"},
-    {"ui.key_always", "Always"},
-    {"ui.press_key", "Press a key"},
-    {"ui.mode_hold", "Hold"},
-    {"ui.mode_toggle", "Toggle"},
-    {"ui.mode_always", "Always"},
-    {"ui.key_hint", "Click to bind (hold modifier keys for a combination). Right-click for hold / toggle / always. Esc cancels, Backspace clears."},
-    {"ui.key_hint_short", "Click to bind. Esc cancels, Backspace clears."},
-    {"ui.key_binds", "Key binds"},
-    {"ui.vb_none", "No key binds yet"},
-    {"ui.vb_add", "Add key bind"},
-    {"ui.vb_hold", "Hold"},
-    {"ui.vb_toggle", "Toggle"},
-    {"ui.vb_flip", "Flip"},
-    {"ui.vb_next", "Next"},
-    {"ui.vb_action_hint", "Click to change what the key does"},
-    {"ui.vb_mode_hint", "Hold: on while the key is down. Toggle: each press switches it. Always: ignores the key."},
-    {"ui.vb_activates", "Turns it on"},
-    {"ui.vb_value_hint", "Click to change the value"},
-    {"ui.vb_value_hint_number", "Click to use the slider's current value"},
-    {"ui.vb_help", "Hold: the value applies while the key is down. Toggle: press to switch it on and off. Flip / Next: each press changes the setting itself. Right-click any setting to open this."},
-    // colours
-    {"ui.fx_static", "Static"},
-    {"ui.fx_rainbow", "Rainbow"},
-    {"ui.fx_pulse", "Pulse"},
-    {"ui.fx_gradient", "Gradient"},
-    {"ui.fx_from", "From"},
-    {"ui.fx_to", "To"},
-    {"ui.fx_speed", "Speed"},
-    // overlays
-    {"ui.keybinds", "Keybinds"},
-    {"ui.nothing_bound", "Nothing bound"},
-    {"ui.no_active_binds", "None active"},
-    {"ui.spectators", "Spectators"},
-    {"ui.nobody_watching", "Nobody is watching"},
-    {"ui.drag_to_move", "Drag to move"},
-    {"ui.hold_shift", "Hold Shift to snap to the grid"},
-    {"ui.snapping", "Snapping to the grid"},
-    // configs
-    {"ui.no_configs", "No configs yet. Name one below."},
-    {"ui.new_config_hint", "New config name"},
-    {"ui.create", "Create"},
-    {"ui.selected", "Selected"},
-    {"ui.select_config", "Select a config"},
-    {"ui.load", "Load"},
-    {"ui.save", "Save"},
-    {"ui.delete", "Delete"},
-    {"ui.confirm_delete", "Click to confirm"},
-    {"ui.copy", "Copy"},
-    {"ui.paste", "Paste"},
-    {"ui.reset", "Reset"},
-    {"ui.reset_all", "Reset to defaults"},
-    {"ui.copy_config_hint", "Copy every changed setting as one line of text"},
-    {"ui.paste_config_hint", "Apply settings someone copied as text"},
-    {"ui.settings_reset", "Settings reset"},
-    {"ui.settings_reset_body", "Every value is back to its default"},
-    {"ui.file_meta", "%s  -  %zu bytes"},
-    {"ui.just_now", "just now"},
-    {"ui.minutes_ago", "%lldm ago"},
-    {"ui.hours_ago", "%lldh ago"},
-    {"ui.days_ago", "%lldd ago"},
-    {"ui.config_copied", "Config copied"},
-    {"ui.config_copied_body", "%zu characters, ready to paste"},
-    {"ui.config_imported", "Config imported"},
-    {"ui.config_imported_body", "Save it to keep it"},
-    {"ui.config_saved", "Config saved"},
-    {"ui.config_loaded", "Config loaded"},
-    {"ui.config_deleted", "Config deleted"},
-    {"ui.import_failed", "Import failed"},
-    {"ui.load_failed", "Load failed"},
-    {"ui.save_failed", "Save failed"},
-    {"ui.cant_save", "Can't save"},
-    {"ui.cant_save_body", "Give it a name"},
-    {"ui.clipboard_no_config", "The clipboard doesn't hold a config"},
-    {"ui.err_not_config", "Not a Tessera config"},
-    {"ui.err_newer", "Made by a newer version"},
-    {"ui.err_damaged", "Damaged or incomplete"},
-    // themes
-    {"ui.preset_graphite", "Graphite"},
-    {"ui.preset_midnight", "Midnight"},
-    {"ui.preset_carbon", "Carbon"},
-    {"ui.preset_paper", "Paper"},
-    {"ui.preset_sand", "Sand"},
-    {"ui.preset_mist", "Mist"},
-    {"ui.accent_emerald", "Emerald"},
-    {"ui.accent_teal", "Teal"},
-    {"ui.accent_sky", "Sky"},
-    {"ui.accent_blue", "Blue"},
-    {"ui.accent_amber", "Amber"},
-    {"ui.accent_orange", "Orange"},
-    {"ui.accent_rose", "Rose"},
-    {"ui.accent_lime", "Lime"},
-    {"ui.no_themes", "No saved themes"},
-    {"ui.new_theme_hint", "Theme name"},
-    {"ui.reset_theme_hint", "Default colours and accent"},
-    {"ui.theme_saved", "Theme saved"},
-    {"ui.theme_loaded", "Theme loaded"},
-    {"ui.theme_deleted", "Theme deleted"},
-    {"ui.theme_copied", "Theme copied"},
-    {"ui.theme_copied_body", "Paste it in Settings > Theme on another machine"},
-    {"ui.theme_applied", "Theme applied"},
-    {"ui.clipboard_no_theme", "The clipboard doesn't hold a theme"},
-    {"ui.language_failed", "Language failed to load"},
-    {"ui.language_loaded", "Language changed"},
-    {"ui.date_format", "%d/%m/%Y"},
-};
-
 // ---------------------------------------------------------------------------------------------
-// Lookup
+// Sidebar
 // ---------------------------------------------------------------------------------------------
-static const char* english(const char* key) {
-    for (auto& s : kUi) if (!strcmp(s.key, key)) return s.en;
-    return nullptr;
-}
-
-const char* ui_text(const char* key) {
-    // cached by the key's address (keys are literals), rebuilt when the language changes
+static void draw_avatar(ImDrawList* dl, ImVec2 center, float r, float alpha) {
     Context& c = ctx();
-    auto& cache = c.ui_cache;
-    if (c.ui_cache_gen != c.lang_gen) { cache.clear(); c.ui_cache_gen = c.lang_gen; }
-    auto it = cache.find(key);
-    if (it != cache.end()) return it->second;
-    const char* r = nullptr;
-    auto t = c.lang.find(key);
-    if (t != c.lang.end()) r = t->second.c_str();
-    if (!r) r = english(key);
-    if (!r) { IM_ASSERT(false && "unknown ui string"); r = key; }
-    cache[key] = r;
-    return r;
+    const Theme& t = c.theme;
+    ImVec2 a = center - ImVec2(r, r), b = center + ImVec2(r, r);
+    if (c.avatar != ImTextureID_Invalid) dl->AddImageRounded(ImTextureRef(c.avatar), a, b, ImVec2(0, 0), ImVec2(1, 1), col(ImVec4(1, 1, 1, 1), alpha), r);
+    else initials_disc(dl, center, r, c.user_name, mix(t.raised, t.accent, 0.22f), t.accent_text, alpha);
+    stroke_rect(dl, a, b, col(with_alpha(t.text, 0.08f), alpha), r, 1.f);
+    // online dot with a ring in the sidebar colour
+    ImVec2 dot = center + ImVec2(r * 0.72f, r * 0.72f);
+    dl->AddCircleFilled(dot, 4.5_dp, col(t.sidebar, alpha));
+    dl->AddCircleFilled(dot, 3_dp, col(t.success, alpha));
 }
 
-bool mac_keys() { return ImGui::GetIO().ConfigMacOSXBehaviors; }
-const char* shortcut_mod() { return mac_keys() ? ui_text("ui.key_cmd") : ui_text("ui.key_ctrl"); }
-
-const char* i18n::tr(const char* key, const char* fallback) {
+void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw) {
     Context& c = ctx();
-    if (c.app_strings.find(key) == c.app_strings.end()) c.app_strings[key] = fallback ? fallback : "";
-    auto t = c.lang.find(key);
-    return t != c.lang.end() ? t->second.c_str() : fallback;
-}
+    const Theme& t = c.theme;
+    float label_a = saturate(1.f - c.sidebar_t * 2.f);
 
-Text i18n::text(std::string_view key, std::string_view fallback, std::vector<std::string> args) {
-    Text t{std::string(key), std::string(fallback), std::move(args)};
-    if (has_ctx()) ctx().app_strings.emplace(t.key, t.fallback);
-    return t;
-}
-
-std::string i18n::Text::str() const {
-    std::string pattern = key.empty() ? fallback : tr(key.c_str(), fallback.c_str());
-    std::string out;
-    for (size_t i = 0; i < pattern.size(); i++) {
-        if (pattern[i] == '{' && i + 2 < pattern.size() && std::isdigit((unsigned char)pattern[i + 1]) && pattern[i + 2] == '}') {
-            size_t n = (size_t)(pattern[i + 1] - '0');
-            if (n < args.size()) out += args[n];
-            i += 2;
-        } else out += pattern[i];
+    // brand
+    ImVec2 logo(wp.x + 18_dp, wp.y + 18_dp);
+    dl->AddRectFilled(logo, logo + ImVec2(32_dp, 32_dp), col(t.accent), 9_dp);
+    icon_centered(dl, logo + ImVec2(16_dp, 16_dp), 18_dp, col(t.on_accent), c.opt.logo_icon);
+    if (label_a > 0.f) {
+        dl->PushClipRect(wp, ImVec2(wp.x + sw - 8_dp, wp.y + ws.y), true);
+        // two lines centred as a block on the logo
+        Box lines = Box::at(ImVec2(logo.x + 44_dp, logo.y), ImVec2(sw - 70_dp, 32_dp));
+        text_in(dl, c.bold, c.fs + 1_dp, lines.take_top(17_dp, 1_dp), col(t.text, label_a), c.opt.title.c_str());
+        text_in(dl, c.body, c.fs - 2_dp, lines, col(t.faint, label_a), c.opt.subtitle.c_str());
+        dl->PopClipRect();
     }
-    return out;
-}
 
-std::string i18n::date(int64_t unix_seconds) {
-    std::time_t t = (std::time_t)unix_seconds;
-    std::tm tmv = *std::localtime(&t);
-    char b[64];
-    if (!std::strftime(b, sizeof b, ui_text("ui.date_format"), &tmv)) std::strftime(b, sizeof b, "%d/%m/%Y", &tmv);
-    return b;
-}
-
-std::string tr_key_for(Group* g, const std::string& text) { return g->key() + "." + slugify(text).substr(0, 40); }
-
-static std::string lookup(const std::string& key, const std::string& fallback) {
-    auto& m = ctx().lang;
-    auto t = m.find(key);
-    return t != m.end() ? t->second : fallback;
-}
-
-// printf conversions in order ("%d", "%zu", "%s"...): a translation must use the same ones,
-// otherwise a bad file could crash the formatter.
-static std::string conversions(const std::string& s) {
-    std::string r;
-    for (size_t i = 0; i < s.size(); i++) {
-        if (s[i] != '%') continue;
-        if (i + 1 < s.size() && s[i + 1] == '%') { i++; continue; }
-        size_t j = i + 1;
-        while (j < s.size() && strchr("-+ #0123456789.", s[j])) j++;
-        std::string len;
-        while (j < s.size() && strchr("hlLzjt", s[j])) len += s[j++];
-        if (j < s.size()) r += len + s[j] + ",";
-        i = j;
-    }
-    return r;
-}
-
-void apply_language() {
-    Context& c = ctx();
-    // overlay graphs: title by the same key as their toggle in Settings > Overlays
-    for (auto& o : c.overlays)
-        if (Graph* g = dynamic_cast<Graph*>(o.get())) {
-            std::string key = "settings.overlays." + o->id;
-            g->title = lookup(key, g->title_src);
-            g->unit = lookup(key + ".unit", g->unit_src);
-        }
-    for (auto& tab : c.tabs) {
-        tab->label_ = lookup(tab->slug_, tab->name_);
-        if (!tab->badge_src_.empty()) tab->badge_ = lookup(tab->slug_ + ".badge", tab->badge_src_);
-        for (auto& sub : tab->subs_) {
-            if (!sub->slug_.empty()) sub->label_ = lookup(tab->slug_ + "." + sub->slug_, sub->name_);
-            for (auto& g : sub->groups_) {
-                if (!g->name_.empty()) g->label_ = lookup(g->key() + ".title", g->name_);
-                for (auto& it : g->items_) {
-                    std::string key = it->id.empty() ? (it->label_src.empty() ? std::string() : tr_key_for(g.get(), it->label_src)) : g->path(it->id);
-                    if (key.empty()) continue;
-                    it->label = lookup(key, it->label_src);
-                    it->tooltip = lookup(key + ".tooltip", it->tooltip_src);
-                    if (!it->badge_src.empty()) it->badge = lookup(key + ".badge", it->badge_src);
-                    if (!it->options_src.empty()) {
-                        std::string opts = lookup(key + ".options", "");
-                        std::vector<std::string> parts;
-                        size_t start = 0;
-                        while (!opts.empty() && start <= opts.size()) {
-                            size_t bar = opts.find('|', start);
-                            std::string part = opts.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
-                            while (!part.empty() && part.front() == ' ') part.erase(part.begin());
-                            while (!part.empty() && part.back() == ' ') part.pop_back();
-                            parts.push_back(part);
-                            if (bar == std::string::npos) break;
-                            start = bar + 1;
-                        }
-                        it->options = parts.size() == it->options_src.size() ? parts : it->options_src;
-                    }
-                }
+    const float row_h = 38_dp, x0 = wp.x + 12_dp, rw = sw - 24_dp;
+    float y = wp.y + 78_dp;
+    float active_y = -1.f;
+    std::unordered_map<Tab*, float> row_y;   // this frame's row offsets, for the sliding highlight
+    auto tab_row = [&](Tab* tab, float ry) {
+        ImGui::SetCursorScreenPos(ImVec2(x0, ry));
+        ImGui::PushID(tab);
+        bool clicked = ImGui::InvisibleButton("##tab", ImVec2(rw, row_h));
+        bool hov = ImGui::IsItemHovered();
+        if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) request_scope_menu(tab, nullptr);
+        if (clicked && (c.active_tab != tab || c.search[0])) { c.active_tab = tab; c.search[0] = 0; }
+        bool act = c.active_tab == tab && !c.search[0];
+        float h = anim(ImGui::GetID("hov"), hov && !act ? 1.f : 0.f, 18.f);
+        float a = anim(ImGui::GetID("act"), act ? 1.f : 0.f, 16.f);
+        if (h > 0.f) dl->AddRectFilled(ImVec2(x0, ry), ImVec2(x0 + rw, ry + row_h), col(t.hover, h * 0.55f), 8_dp);
+        if (act) active_y = ry;
+        row_y[tab] = ry - wp.y;
+        ImVec4 ic = mix(mix(t.muted, t.text, h), t.accent_text, a);
+        ImVec4 tc = mix(mix(t.muted, t.text, h), t.text, a);
+        // fixed x: the centre of the collapsed rail, so icons don't drift while the width animates
+        float icx = wp.x + 34_dp;
+        const char* icon = tab->icon_.empty() ? TS_ICON_CIRCLE : tab->icon_.c_str();
+        icon_centered(dl, ImVec2(icx, ry + row_h * 0.5f), 17_dp, col(ic), icon);
+        if (tab == c.settings_tab) {
+            float dt = anim(ImGui::GetID("dirty"), c.config_dirty ? 1.f : 0.f, 16.f);
+            if (dt > 0.01f) {
+                ImVec2 dc(icx + 8_dp, ry + row_h * 0.5f - 8_dp);
+                dl->AddCircleFilled(dc, 4.5_dp * ease_out(dt), col(act ? t.raised : t.sidebar, dt));
+                dl->AddCircleFilled(dc, 3_dp * ease_out(dt), col(t.warning, dt));
             }
         }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Files
-// ---------------------------------------------------------------------------------------------
-static void unescape(std::string& s) {
-    std::string r;
-    for (size_t i = 0; i < s.size(); i++) {
-        if (s[i] == '\\' && i + 1 < s.size()) {
-            char n = s[++i];
-            r += n == 'n' ? '\n' : n == 't' ? '\t' : n;
-        } else r += s[i];
-    }
-    s.swap(r);
-}
-
-static bool parse_lines(std::string_view text, std::unordered_map<std::string, std::string>& out, std::string* error) {
-    std::istringstream in{std::string(text)};
-    std::string line;
-    int n = 0;
-    while (std::getline(in, line)) {
-        n++;
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        size_t a = line.find_first_not_of(" \t");
-        if (a == std::string::npos || line[a] == '#') continue;
-        if (n == 1 && line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);   // UTF-8 BOM
-        size_t eq = line.find('=');
-        if (eq == std::string::npos) {
-            if (error) *error = "line " + std::to_string(n) + ": expected key = text";
-            return false;
-        }
-        std::string k = line.substr(0, eq), v = line.substr(eq + 1);
-        k.erase(0, k.find_first_not_of(" \t"));
-        k.erase(k.find_last_not_of(" \t") + 1);
-        v.erase(0, v.find_first_not_of(" \t") == std::string::npos ? v.size() : v.find_first_not_of(" \t"));
-        v.erase(v.find_last_not_of(" \t") + 1);
-        unescape(v);
-        if (!k.empty()) out[k] = v;
-    }
-    return true;
-}
-
-bool i18n::load_text(std::string_view text, std::string* error) {
-    Context& c = ctx();
-    std::unordered_map<std::string, std::string> m;
-    if (!parse_lines(text, m, error)) return false;
-    // drop built-in strings whose printf conversions don't match the English ones
-    for (auto it = m.begin(); it != m.end();) {
-        const char* en = english(it->first.c_str());
-        if (en && conversions(en) != conversions(it->second)) {
-            fprintf(stderr, "[tessera] language: '%s' ignored (its %% placeholders differ from the English text)\n", it->first.c_str());
-            it = m.erase(it);
-        } else ++it;
-    }
-    c.lang = std::move(m);
-    c.lang_gen++;
-    apply_language();
-    return true;
-}
-
-bool i18n::load(const char* path, std::string* error) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) { if (error) *error = std::string("can't open ") + path; return false; }
-    std::stringstream ss;
-    ss << f.rdbuf();
-    return i18n::load_text(ss.str(), error);
-}
-
-void i18n::reset() {
-    Context& c = ctx();
-    c.lang.clear();
-    c.lang_gen++;
-    apply_language();
-}
-
-std::string language_display_name(const std::string& path) {
-    std::ifstream f(path);
-    std::string line;
-    for (int i = 0; i < 40 && std::getline(f, line); i++) {
-        size_t k = line.find("_name");
-        if (k == std::string::npos) continue;
-        size_t sep = line.find_first_of("=:", k);
-        if (sep == std::string::npos) continue;
-        std::string v = line.substr(sep + 1);
-        v.erase(std::remove(v.begin(), v.end(), '"'), v.end());
-        v.erase(std::remove(v.begin(), v.end(), ','), v.end());
-        v.erase(0, v.find_first_not_of(" \t"));
-        v.erase(v.find_last_not_of(" \t\r") + 1);
-        if (!v.empty()) return v;
-    }
-    size_t slash = path.find_last_of("/\\");
-    std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
-    return file.substr(0, file.find('.'));
-}
-
-bool i18n::export_template(const char* path) {
-    Context& c = ctx();
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return false;
-    auto esc = [](const std::string& s) { std::string r; for (char ch : s) { if (ch == '\n') r += "\\n"; else r += ch; } return r; };
-    auto line = [&](const std::string& k, const std::string& v) { f << k << " = " << esc(v) << "\n"; };
-    f << "# Tessera language file. Translate the text after each '='. Keep %d / %s placeholders as they are.\n";
-    f << "_name = English\n\n# Built-in interface\n";
-    for (auto& s : kUi) line(s.key, s.en);
-    for (auto& tab : c.tabs) {
-        f << "\n# " << tab->name_ << "\n";
-        line(tab->slug_, tab->name_);
-        if (!tab->badge_src_.empty()) line(tab->slug_ + ".badge", tab->badge_src_);
-        for (auto& sub : tab->subs_) {
-            if (!sub->slug_.empty()) line(tab->slug_ + "." + sub->slug_, sub->name_);
-            for (auto& g : sub->groups_) {
-                if (!g->name_.empty()) line(g->key() + ".title", g->name_);
-                for (auto& it : g->items_) {
-                    if (it->label_src.empty()) continue;
-                    std::string key = it->id.empty() ? tr_key_for(g.get(), it->label_src) : g->path(it->id);
-                    if (it->visible && it->type == IT_Custom) continue;   // header toggles reuse the group name
-                    line(key, it->label_src);
-                    if (!it->tooltip_src.empty()) line(key + ".tooltip", it->tooltip_src);
-                    if (!it->badge_src.empty()) line(key + ".badge", it->badge_src);
-                    if (!it->options_src.empty()) {
-                        std::string o;
-                        for (size_t i = 0; i < it->options_src.size(); i++) o += (i ? " | " : "") + it->options_src[i];
-                        line(key + ".options", o);
-                    }
-                }
+        if (label_a > 0.f) {
+            Box lb(ImVec2(x0 + 40_dp, ry), ImVec2(x0 + rw - 8_dp, ry + row_h));
+            if (!tab->badge_.empty()) {
+                float bw = text_w(c.bold, c.fs - 4_dp, tab->badge_.c_str()) + 10_dp;
+                draw_badge(dl, ImVec2(lb.max.x - bw, lb.center().y), tab->badge_.c_str(), label_a);
+                lb.max.x -= bw + 6_dp;
             }
+            text_in(dl, c.body, c.fs, lb, col(tc, label_a), tab->label_.c_str());
+        } else if (!tab->badge_.empty()) {   // collapsed: a dot where the badge would be
+            dl->AddCircleFilled(ImVec2(icx + 9_dp, ry + row_h * 0.5f - 9_dp), 3_dp, col(t.accent, 1.f - label_a));
+        }
+        if (c.sidebar_t > 0.5f) tip(hov, tab, tab->label_.c_str());
+        else if (tab == c.settings_tab && c.config_dirty) tip(hov, tab, ui_text("ui.unsaved_changes"));
+        ImGui::PopID();
+    };
+
+    // the active pill is drawn under the rows at an eased offset, so it slides between them.
+    // The offset is relative to the window, so dragging the menu doesn't animate it.
+    ImDrawListSplitter split;
+    split.Split(dl, 2);
+    split.SetCurrentChannel(dl, 1);
+    for (auto& tab : c.tabs) {
+        if (tab.get() == c.settings_tab) continue;
+        tab_row(tab.get(), y);
+        y += row_h + 2_dp;
+    }
+    float settings_y = wp.y + ws.y - 64_dp - row_h;
+    if (c.settings_tab) tab_row(c.settings_tab, settings_y);
+    split.SetCurrentChannel(dl, 0);
+    if (active_y >= 0.f) {
+        // the highlight slides from the previous tab's row to the new one, both read from this
+        // frame's layout: moving or resizing the menu (the Settings row sits at the bottom) can
+        // never leave it behind, even mid-slide
+        Tab*& from = c.tab_slide_from;
+        Tab*& to = c.tab_slide_to;
+        float& slide = c.tab_slide;
+        Tab* cur = c.active_tab;
+        if (cur != to) { from = to ? to : cur; to = cur; slide = reduced_motion() ? 1.f : 0.f; }
+        ease_toward(slide, 1.f, anim_k(18.f), 0.001f);
+        auto fy = row_y.find(from), ty = row_y.find(to);
+        float y1 = ty != row_y.end() ? ty->second : active_y - wp.y;
+        float y0 = fy != row_y.end() ? fy->second : y1;
+        float iy = std::round(wp.y + y0 + (y1 - y0) * slide);
+        dl->AddRectFilled(ImVec2(x0, iy), ImVec2(x0 + rw, iy + row_h), col(t.raised), 8_dp);
+        dl->AddRect(ImVec2(x0, iy), ImVec2(x0 + rw, iy + row_h), col(t.border), 8_dp);
+        dl->AddRectFilled(ImVec2(wp.x, iy + 11_dp), ImVec2(wp.x + 3_dp, iy + row_h - 11_dp), col(t.accent), 2_dp, TS_ROUND_RIGHT);
+    }
+    split.Merge(dl);
+
+    // profile + collapse button
+    float by = wp.y + ws.y - 56_dp;
+    dl->AddLine(ImVec2(wp.x + 12_dp, by - 6_dp), ImVec2(wp.x + sw - 12_dp, by - 6_dp), col(t.border));
+    const float btn = 32_dp;
+    if (label_a > 0.f) {
+        ImVec2 ac(x0 + 18_dp, by + 22_dp);
+        draw_avatar(dl, ac, 16_dp, label_a);
+        float lx = ac.x + 26_dp, lw = x0 + rw - btn - 8_dp - lx;
+        std::string status = c.user_status_text.key.empty() ? c.user_status : c.user_status_text.str();
+        if (status.empty()) text_in(dl, c.bold, c.fs - 0.5_dp, Box::at(ImVec2(lx, ac.y - 9_dp), ImVec2(lw, 18_dp)), col(t.text, label_a), c.user_name.c_str());
+        else {   // name + plan centred as a block on the avatar
+            Box lines = Box::at(ImVec2(lx, ac.y - 15_dp), ImVec2(lw, 30_dp));
+            text_in(dl, c.bold, c.fs - 0.5_dp, lines.take_top(16_dp, 1_dp), col(t.text, label_a), c.user_name.c_str());
+            text_in(dl, c.body, c.fs - 2.5_dp, lines, col(t.muted, label_a), status.c_str());
         }
     }
-    for (auto& o : c.overlays)
-        if (Graph* g = dynamic_cast<Graph*>(o.get()))
-            if (!g->unit_src.empty()) line("settings.overlays." + o->id + ".unit", g->unit_src);
-    if (!c.app_strings.empty()) {
-        f << "\n# App strings (ts::tr / ts::text)\n";
-        std::vector<std::pair<std::string, std::string>> app(c.app_strings.begin(), c.app_strings.end());
-        std::sort(app.begin(), app.end());
-        for (auto& kv : app) line(kv.first, kv.second);
-    }
-    return (bool)f;
+    float bx = x0 + (rw - btn) - (rw - btn) * 0.5f * c.sidebar_t;
+    ImVec2 bp(std::round(bx), by + 6_dp);
+    ImGui::SetCursorScreenPos(bp);
+    if (ImGui::InvisibleButton("##collapse", ImVec2(btn, btn))) c.sidebar_collapsed.set(!raw(c.sidebar_collapsed));
+    bool chov = ImGui::IsItemHovered();
+    float h = anim(ImGui::GetID("col_hov"), chov ? 1.f : 0.f, 18.f);
+    dl->AddRectFilled(bp, bp + ImVec2(btn, btn), col(t.hover, h * 0.6f), 8_dp);
+    icon_centered(dl, bp + ImVec2(btn * 0.5f, btn * 0.5f), 16_dp, col(mix(t.muted, t.text, h)),
+                  raw(c.sidebar_collapsed) ? TS_ICON_PANEL_LEFT_OPEN : TS_ICON_PANEL_LEFT_CLOSE);
+    tip(chov, &c.sidebar_collapsed, raw(c.sidebar_collapsed) ? ui_text("ui.expand_sidebar") : ui_text("ui.collapse_sidebar"));
 }
 
 } // namespace ts
-// ---- icons.cpp ---------------------------------------------------------------------------------
-// Lucide icons by name: ts::icon("crosshair") -> the icon's UTF-8 codepoint.
+// ---- shell/topbar.cpp --------------------------------------------------------------------------
+// Tessera top bar: subtabs, search, theme switch.
 
 #include <algorithm>
-#include <iterator>
+#include <cctype>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
 
 namespace ts {
 
-namespace {
-struct IconName { const char* name; unsigned int cp; };
-const IconName kIcons[] = {
-// Generated by tools/build_fonts.py - do not edit.
-{"a-arrow-down",0xe585},
-{"a-arrow-up",0xe586},
-{"a-large-small",0xe587},
-{"accessibility",0xe297},
-{"activity",0xe038},
-{"activity-square",0xe4b4},
-{"ad",0xe700},
-{"air-vent",0xe34d},
-{"airplay",0xe039},
-{"alarm-check",0xe1ec},
-{"alarm-clock",0xe03a},
-{"alarm-clock-check",0xe1ec},
-{"alarm-clock-minus",0xe1ed},
-{"alarm-clock-off",0xe23b},
-{"alarm-clock-plus",0xe1ee},
-{"alarm-minus",0xe1ed},
-{"alarm-plus",0xe1ee},
-{"alarm-smoke",0xe57b},
-{"album",0xe03b},
-{"alert-circle",0xe077},
-{"alert-octagon",0xe127},
-{"alert-triangle",0xe193},
-{"align-center",0xe182},
-{"align-center-horizontal",0xe26c},
-{"align-center-vertical",0xe26d},
-{"align-end-horizontal",0xe26e},
-{"align-end-vertical",0xe26f},
-{"align-horizontal-distribute-center",0xe03c},
-{"align-horizontal-distribute-end",0xe03d},
-{"align-horizontal-distribute-start",0xe03e},
-{"align-horizontal-justify-center",0xe272},
-{"align-horizontal-justify-end",0xe273},
-{"align-horizontal-justify-start",0xe274},
-{"align-horizontal-space-around",0xe275},
-{"align-horizontal-space-between",0xe276},
-{"align-justify",0xe184},
-{"align-left",0xe185},
-{"align-right",0xe183},
-{"align-start-horizontal",0xe270},
-{"align-start-vertical",0xe271},
-{"align-vertical-distribute-center",0xe27e},
-{"align-vertical-distribute-end",0xe27f},
-{"align-vertical-distribute-start",0xe280},
-{"align-vertical-justify-center",0xe277},
-{"align-vertical-justify-end",0xe278},
-{"align-vertical-justify-start",0xe279},
-{"align-vertical-space-around",0xe27a},
-{"align-vertical-space-between",0xe27b},
-{"ambulance",0xe5bb},
-{"ampersand",0xe49c},
-{"ampersands",0xe49d},
-{"amphora",0xe61b},
-{"anchor",0xe03f},
-{"angle",0xe732},
-{"angry",0xe2fc},
-{"annoyed",0xe2fd},
-{"antenna",0xe4e2},
-{"anvil",0xe580},
-{"aperture",0xe040},
-{"app-window",0xe426},
-{"app-window-mac",0xe5d2},
-{"apple",0xe34e},
-{"archive",0xe041},
-{"archive-arrow-down",0xe7c3},
-{"archive-arrow-up",0xe2cd},
-{"archive-restore",0xe2cd},
-{"archive-x",0xe50c},
-{"area-chart",0xe4d3},
-{"armchair",0xe2c0},
-{"armenian-dram",0xe791},
-{"arrow-big-down",0xe1e1},
-{"arrow-big-down-dash",0xe41d},
-{"arrow-big-left",0xe1e2},
-{"arrow-big-left-dash",0xe41e},
-{"arrow-big-right",0xe1e3},
-{"arrow-big-right-dash",0xe41f},
-{"arrow-big-up",0xe1e4},
-{"arrow-big-up-dash",0xe420},
-{"arrow-down",0xe042},
-{"arrow-down-0-1",0xe413},
-{"arrow-down-01",0xe413},
-{"arrow-down-1-0",0xe414},
-{"arrow-down-10",0xe414},
-{"arrow-down-a-z",0xe415},
-{"arrow-down-az",0xe415},
-{"arrow-down-circle",0xe078},
-{"arrow-down-from-line",0xe454},
-{"arrow-down-left",0xe043},
-{"arrow-down-left-from-circle",0xe3f7},
-{"arrow-down-left-from-square",0xe5a1},
-{"arrow-down-left-square",0xe4b5},
-{"arrow-down-narrow-wide",0xe044},
-{"arrow-down-right",0xe045},
-{"arrow-down-right-from-circle",0xe3f8},
-{"arrow-down-right-from-square",0xe5a2},
-{"arrow-down-right-square",0xe4b6},
-{"arrow-down-square",0xe427},
-{"arrow-down-to-dot",0xe44d},
-{"arrow-down-to-line",0xe455},
-{"arrow-down-up",0xe046},
-{"arrow-down-wide-narrow",0xe047},
-{"arrow-down-z-a",0xe416},
-{"arrow-down-za",0xe416},
-{"arrow-left",0xe048},
-{"arrow-left-circle",0xe079},
-{"arrow-left-from-line",0xe456},
-{"arrow-left-right",0xe24a},
-{"arrow-left-square",0xe428},
-{"arrow-left-to-line",0xe457},
-{"arrow-right",0xe049},
-{"arrow-right-circle",0xe07a},
-{"arrow-right-from-line",0xe458},
-{"arrow-right-left",0xe417},
-{"arrow-right-square",0xe429},
-{"arrow-right-to-line",0xe459},
-{"arrow-up",0xe04a},
-{"arrow-up-0-1",0xe418},
-{"arrow-up-01",0xe418},
-{"arrow-up-1-0",0xe419},
-{"arrow-up-10",0xe419},
-{"arrow-up-a-z",0xe41a},
-{"arrow-up-az",0xe41a},
-{"arrow-up-circle",0xe07b},
-{"arrow-up-down",0xe37d},
-{"arrow-up-from-dot",0xe44e},
-{"arrow-up-from-line",0xe45a},
-{"arrow-up-left",0xe04b},
-{"arrow-up-left-from-circle",0xe3f9},
-{"arrow-up-left-from-square",0xe5a3},
-{"arrow-up-left-square",0xe4b7},
-{"arrow-up-narrow-wide",0xe04c},
-{"arrow-up-right",0xe04d},
-{"arrow-up-right-from-circle",0xe3fa},
-{"arrow-up-right-from-square",0xe5a4},
-{"arrow-up-right-square",0xe4b8},
-{"arrow-up-square",0xe42a},
-{"arrow-up-to-line",0xe45b},
-{"arrow-up-wide-narrow",0xe41b},
-{"arrow-up-z-a",0xe41c},
-{"arrow-up-za",0xe41c},
-{"arrows-from-axis-dashed-horizontal",0xe43e},
-{"arrows-from-axis-dashed-vertical",0xe43d},
-{"arrows-from-axis-horizontal",0xe857},
-{"arrows-from-axis-vertical",0xe858},
-{"arrows-to-axis-dashed-horizontal",0xe43c},
-{"arrows-to-axis-dashed-vertical",0xe43b},
-{"arrows-to-axis-horizontal",0xe859},
-{"arrows-to-axis-vertical",0xe85a},
-{"arrows-up-from-line",0xe4d4},
-{"asterisk",0xe1ef},
-{"asterisk-square",0xe168},
-{"asterism",0xe84e},
-{"astroid",0xe6f0},
-{"at-sign",0xe04e},
-{"atom",0xe3d7},
-{"audio-lines",0xe55a},
-{"audio-lines-off",0xe737},
-{"audio-lines-x",0xe72e},
-{"audio-waveform",0xe55b},
-{"avocado",0xe7b2},
-{"award",0xe04f},
-{"axe",0xe050},
-{"axis-3-d",0xe2fe},
-{"axis-3d",0xe2fe},
-{"azerbaijani-manat",0xe7be},
-{"baby",0xe2ce},
-{"backpack",0xe2c8},
-{"bacon",0xe7b3},
-{"badge",0xe474},
-{"badge-alert",0xe475},
-{"badge-cent",0xe50f},
-{"badge-check",0xe241},
-{"badge-dollar-sign",0xe476},
-{"badge-euro",0xe510},
-{"badge-exclamation-point",0xe475},
-{"badge-help",0xe47b},
-{"badge-indian-rupee",0xe511},
-{"badge-info",0xe477},
-{"badge-japanese-yen",0xe512},
-{"badge-minus",0xe478},
-{"badge-percent",0xe479},
-{"badge-plus",0xe47a},
-{"badge-pound-sterling",0xe513},
-{"badge-question-mark",0xe47b},
-{"badge-russian-ruble",0xe514},
-{"badge-swiss-franc",0xe515},
-{"badge-turkish-lira",0xe67e},
-{"badge-x",0xe47c},
-{"baggage-claim",0xe2c9},
-{"ball-wave",0xe7bf},
-{"balloon",0xe6af},
-{"ban",0xe051},
-{"banana",0xe34f},
-{"bandage",0xe61d},
-{"bangladeshi-taka",0xe78d},
-{"banknote",0xe052},
-{"banknote-arrow-down",0xe64c},
-{"banknote-arrow-up",0xe64d},
-{"banknote-check",0xe70c},
-{"banknote-x",0xe64e},
-{"bar-chart",0xe06a},
-{"bar-chart-2",0xe068},
-{"bar-chart-3",0xe2a3},
-{"bar-chart-4",0xe2a4},
-{"bar-chart-big",0xe4a9},
-{"bar-chart-horizontal",0xe2a2},
-{"bar-chart-horizontal-big",0xe4a7},
-{"barcode",0xe533},
-{"barrel",0xe675},
-{"baseline",0xe285},
-{"bath",0xe2ab},
-{"battery",0xe053},
-{"battery-charging",0xe054},
-{"battery-exclamation-point",0xe3ac},
-{"battery-full",0xe055},
-{"battery-low",0xe056},
-{"battery-medium",0xe057},
-{"battery-plus",0xe63e},
-{"battery-warning",0xe3ac},
-{"beaker",0xe058},
-{"bean",0xe38f},
-{"bean-off",0xe390},
-{"bed",0xe2c1},
-{"bed-double",0xe2c2},
-{"bed-single",0xe2c3},
-{"beef",0xe3a5},
-{"beef-off",0xe6dc},
-{"beer",0xe2cf},
-{"beer-off",0xe5d9},
-{"belarusian-ruble",0xe7a6},
-{"bell",0xe059},
-{"bell-check",0xe6ef},
-{"bell-dot",0xe42b},
-{"bell-electric",0xe57c},
-{"bell-minus",0xe1f0},
-{"bell-off",0xe05a},
-{"bell-plus",0xe1f1},
-{"bell-ring",0xe224},
-{"between-horizonal-end",0xe591},
-{"between-horizonal-start",0xe592},
-{"between-horizontal-end",0xe591},
-{"between-horizontal-start",0xe592},
-{"between-vertical-end",0xe593},
-{"between-vertical-start",0xe594},
-{"biceps-flexed",0xe5eb},
-{"bike",0xe1d2},
-{"binary",0xe1f2},
-{"binoculars",0xe621},
-{"biohazard",0xe441},
-{"bird",0xe3c5},
-{"birdhouse",0xe69a},
-{"bitcoin",0xe05b},
-{"blend",0xe59c},
-{"blender",0xe6f4},
-{"blinds",0xe3c0},
-{"blocks",0xe4fa},
-{"bluetooth",0xe05c},
-{"bluetooth-connected",0xe1b8},
-{"bluetooth-off",0xe1b9},
-{"bluetooth-searching",0xe1ba},
-{"bold",0xe05d},
-{"bolt",0xe58c},
-{"bomb",0xe2ff},
-{"bone",0xe358},
-{"bone-fracture",0xe715},
-{"book",0xe05e},
-{"book-a",0xe544},
-{"book-alert",0xe672},
-{"book-audio",0xe545},
-{"book-bookmark",0xe3f1},
-{"book-check",0xe546},
-{"book-copy",0xe3ec},
-{"book-dashed",0xe3ed},
-{"book-down",0xe3ee},
-{"book-exclamation-point",0xe672},
-{"book-headphones",0xe547},
-{"book-heart",0xe548},
-{"book-image",0xe549},
-{"book-key",0xe3ef},
-{"book-lock",0xe3f0},
-{"book-marked",0xe3f1},
-{"book-minus",0xe3f2},
-{"book-open",0xe05f},
-{"book-open-check",0xe381},
-{"book-open-text",0xe54a},
-{"book-plus",0xe3f3},
-{"book-search",0xe6ab},
-{"book-template",0xe3ed},
-{"book-text",0xe54b},
-{"book-type",0xe54c},
-{"book-up",0xe3f4},
-{"book-up-2",0xe4a6},
-{"book-user",0xe54d},
-{"book-x",0xe3f5},
-{"bookmark",0xe060},
-{"bookmark-check",0xe51f},
-{"bookmark-minus",0xe23c},
-{"bookmark-off",0xe6df},
-{"bookmark-plus",0xe23d},
-{"bookmark-x",0xe520},
-{"boom-box",0xe4ee},
-{"bot",0xe1bb},
-{"bot-check",0xe85b},
-{"bot-message-square",0xe5ce},
-{"bot-minus",0xe85c},
-{"bot-off",0xe5e0},
-{"bot-plus",0xe85d},
-{"bot-x",0xe85e},
-{"bottle-wine",0xe67b},
-{"bow-arrow",0xe65e},
-{"box",0xe061},
-{"box-dashed",0xe87b},
-{"box-select",0xe1cb},
-{"boxes",0xe2d0},
-{"boxes-linked",0xe7c4},
-{"braces",0xe36a},
-{"brackets",0xe443},
-{"brain",0xe3c6},
-{"brain-circuit",0xe3c7},
-{"brain-cog",0xe3c8},
-{"brain-off",0xe7b4},
-{"brick-wall",0xe581},
-{"brick-wall-fire",0xe653},
-{"brick-wall-shield",0xe690},
-{"bridge",0xe74f},
-{"briefcase",0xe062},
-{"briefcase-business",0xe5d5},
-{"briefcase-conveyor-belt",0xe62b},
-{"briefcase-medical",0xe5d6},
-{"briefcase-plus",0xe787},
-{"bring-to-front",0xe4ef},
-{"broccoli",0xe6f5},
-{"broom",0xe730},
-{"broom-sparkles",0xe72f},
-{"brush",0xe1d3},
-{"brush-cleaning",0xe666},
-{"bubbles",0xe654},
-{"bug",0xe20c},
-{"bug-off",0xe50d},
-{"bug-play",0xe50e},
-{"building",0xe1cc},
-{"building-2",0xe290},
-{"building-complex",0xe290},
-{"building-complex-plus",0xe76b},
-{"bus",0xe1d4},
-{"bus-front",0xe4fb},
-{"cable",0xe4e3},
-{"cable-car",0xe4fc},
-{"cake",0xe344},
-{"cake-slice",0xe4b9},
-{"calculator",0xe1bc},
-{"calendar",0xe063},
-{"calendar-1",0xe630},
-{"calendar-arrow-down",0xe5fe},
-{"calendar-arrow-left",0xe7c5},
-{"calendar-arrow-right",0xe7c6},
-{"calendar-arrow-up",0xe5ff},
-{"calendar-check",0xe2b7},
-{"calendar-check-2",0xe2b8},
-{"calendar-chevrons-left",0xe7a7},
-{"calendar-chevrons-right",0xe76c},
-{"calendar-clock",0xe304},
-{"calendar-cog",0xe5ed},
-{"calendar-days",0xe2b9},
-{"calendar-fold",0xe5b4},
-{"calendar-heart",0xe305},
-{"calendar-minus",0xe2ba},
-{"calendar-minus-2",0xe5b5},
-{"calendar-off",0xe2bb},
-{"calendar-plus",0xe2bc},
-{"calendar-plus-2",0xe5b6},
-{"calendar-range",0xe2bd},
-{"calendar-search",0xe306},
-{"calendar-sync",0xe636},
-{"calendar-x",0xe2be},
-{"calendar-x-2",0xe2bf},
-{"calendars",0xe6a7},
-{"camera",0xe064},
-{"camera-off",0xe065},
-{"can",0xe750},
-{"can-soda",0xe755},
-{"candlestick-chart",0xe4a8},
-{"candy",0xe391},
-{"candy-cane",0xe4ba},
-{"candy-off",0xe392},
-{"cannabis",0xe5d4},
-{"cannabis-off",0xe6e0},
-{"cap",0xe854},
-{"captions",0xe3a4},
-{"captions-off",0xe5c1},
-{"car",0xe1d5},
-{"car-battery",0xe735},
-{"car-front",0xe4fd},
-{"car-taxi-front",0xe4fe},
-{"caravan",0xe539},
-{"card-sim",0xe671},
-{"carets-from-axis-dashed-horizontal",0xe85f},
-{"carets-from-axis-dashed-vertical",0xe860},
-{"carets-from-axis-horizontal",0xe861},
-{"carets-from-axis-vertical",0xe862},
-{"carets-to-axis-dashed-horizontal",0xe35e},
-{"carets-to-axis-dashed-vertical",0xe360},
-{"carets-to-axis-horizontal",0xe863},
-{"carets-to-axis-vertical",0xe864},
-{"carrot",0xe25a},
-{"carton",0xe767},
-{"carton-off",0xe766},
-{"case-lower",0xe3d8},
-{"case-sensitive",0xe3d9},
-{"case-upper",0xe3da},
-{"cassette-tape",0xe4ca},
-{"cast",0xe066},
-{"castle",0xe3e0},
-{"cat",0xe38c},
-{"cctv",0xe57d},
-{"cctv-off",0xe6d8},
-{"certificate",0xe7b1},
-{"chart-area",0xe4d3},
-{"chart-bar",0xe2a2},
-{"chart-bar-big",0xe4a7},
-{"chart-bar-decreasing",0xe607},
-{"chart-bar-increasing",0xe608},
-{"chart-bar-stacked",0xe609},
-{"chart-bell-curve",0xe81e},
-{"chart-candlestick",0xe4a8},
-{"chart-column",0xe2a3},
-{"chart-column-big",0xe4a9},
-{"chart-column-decreasing",0xe067},
-{"chart-column-increasing",0xe2a4},
-{"chart-column-stacked",0xe60a},
-{"chart-gantt",0xe624},
-{"chart-line",0xe2a5},
-{"chart-network",0xe60b},
-{"chart-no-axes-column",0xe068},
-{"chart-no-axes-column-decreasing",0xe069},
-{"chart-no-axes-column-increasing",0xe06a},
-{"chart-no-axes-combined",0xe60c},
-{"chart-no-axes-gantt",0xe4c4},
-{"chart-pie",0xe06b},
-{"chart-quadrant",0xe7c7},
-{"chart-radar",0xe7c8},
-{"chart-scatter",0xe48a},
-{"chart-spline",0xe60d},
-{"check",0xe06c},
-{"check-check",0xe38e},
-{"check-circle",0xe07c},
-{"check-circle-2",0xe226},
-{"check-line",0xe66b},
-{"check-square",0xe16a},
-{"check-square-2",0xe559},
-{"cheese",0xe83d},
-{"chef-hat",0xe2ac},
-{"cherry",0xe350},
-{"chess-bishop",0xe6a0},
-{"chess-king",0xe6a1},
-{"chess-knight",0xe6a2},
-{"chess-pawn",0xe6a3},
-{"chess-queen",0xe6a4},
-{"chess-rook",0xe6a5},
-{"chevron-down",0xe06d},
-{"chevron-down-circle",0xe4dd},
-{"chevron-down-square",0xe3cf},
-{"chevron-first",0xe243},
-{"chevron-last",0xe244},
-{"chevron-left",0xe06e},
-{"chevron-left-circle",0xe4de},
-{"chevron-left-square",0xe3d0},
-{"chevron-right",0xe06f},
-{"chevron-right-circle",0xe4df},
-{"chevron-right-square",0xe3d1},
-{"chevron-up",0xe070},
-{"chevron-up-circle",0xe4e0},
-{"chevron-up-square",0xe3d2},
-{"chevrons-down",0xe071},
-{"chevrons-down-up",0xe228},
-{"chevrons-from-axis-dashed-horizontal",0xe865},
-{"chevrons-from-axis-dashed-vertical",0xe866},
-{"chevrons-from-axis-horizontal",0xe867},
-{"chevrons-from-axis-vertical",0xe868},
-{"chevrons-left",0xe072},
-{"chevrons-left-right",0xe293},
-{"chevrons-left-right-ellipsis",0xe61f},
-{"chevrons-right",0xe073},
-{"chevrons-right-left",0xe294},
-{"chevrons-to-axis-dashed-horizontal",0xe869},
-{"chevrons-to-axis-dashed-vertical",0xe86a},
-{"chevrons-to-axis-horizontal",0xe86b},
-{"chevrons-to-axis-vertical",0xe86c},
-{"chevrons-up",0xe074},
-{"chevrons-up-down",0xe211},
-{"chocolate-bar",0xe87c},
-{"church",0xe3e1},
-{"cigarette",0xe2c6},
-{"cigarette-off",0xe2c7},
-{"cinema",0xe86d},
-{"circle",0xe076},
-{"circle-alert",0xe077},
-{"circle-arrow-down",0xe078},
-{"circle-arrow-down-left-exit",0xe3f7},
-{"circle-arrow-down-right-exit",0xe3f8},
-{"circle-arrow-left",0xe079},
-{"circle-arrow-out-down-left",0xe3f7},
-{"circle-arrow-out-down-right",0xe3f8},
-{"circle-arrow-out-up-left",0xe3f9},
-{"circle-arrow-out-up-right",0xe3fa},
-{"circle-arrow-right",0xe07a},
-{"circle-arrow-up",0xe07b},
-{"circle-arrow-up-left-exit",0xe3f9},
-{"circle-arrow-up-right-exit",0xe3fa},
-{"circle-bounce",0xe86e},
-{"circle-check",0xe226},
-{"circle-check-big",0xe07c},
-{"circle-chevron-down",0xe4dd},
-{"circle-chevron-left",0xe4de},
-{"circle-chevron-right",0xe4df},
-{"circle-chevron-up",0xe4e0},
-{"circle-chevrons-down",0xe7ba},
-{"circle-chevrons-left",0xe7bb},
-{"circle-chevrons-right",0xe7bc},
-{"circle-chevrons-up",0xe7bd},
-{"circle-dashed",0xe4b0},
-{"circle-dashed-check",0xe75e},
-{"circle-divide",0xe07d},
-{"circle-dollar-sign",0xe47d},
-{"circle-dot",0xe345},
-{"circle-dot-dashed",0xe4b1},
-{"circle-ellipsis",0xe346},
-{"circle-equal",0xe400},
-{"circle-euro",0xe71f},
-{"circle-exclamation-point",0xe077},
-{"circle-fading-arrow-up",0xe618},
-{"circle-fading-check",0xe834},
-{"circle-fading-play",0xe7a8},
-{"circle-fading-plus",0xe5bc},
-{"circle-gauge",0xe4e1},
-{"circle-help",0xe082},
-{"circle-letter-a",0xe7d3},
-{"circle-letter-b",0xe7d4},
-{"circle-letter-c",0xe7d5},
-{"circle-letter-d",0xe7d6},
-{"circle-letter-e",0xe7d7},
-{"circle-letter-f",0xe7d8},
-{"circle-letter-g",0xe7d9},
-{"circle-letter-h",0xe7da},
-{"circle-letter-i",0xe7db},
-{"circle-letter-j",0xe7dc},
-{"circle-letter-k",0xe7dd},
-{"circle-letter-l",0xe7de},
-{"circle-letter-m",0xe7df},
-{"circle-letter-n",0xe7e0},
-{"circle-letter-o",0xe7e1},
-{"circle-letter-p",0xe3c9},
-{"circle-letter-p-off",0xe3ca},
-{"circle-letter-q",0xe7e2},
-{"circle-letter-r",0xe7e3},
-{"circle-letter-s",0xe7e4},
-{"circle-letter-t",0xe7e5},
-{"circle-letter-u",0xe7e6},
-{"circle-letter-v",0xe7e7},
-{"circle-letter-w",0xe7e8},
-{"circle-letter-x",0xe7e9},
-{"circle-letter-y",0xe7ea},
-{"circle-letter-z",0xe7eb},
-{"circle-minus",0xe07e},
-{"circle-off",0xe401},
-{"circle-parking",0xe3c9},
-{"circle-parking-off",0xe3ca},
-{"circle-pause",0xe07f},
-{"circle-percent",0xe51a},
-{"circle-person-arms-spread",0xe86f},
-{"circle-pile",0xe6e1},
-{"circle-play",0xe080},
-{"circle-plus",0xe081},
-{"circle-pound-sterling",0xe66d},
-{"circle-power",0xe550},
-{"circle-question-mark",0xe082},
-{"circle-slash",0xe402},
-{"circle-slash-2",0xe213},
-{"circle-slashed",0xe213},
-{"circle-small",0xe640},
-{"circle-star",0xe68d},
-{"circle-stop",0xe083},
-{"circle-user",0xe461},
-{"circle-user-round",0xe462},
-{"circle-x",0xe084},
-{"circuit-board",0xe403},
-{"citrus",0xe375},
-{"clapperboard",0xe29b},
-{"clef-alto",0xe779},
-{"clef-bass",0xe77a},
-{"clef-treble",0xe77b},
-{"clipboard",0xe085},
-{"clipboard-check",0xe219},
-{"clipboard-clock",0xe688},
-{"clipboard-copy",0xe225},
-{"clipboard-edit",0xe307},
-{"clipboard-list",0xe086},
-{"clipboard-minus",0xe5be},
-{"clipboard-paste",0xe3e8},
-{"clipboard-pen",0xe307},
-{"clipboard-pen-line",0xe308},
-{"clipboard-plus",0xe5bf},
-{"clipboard-signature",0xe308},
-{"clipboard-type",0xe309},
-{"clipboard-x",0xe222},
-{"clock",0xe087},
-{"clock-1",0xe24b},
-{"clock-10",0xe24c},
-{"clock-11",0xe24d},
-{"clock-12",0xe24e},
-{"clock-2",0xe24f},
-{"clock-3",0xe250},
-{"clock-4",0xe251},
-{"clock-5",0xe252},
-{"clock-6",0xe253},
-{"clock-7",0xe254},
-{"clock-8",0xe255},
-{"clock-9",0xe256},
-{"clock-alert",0xe62a},
-{"clock-arrow-down",0xe600},
-{"clock-arrow-left",0xe70d},
-{"clock-arrow-right",0xe70e},
-{"clock-arrow-up",0xe601},
-{"clock-check",0xe69e},
-{"clock-exclamation-point",0xe62a},
-{"clock-fading",0xe64a},
-{"clock-plus",0xe667},
-{"closed-caption",0xe68a},
-{"cloud",0xe088},
-{"cloud-alert",0xe633},
-{"cloud-backup",0xe6e2},
-{"cloud-check",0xe66e},
-{"cloud-cog",0xe30a},
-{"cloud-download",0xe089},
-{"cloud-drizzle",0xe08a},
-{"cloud-exclamation-point",0xe633},
-{"cloud-fog",0xe214},
-{"cloud-hail",0xe08b},
-{"cloud-lightning",0xe08c},
-{"cloud-moon",0xe215},
-{"cloud-moon-rain",0xe2fa},
-{"cloud-off",0xe08d},
-{"cloud-rain",0xe08e},
-{"cloud-rain-wind",0xe08f},
-{"cloud-snow",0xe090},
-{"cloud-sun",0xe216},
-{"cloud-sun-rain",0xe2fb},
-{"cloud-sync",0xe6e3},
-{"cloud-upload",0xe091},
-{"cloudy",0xe217},
-{"clover",0xe092},
-{"club",0xe496},
-{"code",0xe093},
-{"code-2",0xe206},
-{"code-square",0xe16b},
-{"code-xml",0xe206},
-{"coffee",0xe096},
-{"cog",0xe30b},
-{"coins",0xe097},
-{"columns",0xe098},
-{"columns-2",0xe098},
-{"columns-3",0xe099},
-{"columns-3-cog",0xe661},
-{"columns-4",0xe589},
-{"columns-settings",0xe661},
-{"combine",0xe44c},
-{"command",0xe09a},
-{"compass",0xe09b},
-{"component",0xe2ad},
-{"computer",0xe4e4},
-{"concierge-bell",0xe378},
-{"cone",0xe523},
-{"construction",0xe3b4},
-{"contact",0xe09c},
-{"contact-2",0xe463},
-{"contact-round",0xe463},
-{"container",0xe4d5},
-{"contrast",0xe09d},
-{"cookie",0xe26b},
-{"cooking-pot",0xe584},
-{"copy",0xe09e},
-{"copy-check",0xe3fb},
-{"copy-minus",0xe3fc},
-{"copy-plus",0xe3fd},
-{"copy-slash",0xe3fe},
-{"copy-x",0xe3ff},
-{"copyleft",0xe09f},
-{"copyright",0xe0a0},
-{"corner-down-left",0xe0a1},
-{"corner-down-right",0xe0a2},
-{"corner-left-down",0xe0a3},
-{"corner-left-up",0xe0a4},
-{"corner-right-down",0xe0a5},
-{"corner-right-up",0xe0a6},
-{"corner-up-left",0xe0a7},
-{"corner-up-right",0xe0a8},
-{"cpu",0xe0a9},
-{"cpu-ai",0xe7a9},
-{"creative-commons",0xe3b2},
-{"credit-card",0xe0aa},
-{"credit-card-check",0xe743},
-{"credit-card-minus",0xe744},
-{"credit-card-plus",0xe74b},
-{"credit-card-reader",0xe756},
-{"credit-card-x",0xe745},
-{"croissant",0xe2ae},
-{"crop",0xe0ab},
-{"cross",0xe1e5},
-{"crosshair",0xe0ac},
-{"crown",0xe1d6},
-{"cuboid",0xe524},
-{"cup-soda",0xe2d1},
-{"cupcake",0xe77d},
-{"curly-braces",0xe36a},
-{"currency",0xe230},
-{"cylinder",0xe525},
-{"dam",0xe606},
-{"database",0xe0ad},
-{"database-arrow-down",0xe716},
-{"database-arrow-up",0xe717},
-{"database-backup",0xe3ab},
-{"database-check",0xe718},
-{"database-cog",0xe7c9},
-{"database-minus",0xe719},
-{"database-plus",0xe71a},
-{"database-search",0xe6b1},
-{"database-x",0xe71b},
-{"database-zap",0xe50b},
-{"decimals-arrow-left",0xe65c},
-{"decimals-arrow-right",0xe65d},
-{"delete",0xe0ae},
-{"dessert",0xe4bb},
-{"diagram-flow-horizontal",0xe82f},
-{"diagram-flow-vertical",0xe830},
-{"diagram-sankey",0xe87d},
-{"diameter",0xe526},
-{"diamond",0xe2d2},
-{"diamond-minus",0xe5e1},
-{"diamond-percent",0xe51b},
-{"diamond-plus",0xe5e2},
-{"dice-1",0xe287},
-{"dice-2",0xe288},
-{"dice-3",0xe289},
-{"dice-4",0xe28a},
-{"dice-5",0xe28b},
-{"dice-6",0xe28c},
-{"dices",0xe2c5},
-{"diff",0xe30c},
-{"disc",0xe0af},
-{"disc-2",0xe3f6},
-{"disc-3",0xe494},
-{"disc-album",0xe55c},
-{"divide",0xe0b0},
-{"divide-circle",0xe07d},
-{"divide-square",0xe16d},
-{"dna",0xe393},
-{"dna-off",0xe394},
-{"dock",0xe5d3},
-{"dog",0xe38d},
-{"doghouse",0xe870},
-{"dollar-sign",0xe0b1},
-{"dome",0xe75f},
-{"donut",0xe4bc},
-{"door-closed",0xe3d5},
-{"door-closed-cog",0xe792},
-{"door-closed-locked",0xe664},
-{"door-closed-package",0xe77e},
-{"door-open",0xe3d6},
-{"door-stairwell",0xe757},
-{"dot",0xe44f},
-{"dot-square",0xe16e},
-{"download",0xe0b2},
-{"download-cloud",0xe089},
-{"drafting-compass",0xe527},
-{"drama",0xe521},
-{"drill",0xe58d},
-{"drone",0xe676},
-{"droplet",0xe0b4},
-{"droplet-off",0xe638},
-{"droplets",0xe0b5},
-{"drum",0xe55d},
-{"drumstick",0xe25b},
-{"dumbbell",0xe3a1},
-{"ear",0xe382},
-{"ear-off",0xe383},
-{"earbuds",0xe7cb},
-{"earbuds-off",0xe7ca},
-{"earth",0xe1f3},
-{"earth-lock",0xe5cc},
-{"eclipse",0xe59d},
-{"edit",0xe172},
-{"edit-2",0xe12f},
-{"edit-3",0xe130},
-{"egg",0xe25d},
-{"egg-fried",0xe351},
-{"egg-off",0xe395},
-{"eighth-note",0xe34a},
-{"eighth-notes",0xe122},
-{"eject",0xe733},
-{"ellipse",0xe6b2},
-{"ellipsis",0xe0b6},
-{"ellipsis-vertical",0xe0b7},
-{"emirati-dirham",0xe7c0},
-{"engine",0xe758},
-{"equal",0xe1bd},
-{"equal-approximately",0xe634},
-{"equal-approximately-not",0xe760},
-{"equal-not",0xe1be},
-{"equal-square",0xe16f},
-{"eraser",0xe28f},
-{"ethernet-port",0xe620},
-{"euro",0xe0b8},
-{"ev-charger",0xe697},
-{"exclamation-mark",0xe84f},
-{"expand",0xe21a},
-{"external-link",0xe0b9},
-{"eye",0xe0ba},
-{"eye-closed",0xe62e},
-{"eye-dashed",0xe701},
-{"eye-off",0xe0bb},
-{"face-angry",0xe2fc},
-{"face-expressionless",0xe2fd},
-{"face-grinning",0xe300},
-{"face-neutral",0xe114},
-{"face-slightly-frowning",0xe0db},
-{"face-slightly-smiling",0xe164},
-{"face-slightly-smiling-plus",0xe301},
-{"factory",0xe29f},
-{"fan",0xe379},
-{"fast-forward",0xe0bd},
-{"faucet",0xe77f},
-{"feather",0xe0be},
-{"fence",0xe582},
-{"ferris-wheel",0xe47f},
-{"file",0xe0c0},
-{"file-archive",0xe30d},
-{"file-audio",0xe31a},
-{"file-audio-2",0xe31a},
-{"file-axis-3-d",0xe30e},
-{"file-axis-3d",0xe30e},
-{"file-badge",0xe30f},
-{"file-badge-2",0xe30f},
-{"file-bar-chart",0xe312},
-{"file-bar-chart-2",0xe311},
-{"file-box",0xe310},
-{"file-braces",0xe36b},
-{"file-braces-corner",0xe36c},
-{"file-chart-column",0xe311},
-{"file-chart-column-increasing",0xe312},
-{"file-chart-line",0xe313},
-{"file-chart-pie",0xe314},
-{"file-check",0xe0c1},
-{"file-check-2",0xe0c2},
-{"file-check-corner",0xe0c2},
-{"file-clock",0xe315},
-{"file-code",0xe0c3},
-{"file-code-2",0xe45e},
-{"file-code-corner",0xe45e},
-{"file-cog",0xe316},
-{"file-cog-2",0xe316},
-{"file-database",0xe81f},
-{"file-diff",0xe317},
-{"file-digit",0xe0c4},
-{"file-down",0xe318},
-{"file-edit",0xe31f},
-{"file-exclamation-point",0xe319},
-{"file-headphone",0xe31a},
-{"file-heart",0xe31b},
-{"file-image",0xe31c},
-{"file-input",0xe0c5},
-{"file-json",0xe36b},
-{"file-json-2",0xe36c},
-{"file-key",0xe31d},
-{"file-key-2",0xe31d},
-{"file-line-chart",0xe313},
-{"file-lock",0xe31e},
-{"file-lock-2",0xe31e},
-{"file-minus",0xe0c6},
-{"file-minus-2",0xe0c7},
-{"file-minus-corner",0xe0c7},
-{"file-music",0xe55e},
-{"file-output",0xe0c8},
-{"file-pen",0xe31f},
-{"file-pen-line",0xe320},
-{"file-pie-chart",0xe314},
-{"file-play",0xe321},
-{"file-plus",0xe0c9},
-{"file-plus-2",0xe0ca},
-{"file-plus-corner",0xe0ca},
-{"file-question",0xe322},
-{"file-question-mark",0xe322},
-{"file-scan",0xe323},
-{"file-search",0xe0cb},
-{"file-search-2",0xe324},
-{"file-search-corner",0xe324},
-{"file-signal",0xe325},
-{"file-signature",0xe320},
-{"file-sliders",0xe5a0},
-{"file-spreadsheet",0xe326},
-{"file-stack",0xe4a1},
-{"file-symlink",0xe327},
-{"file-terminal",0xe328},
-{"file-text",0xe0cc},
-{"file-type",0xe329},
-{"file-type-2",0xe36d},
-{"file-type-corner",0xe36d},
-{"file-up",0xe32a},
-{"file-user",0xe62d},
-{"file-video",0xe321},
-{"file-video-2",0xe32b},
-{"file-video-camera",0xe32b},
-{"file-volume",0xe32c},
-{"file-volume-2",0xe325},
-{"file-warning",0xe319},
-{"file-x",0xe0cd},
-{"file-x-2",0xe0ce},
-{"file-x-corner",0xe0ce},
-{"files",0xe0cf},
-{"film",0xe0d0},
-{"filter",0xe0dc},
-{"filter-x",0xe3b5},
-{"fingerprint",0xe2cb},
-{"fingerprint-pattern",0xe2cb},
-{"fire-extinguisher",0xe57e},
-{"fish",0xe3a6},
-{"fish-off",0xe3b0},
-{"fish-symbol",0xe4f4},
-{"fishing-hook",0xe6e4},
-{"fishing-rod",0xe6b3},
-{"flag",0xe0d1},
-{"flag-off",0xe292},
-{"flag-triangle-left",0xe237},
-{"flag-triangle-right",0xe238},
-{"flame",0xe0d2},
-{"flame-kindling",0xe53a},
-{"flashlight",0xe0d3},
-{"flashlight-off",0xe0d4},
-{"flask-conical",0xe0d5},
-{"flask-conical-off",0xe396},
-{"flask-round",0xe0d6},
-{"flip-horizontal",0xe35d},
-{"flip-horizontal-2",0xe35e},
-{"flip-vertical",0xe35f},
-{"flip-vertical-2",0xe360},
-{"flower",0xe2d3},
-{"flower-2",0xe2d4},
-{"focus",0xe29e},
-{"fold-horizontal",0xe43b},
-{"fold-vertical",0xe43c},
-{"folder",0xe0d7},
-{"folder-archive",0xe32d},
-{"folder-bookmark",0xe6f1},
-{"folder-check",0xe32e},
-{"folder-clock",0xe32f},
-{"folder-closed",0xe330},
-{"folder-code",0xe5fb},
-{"folder-cog",0xe331},
-{"folder-cog-2",0xe331},
-{"folder-dot",0xe4c5},
-{"folder-down",0xe332},
-{"folder-edit",0xe338},
-{"folder-git",0xe409},
-{"folder-git-2",0xe40a},
-{"folder-heart",0xe333},
-{"folder-input",0xe334},
-{"folder-kanban",0xe4c6},
-{"folder-key",0xe335},
-{"folder-lock",0xe336},
-{"folder-minus",0xe0d8},
-{"folder-network",0xe87e},
-{"folder-open",0xe247},
-{"folder-open-dot",0xe4c7},
-{"folder-output",0xe337},
-{"folder-pen",0xe338},
-{"folder-plus",0xe0d9},
-{"folder-plus-corner",0xe87f},
-{"folder-root",0xe4c8},
-{"folder-search",0xe339},
-{"folder-search-2",0xe33a},
-{"folder-symlink",0xe33b},
-{"folder-sync",0xe4c9},
-{"folder-tree",0xe33c},
-{"folder-up",0xe33d},
-{"folder-user",0xe7aa},
-{"folder-users",0xe7ab},
-{"folder-x",0xe33e},
-{"folders",0xe33f},
-{"footprints",0xe3b9},
-{"fork-knife",0xe2f6},
-{"fork-knife-crossed",0xe2f7},
-{"forklift",0xe3c1},
-{"form",0xe6a8},
-{"form-input",0xe21f},
-{"forward",0xe229},
-{"frame",0xe291},
-{"frown",0xe0db},
-{"fuel",0xe2af},
-{"fullscreen",0xe534},
-{"function-square",0xe22d},
-{"funnel",0xe0dc},
-{"funnel-plus",0xe0dd},
-{"funnel-x",0xe3b5},
-{"galaxy",0xe73f},
-{"gallery-horizontal",0xe4ce},
-{"gallery-horizontal-end",0xe4cf},
-{"gallery-thumbnails",0xe4d0},
-{"gallery-vertical",0xe4d1},
-{"gallery-vertical-end",0xe4d2},
-{"gamepad",0xe0de},
-{"gamepad-2",0xe0df},
-{"gamepad-directional",0xe69b},
-{"gantt-chart",0xe4c4},
-{"gantt-chart-square",0xe169},
-{"gap-horizontal",0xe761},
-{"gap-vertical",0xe762},
-{"gauge",0xe1bf},
-{"gauge-circle",0xe4e1},
-{"gavel",0xe0e0},
-{"gem",0xe242},
-{"georgian-lari",0xe678},
-{"germ",0xe75a},
-{"germ-off",0xe759},
-{"ghost",0xe20e},
-{"gift",0xe0e1},
-{"git-branch",0xe0e2},
-{"git-branch-minus",0xe69c},
-{"git-branch-plus",0xe1f4},
-{"git-commit",0xe0e3},
-{"git-commit-horizontal",0xe0e3},
-{"git-commit-vertical",0xe552},
-{"git-compare",0xe359},
-{"git-compare-arrows",0xe553},
-{"git-fork",0xe28d},
-{"git-graph",0xe554},
-{"git-merge",0xe0e4},
-{"git-merge-conflict",0xe6b4},
-{"git-pull-request",0xe0e5},
-{"git-pull-request-arrow",0xe555},
-{"git-pull-request-closed",0xe35a},
-{"git-pull-request-create",0xe556},
-{"git-pull-request-create-arrow",0xe557},
-{"git-pull-request-draft",0xe35b},
-{"glass-water",0xe2d5},
-{"glasses",0xe20d},
-{"globe",0xe0e8},
-{"globe-2",0xe1f3},
-{"globe-ban",0xe831},
-{"globe-check",0xe6fc},
-{"globe-code",0xe76d},
-{"globe-lock",0xe5cd},
-{"globe-off",0xe6b5},
-{"globe-plus",0xe832},
-{"globe-x",0xe6b6},
-{"goal",0xe4a5},
-{"gpu",0xe66a},
-{"grab",0xe1e6},
-{"graduation-cap",0xe234},
-{"grape",0xe352},
-{"graph-hub",0xe7b5},
-{"graph-ring",0xe855},
-{"graph-star",0xe7ac},
-{"grid",0xe0e9},
-{"grid-2-x-2",0xe4ff},
-{"grid-2-x-2-check",0xe5e4},
-{"grid-2-x-2-plus",0xe628},
-{"grid-2-x-2-x",0xe5e5},
-{"grid-2x2",0xe4ff},
-{"grid-2x2-check",0xe5e4},
-{"grid-2x2-plus",0xe628},
-{"grid-2x2-x",0xe5e5},
-{"grid-3-x-2",0xe66f},
-{"grid-3-x-3",0xe0e9},
-{"grid-3-x-3-off",0xe838},
-{"grid-3x2",0xe66f},
-{"grid-3x3",0xe0e9},
-{"grid-3x3-off",0xe838},
-{"grip",0xe3b1},
-{"grip-horizontal",0xe0ea},
-{"grip-vertical",0xe0eb},
-{"groceries",0xe799},
-{"group",0xe464},
-{"guitar",0xe55f},
-{"guitar-electric",0xe7ad},
-{"half-note",0xe34b},
-{"ham",0xe5d7},
-{"hamburger",0xe665},
-{"hammer",0xe0ec},
-{"hand",0xe1d7},
-{"hand-coins",0xe5b8},
-{"hand-fist",0xe68b},
-{"hand-grab",0xe1e6},
-{"hand-heart",0xe5b9},
-{"hand-helping",0xe3b8},
-{"hand-metal",0xe22c},
-{"hand-platter",0xe5ba},
-{"hand-truck",0xe871},
-{"handbag",0xe689},
-{"handle-bottom-right",0xe79d},
-{"handshake",0xe5c0},
-{"hard-drive",0xe0ed},
-{"hard-drive-download",0xe4e5},
-{"hard-drive-upload",0xe4e6},
-{"hard-hat",0xe0ee},
-{"hash",0xe0ef},
-{"hat-glasses",0xe683},
-{"haze",0xe0f0},
-{"hd",0xe6e5},
-{"hdmi-port",0xe4e7},
-{"heading",0xe384},
-{"heading-1",0xe385},
-{"heading-2",0xe386},
-{"heading-3",0xe387},
-{"heading-4",0xe388},
-{"heading-5",0xe389},
-{"heading-6",0xe38a},
-{"headphone-off",0xe629},
-{"headphones",0xe0f1},
-{"headset",0xe5bd},
-{"heart",0xe0f2},
-{"heart-crack",0xe2d6},
-{"heart-handshake",0xe2d7},
-{"heart-minus",0xe651},
-{"heart-off",0xe295},
-{"heart-plus",0xe652},
-{"heart-pulse",0xe36e},
-{"heart-x",0xe6ed},
-{"heater",0xe58e},
-{"helicopter",0xe69d},
-{"help-circle",0xe082},
-{"helping-hand",0xe3b8},
-{"hexagon",0xe0f3},
-{"highlighter",0xe0f4},
-{"hiking-stick",0xe79a},
-{"history",0xe1f5},
-{"hockey-stick",0xe7c1},
-{"home",0xe0f5},
-{"hop",0xe397},
-{"hop-off",0xe398},
-{"hospital",0xe5d8},
-{"hot-air-balloon",0xe7c2},
-{"hotel",0xe3e2},
-{"hourglass",0xe296},
-{"hourglass-cog",0xe76e},
-{"house",0xe0f5},
-{"house-arrow-left",0xe872},
-{"house-arrow-right",0xe873},
-{"house-cog",0xe788},
-{"house-heart",0xe695},
-{"house-plug",0xe5f0},
-{"house-plus",0xe5f1},
-{"house-wifi",0xe63c},
-{"houses",0xe76f},
-{"ice-cream",0xe353},
-{"ice-cream-2",0xe3a7},
-{"ice-cream-bowl",0xe3a7},
-{"ice-cream-cone",0xe353},
-{"id-card",0xe617},
-{"id-card-lanyard",0xe670},
-{"image",0xe0f6},
-{"image-down",0xe53c},
-{"image-minus",0xe1f6},
-{"image-off",0xe1c0},
-{"image-play",0xe5df},
-{"image-plus",0xe1f7},
-{"image-up",0xe5cb},
-{"image-upscale",0xe637},
-{"images",0xe5c4},
-{"import",0xe22f},
-{"inbox",0xe0f7},
-{"indent",0xe108},
-{"indent-decrease",0xe107},
-{"indent-increase",0xe108},
-{"indian-rupee",0xe0f8},
-{"infinity",0xe1e7},
-{"info",0xe0f9},
-{"inspect",0xe202},
-{"inspection-panel",0xe583},
-{"italic",0xe0fb},
-{"iteration-ccw",0xe423},
-{"iteration-cw",0xe424},
-{"iv-bag",0xe770},
-{"jacket",0xe879},
-{"japanese-yen",0xe0fc},
-{"joystick",0xe355},
-{"kanban",0xe4dc},
-{"kanban-square",0xe170},
-{"kanban-square-dashed",0xe16c},
-{"kayak",0xe68f},
-{"kazakh-tenge",0xe793},
-{"key",0xe0fd},
-{"key-round",0xe4a3},
-{"key-square",0xe4a4},
-{"keyboard",0xe284},
-{"keyboard-music",0xe560},
-{"keyboard-off",0xe5de},
-{"lambda",0xe780},
-{"lamp",0xe2d8},
-{"lamp-ceiling",0xe2d9},
-{"lamp-desk",0xe2da},
-{"lamp-floor",0xe2db},
-{"lamp-wall-down",0xe2dc},
-{"lamp-wall-up",0xe2dd},
-{"land-plot",0xe528},
-{"landmark",0xe23a},
-{"languages",0xe0fe},
-{"laptop",0xe1cd},
-{"laptop-2",0xe1d8},
-{"laptop-minimal",0xe1d8},
-{"laptop-minimal-check",0xe632},
-{"laser",0xe7cc},
-{"lasso",0xe1ce},
-{"lasso-select",0xe1cf},
-{"laugh",0xe300},
-{"layer-arrow-down",0xe72a},
-{"layer-arrow-up",0xe72b},
-{"layers",0xe529},
-{"layers-2",0xe52a},
-{"layers-3",0xe529},
-{"layers-arrow-down",0xe72c},
-{"layers-arrow-up",0xe72d},
-{"layers-minus",0xe6ee},
-{"layers-plus",0xe6e6},
-{"layout",0xe12c},
-{"layout-arrow-down",0xe771},
-{"layout-arrow-right",0xe772},
-{"layout-dashboard",0xe1c1},
-{"layout-freeform",0xe723},
-{"layout-grid",0xe0ff},
-{"layout-grid-circles",0xe790},
-{"layout-grid-plus",0xe856},
-{"layout-list",0xe1d9},
-{"layout-panel-left",0xe470},
-{"layout-panel-top",0xe471},
-{"layout-template",0xe207},
-{"leaf",0xe2de},
-{"leafy-green",0xe46f},
-{"lectern",0xe5e9},
-{"lens",0xe79c},
-{"lens-concave",0xe6b7},
-{"lens-convex",0xe6b8},
-{"letter-a",0xe7ec},
-{"letter-b",0xe05d},
-{"letter-c",0xe7ed},
-{"letter-d",0xe7ee},
-{"letter-e",0xe7ef},
-{"letter-f",0xe7f0},
-{"letter-g",0xe7f1},
-{"letter-h",0xe384},
-{"letter-i",0xe7f2},
-{"letter-j",0xe7f3},
-{"letter-k",0xe7f4},
-{"letter-l",0xe7f5},
-{"letter-m",0xe7f6},
-{"letter-n",0xe7f7},
-{"letter-o",0xe7f8},
-{"letter-p",0xe7f9},
-{"letter-q",0xe7fa},
-{"letter-r",0xe7fb},
-{"letter-s",0xe7fc},
-{"letter-spacing",0xe7b6},
-{"letter-t",0xe7fd},
-{"letter-text",0xe605},
-{"letter-u",0xe7fe},
-{"letter-v",0xe7ff},
-{"letter-w",0xe800},
-{"letter-x",0xe801},
-{"letter-y",0xe802},
-{"letter-z",0xe803},
-{"letters",0xe78e},
-{"library",0xe100},
-{"library-big",0xe54e},
-{"library-square",0xe54f},
-{"life-buoy",0xe101},
-{"ligature",0xe43a},
-{"lightbulb",0xe1c2},
-{"lightbulb-off",0xe208},
-{"lighthouse",0xe751},
-{"line-chart",0xe2a5},
-{"line-dot-bottom-vertical",0xe789},
-{"line-dot-left-horizontal",0xe78a},
-{"line-dot-right-horizontal",0xe6b9},
-{"line-dot-top-vertical",0xe78b},
-{"line-height",0xe7b7},
-{"line-squiggle",0xe67a},
-{"line-style",0xe6da},
-{"link",0xe102},
-{"link-2",0xe103},
-{"link-2-off",0xe104},
-{"list",0xe106},
-{"list-check",0xe5fa},
-{"list-checks",0xe1d0},
-{"list-chevrons-down-up",0xe694},
-{"list-chevrons-up-down",0xe696},
-{"list-clock",0xe738},
-{"list-collapse",0xe59b},
-{"list-end",0xe2df},
-{"list-filter",0xe460},
-{"list-filter-plus",0xe639},
-{"list-indent-decrease",0xe107},
-{"list-indent-increase",0xe108},
-{"list-minus",0xe23e},
-{"list-music",0xe2e0},
-{"list-ordered",0xe1d1},
-{"list-plus",0xe23f},
-{"list-restart",0xe452},
-{"list-sort-ascending",0xe702},
-{"list-sort-descending",0xe703},
-{"list-start",0xe2e1},
-{"list-todo",0xe4c3},
-{"list-tree",0xe408},
-{"list-video",0xe2e2},
-{"list-x",0xe240},
-{"loader",0xe109},
-{"loader-2",0xe10a},
-{"loader-circle",0xe10a},
-{"loader-pinwheel",0xe5e6},
-{"locate",0xe1da},
-{"locate-fixed",0xe1db},
-{"locate-off",0xe282},
-{"location-edit",0xe655},
-{"lock",0xe10b},
-{"lock-keyhole",0xe531},
-{"lock-keyhole-open",0xe532},
-{"lock-open",0xe10c},
-{"log-in",0xe10d},
-{"log-out",0xe10e},
-{"logs",0xe5f4},
-{"lollipop",0xe4bd},
-{"luggage",0xe2ca},
-{"m-square",0xe503},
-{"magnet",0xe2b5},
-{"mail",0xe10f},
-{"mail-alert",0xe367},
-{"mail-badge",0xe734},
-{"mail-check",0xe361},
-{"mail-clock",0xe73e},
-{"mail-dot",0xe79e},
-{"mail-exclamation-point",0xe367},
-{"mail-minus",0xe362},
-{"mail-open",0xe363},
-{"mail-pen",0xe74e},
-{"mail-plus",0xe364},
-{"mail-question",0xe365},
-{"mail-question-mark",0xe365},
-{"mail-search",0xe366},
-{"mail-warning",0xe367},
-{"mail-x",0xe368},
-{"mailbox",0xe3d4},
-{"mails",0xe369},
-{"mango",0xe833},
-{"map",0xe110},
-{"map-minus",0xe686},
-{"map-pin",0xe111},
-{"map-pin-check",0xe60f},
-{"map-pin-check-inside",0xe610},
-{"map-pin-house",0xe61c},
-{"map-pin-minus",0xe611},
-{"map-pin-minus-inside",0xe612},
-{"map-pin-off",0xe2a6},
-{"map-pin-pen",0xe655},
-{"map-pin-plus",0xe613},
-{"map-pin-plus-inside",0xe614},
-{"map-pin-search",0xe6de},
-{"map-pin-x",0xe615},
-{"map-pin-x-inside",0xe616},
-{"map-pinned",0xe53d},
-{"map-plus",0xe63f},
-{"margin",0xe826},
-{"margin-bottom",0xe820},
-{"margin-horizontal",0xe821},
-{"margin-left",0xe822},
-{"margin-right",0xe823},
-{"margin-top",0xe824},
-{"margin-vertical",0xe825},
-{"mars",0xe641},
-{"mars-stroke",0xe642},
-{"martini",0xe2e3},
-{"maximize",0xe112},
-{"maximize-2",0xe113},
-{"medal",0xe36f},
-{"megaphone",0xe235},
-{"megaphone-off",0xe370},
-{"meh",0xe114},
-{"memory-stick",0xe445},
-{"menu",0xe115},
-{"menu-square",0xe453},
-{"merge",0xe43f},
-{"message-circle",0xe116},
-{"message-circle-alert",0xe56a},
-{"message-circle-check",0xe6ba},
-{"message-circle-code",0xe562},
-{"message-circle-dashed",0xe563},
-{"message-circle-dashed-check",0xe746},
-{"message-circle-exclamation-point",0xe56a},
-{"message-circle-heart",0xe564},
-{"message-circle-more",0xe565},
-{"message-circle-off",0xe566},
-{"message-circle-plus",0xe567},
-{"message-circle-question",0xe568},
-{"message-circle-question-mark",0xe568},
-{"message-circle-reply",0xe569},
-{"message-circle-text",0xe7a4},
-{"message-circle-warning",0xe56a},
-{"message-circle-x",0xe56b},
-{"message-square",0xe117},
-{"message-square-alert",0xe576},
-{"message-square-check",0xe6bb},
-{"message-square-code",0xe56c},
-{"message-square-dashed",0xe40b},
-{"message-square-diff",0xe56d},
-{"message-square-dot",0xe56e},
-{"message-square-exclamation-point",0xe576},
-{"message-square-heart",0xe56f},
-{"message-square-lock",0xe62c},
-{"message-square-more",0xe570},
-{"message-square-off",0xe571},
-{"message-square-plus",0xe40c},
-{"message-square-quote",0xe572},
-{"message-square-reply",0xe573},
-{"message-square-share",0xe574},
-{"message-square-text",0xe575},
-{"message-square-warning",0xe576},
-{"message-square-x",0xe577},
-{"messages-circle",0xe773},
-{"messages-square",0xe40d},
-{"metronome",0xe6bc},
-{"mic",0xe118},
-{"mic-2",0xe349},
-{"mic-audio-lines",0xe724},
-{"mic-off",0xe119},
-{"mic-signal",0xe1fa},
-{"mic-vocal",0xe349},
-{"microchip",0xe61a},
-{"microscope",0xe2e4},
-{"microwave",0xe37a},
-{"midi-port",0xe739},
-{"milestone",0xe298},
-{"milk",0xe399},
-{"milk-off",0xe39a},
-{"minimize",0xe11a},
-{"minimize-2",0xe11b},
-{"minus",0xe11c},
-{"minus-circle",0xe07e},
-{"minus-square",0xe171},
-{"mirror-rectangular",0xe6bd},
-{"mirror-round",0xe6be},
-{"monitor",0xe11d},
-{"monitor-activity",0xe827},
-{"monitor-check",0xe482},
-{"monitor-cloud",0xe699},
-{"monitor-cog",0xe603},
-{"monitor-dot",0xe483},
-{"monitor-down",0xe421},
-{"monitor-off",0xe1dc},
-{"monitor-pause",0xe484},
-{"monitor-pc",0xe77c},
-{"monitor-play",0xe485},
-{"monitor-smartphone",0xe3a2},
-{"monitor-speaker",0xe210},
-{"monitor-stop",0xe486},
-{"monitor-up",0xe422},
-{"monitor-x",0xe487},
-{"moon",0xe11e},
-{"moon-star",0xe410},
-{"mop",0xe73b},
-{"mop-sparkles",0xe73a},
-{"moped",0xe839},
-{"more-horizontal",0xe0b6},
-{"more-vertical",0xe0b7},
-{"mosque",0xe725},
-{"motorbike",0xe698},
-{"mound-shovel",0xe850},
-{"mountain",0xe231},
-{"mountain-snow",0xe232},
-{"mouse",0xe28e},
-{"mouse-left",0xe6bf},
-{"mouse-off",0xe5db},
-{"mouse-pointer",0xe11f},
-{"mouse-pointer-2",0xe1c3},
-{"mouse-pointer-2-off",0xe6a6},
-{"mouse-pointer-ban",0xe5e7},
-{"mouse-pointer-click",0xe120},
-{"mouse-pointer-square-dashed",0xe509},
-{"mouse-right",0xe6c0},
-{"mouth",0xe775},
-{"mouth-off",0xe774},
-{"move",0xe121},
-{"move-3-d",0xe2e5},
-{"move-3d",0xe2e5},
-{"move-diagonal",0xe1c4},
-{"move-diagonal-2",0xe1c5},
-{"move-down",0xe48c},
-{"move-down-left",0xe48d},
-{"move-down-right",0xe48e},
-{"move-horizontal",0xe1c6},
-{"move-left",0xe48f},
-{"move-right",0xe490},
-{"move-up",0xe491},
-{"move-up-left",0xe492},
-{"move-up-right",0xe493},
-{"move-vertical",0xe1c7},
-{"music",0xe122},
-{"music-2",0xe34a},
-{"music-3",0xe34b},
-{"music-4",0xe34c},
-{"navigation",0xe123},
-{"navigation-2",0xe124},
-{"navigation-2-off",0xe2a7},
-{"navigation-off",0xe2a8},
-{"nepali-rupee",0xe781},
-{"network",0xe125},
-{"newspaper",0xe348},
-{"nfc",0xe3c3},
-{"nigerian-naira",0xe874},
-{"non-binary",0xe643},
-{"notebook",0xe595},
-{"notebook-dot",0xe776},
-{"notebook-pen",0xe596},
-{"notebook-tabs",0xe597},
-{"notebook-text",0xe598},
-{"notepad-text",0xe599},
-{"notepad-text-dashed",0xe59a},
-{"numbers",0xe804},
-{"nut",0xe39b},
-{"nut-off",0xe39c},
-{"octagon",0xe126},
-{"octagon-alert",0xe127},
-{"octagon-exclamation-point",0xe127},
-{"octagon-minus",0xe627},
-{"octagon-pause",0xe21b},
-{"octagon-x",0xe128},
-{"omega",0xe619},
-{"opacity",0xe835},
-{"option",0xe1f8},
-{"orbit",0xe3e7},
-{"origami",0xe5e3},
-{"outdent",0xe107},
-{"package",0xe129},
-{"package-2",0xe340},
-{"package-check",0xe266},
-{"package-minus",0xe267},
-{"package-open",0xe2cc},
-{"package-pen",0xe836},
-{"package-plus",0xe268},
-{"package-question-mark",0xe837},
-{"package-search",0xe269},
-{"package-x",0xe26a},
-{"paint-bucket",0xe2e6},
-{"paint-gun",0xe87a},
-{"paint-roller",0xe59e},
-{"paintbrush",0xe2e7},
-{"paintbrush-2",0xe2e8},
-{"paintbrush-vertical",0xe2e8},
-{"palette",0xe1dd},
-{"palmtree",0xe281},
-{"panda",0xe668},
-{"panel-bottom",0xe42c},
-{"panel-bottom-close",0xe42d},
-{"panel-bottom-dashed",0xe42e},
-{"panel-bottom-inactive",0xe42e},
-{"panel-bottom-open",0xe42f},
-{"panel-left",0xe12a},
-{"panel-left-close",0xe21c},
-{"panel-left-dashed",0xe430},
-{"panel-left-inactive",0xe430},
-{"panel-left-open",0xe21d},
-{"panel-left-right-dashed",0xe692},
-{"panel-right",0xe431},
-{"panel-right-close",0xe432},
-{"panel-right-dashed",0xe433},
-{"panel-right-inactive",0xe433},
-{"panel-right-open",0xe434},
-{"panel-top",0xe435},
-{"panel-top-bottom-dashed",0xe693},
-{"panel-top-close",0xe436},
-{"panel-top-dashed",0xe437},
-{"panel-top-inactive",0xe437},
-{"panel-top-open",0xe438},
-{"panels-left-bottom",0xe12b},
-{"panels-left-right",0xe099},
-{"panels-right-bottom",0xe588},
-{"panels-top-bottom",0xe58a},
-{"panels-top-left",0xe12c},
-{"paper-bag",0xe71d},
-{"paperclip",0xe12d},
-{"parasol",0xe6fd},
-{"parentheses",0xe444},
-{"park",0xe777},
-{"parking-circle",0xe3c9},
-{"parking-circle-off",0xe3ca},
-{"parking-meter",0xe500},
-{"parking-square",0xe3cb},
-{"parking-square-off",0xe3cc},
-{"party-popper",0xe343},
-{"pause",0xe12e},
-{"pause-circle",0xe07f},
-{"pause-octagon",0xe21b},
-{"paw-print",0xe4f5},
-{"pc-case",0xe446},
-{"pen",0xe12f},
-{"pen-box",0xe172},
-{"pen-line",0xe130},
-{"pen-off",0xe5ee},
-{"pen-square",0xe172},
-{"pen-tool",0xe131},
-{"pencil",0xe1f9},
-{"pencil-line",0xe4f0},
-{"pencil-off",0xe5ef},
-{"pencil-ruler",0xe4f1},
-{"pencil-sparkles",0xe70f},
-{"pentagon",0xe52b},
-{"percent",0xe132},
-{"percent-circle",0xe51a},
-{"percent-diamond",0xe51b},
-{"percent-square",0xe51c},
-{"perfume-bottle",0xe7ae},
-{"person-standing",0xe21e},
-{"phi",0xe71c},
-{"philippine-peso",0xe604},
-{"phone",0xe133},
-{"phone-call",0xe134},
-{"phone-forwarded",0xe135},
-{"phone-incoming",0xe136},
-{"phone-log",0xe79f},
-{"phone-missed",0xe137},
-{"phone-off",0xe138},
-{"phone-outgoing",0xe139},
-{"pi",0xe472},
-{"pi-square",0xe488},
-{"piano",0xe561},
-{"pickaxe",0xe5c6},
-{"picture-in-picture",0xe3ae},
-{"picture-in-picture-2",0xe3af},
-{"pie-chart",0xe06b},
-{"piggy-bank",0xe13a},
-{"pilcrow",0xe3a3},
-{"pilcrow-left",0xe5dc},
-{"pilcrow-right",0xe5dd},
-{"pilcrow-square",0xe48b},
-{"pill",0xe3bd},
-{"pill-bottle",0xe5ea},
-{"pin",0xe259},
-{"pin-off",0xe2b6},
-{"pipette",0xe13b},
-{"pizza",0xe354},
-{"plane",0xe1de},
-{"plane-landing",0xe3cd},
-{"plane-takeoff",0xe3ce},
-{"plant-pot",0xe778},
-{"play",0xe13c},
-{"play-circle",0xe080},
-{"play-off",0xe6fe},
-{"play-square",0xe481},
-{"playing-card",0xe747},
-{"playing-cards",0xe749},
-{"playing-cards-fan",0xe748},
-{"plug",0xe37f},
-{"plug-2",0xe380},
-{"plug-zap",0xe45c},
-{"plug-zap-2",0xe45c},
-{"plus",0xe13d},
-{"plus-circle",0xe081},
-{"plus-square",0xe173},
-{"pocket-knife",0xe4a0},
-{"podcast",0xe1fa},
-{"podium",0xe704},
-{"pointer",0xe1e8},
-{"pointer-off",0xe57f},
-{"popcorn",0xe4be},
-{"popsicle",0xe4bf},
-{"pound-sterling",0xe13f},
-{"power",0xe140},
-{"power-circle",0xe550},
-{"power-off",0xe209},
-{"power-square",0xe551},
-{"presentation",0xe4ae},
-{"printer",0xe141},
-{"printer-3-d",0xe78f},
-{"printer-3d",0xe78f},
-{"printer-check",0xe5f5},
-{"printer-x",0xe6c1},
-{"projector",0xe4af},
-{"proportions",0xe5cf},
-{"puzzle",0xe29c},
-{"pyramid",0xe52c},
-{"qr-code",0xe1df},
-{"question-mark",0xe851},
-{"quote",0xe239},
-{"rabbit",0xe4f6},
-{"radar",0xe497},
-{"radiation",0xe442},
-{"radical",0xe5c2},
-{"radio",0xe142},
-{"radio-off",0xe6dd},
-{"radio-receiver",0xe1fb},
-{"radio-tower",0xe404},
-{"radius",0xe52d},
-{"rainbow",0xe4c2},
-{"rat",0xe3eb},
-{"ratio",0xe4e8},
-{"receipt",0xe3d3},
-{"receipt-cent",0xe5a5},
-{"receipt-euro",0xe5a6},
-{"receipt-indian-rupee",0xe5a7},
-{"receipt-japanese-yen",0xe5a8},
-{"receipt-pound-sterling",0xe5a9},
-{"receipt-russian-ruble",0xe5aa},
-{"receipt-swiss-franc",0xe5ab},
-{"receipt-text",0xe5ac},
-{"receipt-turkish-lira",0xe67f},
-{"rectangle-circle",0xe673},
-{"rectangle-ellipsis",0xe21f},
-{"rectangle-goggles",0xe656},
-{"rectangle-horizontal",0xe376},
-{"rectangle-landscape-play",0xe880},
-{"rectangle-vertical",0xe377},
-{"recycle",0xe2e9},
-{"redo",0xe143},
-{"redo-2",0xe2a0},
-{"redo-dot",0xe450},
-{"refresh-ccw",0xe144},
-{"refresh-ccw-dot",0xe4b2},
-{"refresh-cw",0xe145},
-{"refresh-cw-off",0xe498},
-{"refrigerator",0xe37b},
-{"regex",0xe1fc},
-{"remove-formatting",0xe3b3},
-{"repeat",0xe146},
-{"repeat-1",0xe1fd},
-{"repeat-2",0xe411},
-{"repeat-off",0xe6f3},
-{"replace",0xe3db},
-{"replace-all",0xe3dc},
-{"reply",0xe22a},
-{"reply-all",0xe22b},
-{"rewind",0xe147},
-{"ribbon",0xe558},
-{"road",0xe6d9},
-{"robot-arm",0xe740},
-{"robot-vacuum",0xe74a},
-{"rocket",0xe286},
-{"rocking-chair",0xe233},
-{"roller-coaster",0xe480},
-{"rose",0xe691},
-{"rotate-3-d",0xe2ea},
-{"rotate-3d",0xe2ea},
-{"rotate-ccw",0xe148},
-{"rotate-ccw-clock",0xe1f5},
-{"rotate-ccw-key",0xe650},
-{"rotate-ccw-square",0xe5d0},
-{"rotate-cw",0xe149},
-{"rotate-cw-clock",0xe782},
-{"rotate-cw-fading-clock",0xe726},
-{"rotate-cw-square",0xe5d1},
-{"route",0xe53e},
-{"route-arrow-right",0xe852},
-{"route-off",0xe53f},
-{"router",0xe3bf},
-{"rows",0xe439},
-{"rows-2",0xe439},
-{"rows-3",0xe58a},
-{"rows-4",0xe58b},
-{"rss",0xe14a},
-{"rugby-ball",0xe794},
-{"ruler",0xe14b},
-{"ruler-dimension-line",0xe662},
-{"russian-ruble",0xe14c},
-{"sailboat",0xe37e},
-{"salad",0xe3a8},
-{"sandwich",0xe3a9},
-{"satellite",0xe447},
-{"satellite-dish",0xe448},
-{"saudi-riyal",0xe64b},
-{"save",0xe14d},
-{"save-all",0xe40f},
-{"save-check",0xe710},
-{"save-off",0xe5f3},
-{"save-pen",0xe705},
-{"save-plus",0xe706},
-{"scale",0xe212},
-{"scale-3-d",0xe2eb},
-{"scale-3d",0xe2eb},
-{"scaling",0xe2ec},
-{"scan",0xe257},
-{"scan-barcode",0xe535},
-{"scan-box",0xe720},
-{"scan-eye",0xe536},
-{"scan-face",0xe371},
-{"scan-heart",0xe63a},
-{"scan-line",0xe258},
-{"scan-qr-code",0xe5f6},
-{"scan-search",0xe537},
-{"scan-square",0xe727},
-{"scan-text",0xe538},
-{"scatter-chart",0xe48a},
-{"school",0xe3e3},
-{"school-2",0xe3e5},
-{"scissors",0xe14e},
-{"scissors-line-dashed",0xe4e9},
-{"scissors-square",0xe4ec},
-{"scissors-square-dashed-bottom",0xe4eb},
-{"scooter",0xe6ac},
-{"scratch-blocks",0xe79b},
-{"screen-share",0xe14f},
-{"screen-share-off",0xe150},
-{"screw",0xe7a0},
-{"scroll",0xe2ed},
-{"scroll-text",0xe45f},
-{"search",0xe151},
-{"search-alert",0xe6e7},
-{"search-check",0xe4aa},
-{"search-code",0xe4ab},
-{"search-exclamation-point",0xe6e7},
-{"search-slash",0xe4ac},
-{"search-x",0xe4ad},
-{"section",0xe5e8},
-{"send",0xe152},
-{"send-horizonal",0xe4f2},
-{"send-horizontal",0xe4f2},
-{"send-to-back",0xe4f3},
-{"separator-horizontal",0xe1c8},
-{"separator-vertical",0xe1c9},
-{"server",0xe153},
-{"server-cog",0xe341},
-{"server-crash",0xe1e9},
-{"server-nas",0xe7a5},
-{"server-off",0xe1ea},
-{"server-plus",0xe721},
-{"settings",0xe154},
-{"settings-2",0xe245},
-{"shapes",0xe4b3},
-{"share",0xe155},
-{"share-2",0xe156},
-{"sheet",0xe157},
-{"shell",0xe4f7},
-{"shelving-unit",0xe6c2},
-{"shield",0xe158},
-{"shield-alert",0xe1fe},
-{"shield-ban",0xe159},
-{"shield-check",0xe1ff},
-{"shield-close",0xe200},
-{"shield-cog",0xe6e9},
-{"shield-cog-corner",0xe6e8},
-{"shield-ellipsis",0xe516},
-{"shield-exclamation-point",0xe1fe},
-{"shield-half",0xe517},
-{"shield-house",0xe7a1},
-{"shield-keyhole",0xe722},
-{"shield-lock",0xe731},
-{"shield-minus",0xe518},
-{"shield-off",0xe15a},
-{"shield-plus",0xe519},
-{"shield-question",0xe40e},
-{"shield-question-mark",0xe40e},
-{"shield-user",0xe647},
-{"shield-x",0xe200},
-{"ship",0xe3ba},
-{"ship-cargo",0xe741},
-{"ship-wheel",0xe502},
-{"shirt",0xe1ca},
-{"shopping-bag",0xe15b},
-{"shopping-basket",0xe4ea},
-{"shopping-cart",0xe15c},
-{"shopping-cart-minus",0xe752},
-{"shopping-cart-plus",0xe753},
-{"shovel",0xe15d},
-{"shower-head",0xe37c},
-{"shredder",0xe65b},
-{"shrimp",0xe649},
-{"shrimp-off",0xe754},
-{"shrink",0xe220},
-{"shrub",0xe2ee},
-{"shuffle",0xe15e},
-{"sidebar",0xe12a},
-{"sidebar-close",0xe21c},
-{"sidebar-open",0xe21d},
-{"sigma",0xe201},
-{"sigma-square",0xe489},
-{"signal",0xe25f},
-{"signal-high",0xe260},
-{"signal-low",0xe261},
-{"signal-medium",0xe262},
-{"signal-zero",0xe263},
-{"signature",0xe5f2},
-{"signpost",0xe540},
-{"signpost-big",0xe541},
-{"siren",0xe2ef},
-{"siren-off",0xe7cd},
-{"sixteenth-notes",0xe34c},
-{"skip-back",0xe15f},
-{"skip-forward",0xe160},
-{"skull",0xe221},
-{"slash",0xe51d},
-{"slash-square",0xe174},
-{"slice",0xe2f0},
-{"sliders",0xe162},
-{"sliders-horizontal",0xe29a},
-{"sliders-vertical",0xe162},
-{"smartphone",0xe163},
-{"smartphone-charging",0xe22e},
-{"smartphone-nfc",0xe3c4},
-{"smartphone-user-round",0xe7b8},
-{"smile",0xe164},
-{"smile-plus",0xe301},
-{"snail",0xe4f8},
-{"snowflake",0xe165},
-{"soap-dispenser-droplet",0xe669},
-{"sofa",0xe2c4},
-{"solar-panel",0xe69f},
-{"sort-asc",0xe04c},
-{"sort-desc",0xe047},
-{"soup",0xe3aa},
-{"space",0xe3dd},
-{"spade",0xe499},
-{"sparkle",0xe47e},
-{"sparkles",0xe412},
-{"speaker",0xe166},
-{"speech",0xe51e},
-{"spell-check",0xe49a},
-{"spell-check-2",0xe49b},
-{"spline",0xe38b},
-{"spline-pointer",0xe64f},
-{"split",0xe440},
-{"split-square-horizontal",0xe3b6},
-{"split-square-vertical",0xe3b7},
-{"spool",0xe677},
-{"sport-shoe",0xe6db},
-{"spotlight",0xe682},
-{"spray-can",0xe495},
-{"sprout",0xe1eb},
-{"square",0xe167},
-{"square-activity",0xe4b4},
-{"square-arrow-down",0xe427},
-{"square-arrow-down-enter",0xe83e},
-{"square-arrow-down-exit",0xe83f},
-{"square-arrow-down-left",0xe4b5},
-{"square-arrow-down-left-enter",0xe840},
-{"square-arrow-down-left-exit",0xe5a1},
-{"square-arrow-down-right",0xe4b6},
-{"square-arrow-down-right-enter",0xe841},
-{"square-arrow-down-right-exit",0xe5a2},
-{"square-arrow-left",0xe428},
-{"square-arrow-left-enter",0xe842},
-{"square-arrow-left-exit",0xe843},
-{"square-arrow-out-down-left",0xe5a1},
-{"square-arrow-out-down-right",0xe5a2},
-{"square-arrow-out-up-left",0xe5a3},
-{"square-arrow-out-up-right",0xe5a4},
-{"square-arrow-right",0xe429},
-{"square-arrow-right-enter",0xe6c3},
-{"square-arrow-right-exit",0xe6c4},
-{"square-arrow-up",0xe42a},
-{"square-arrow-up-enter",0xe844},
-{"square-arrow-up-exit",0xe845},
-{"square-arrow-up-left",0xe4b7},
-{"square-arrow-up-left-enter",0xe846},
-{"square-arrow-up-left-exit",0xe5a3},
-{"square-arrow-up-right",0xe4b8},
-{"square-arrow-up-right-enter",0xe847},
-{"square-arrow-up-right-exit",0xe5a4},
-{"square-asterisk",0xe168},
-{"square-axis-dashed-horizontal",0xe35f},
-{"square-axis-dashed-vertical",0xe35d},
-{"square-axis-horizontal",0xe875},
-{"square-axis-vertical",0xe876},
-{"square-bookmark",0xe03b},
-{"square-bottom-dashed-scissors",0xe4eb},
-{"square-centerline-dashed-horizontal",0xe6c5},
-{"square-centerline-dashed-vertical",0xe6c6},
-{"square-chart-gantt",0xe169},
-{"square-check",0xe559},
-{"square-check-big",0xe16a},
-{"square-chevron-down",0xe3cf},
-{"square-chevron-left",0xe3d0},
-{"square-chevron-right",0xe3d1},
-{"square-chevron-up",0xe3d2},
-{"square-chevrons-down",0xe7ce},
-{"square-chevrons-left",0xe7cf},
-{"square-chevrons-right",0xe7d0},
-{"square-chevrons-up",0xe7d1},
-{"square-code",0xe16b},
-{"square-dashed",0xe1cb},
-{"square-dashed-bottom",0xe4c0},
-{"square-dashed-bottom-code",0xe4c1},
-{"square-dashed-kanban",0xe16c},
-{"square-dashed-mouse-pointer",0xe509},
-{"square-dashed-plus",0xe783},
-{"square-dashed-search",0xe83a},
-{"square-dashed-text",0xe6ea},
-{"square-dashed-top-solid",0xe66c},
-{"square-dashed-x",0xe785},
-{"square-dashed-x-corner",0xe784},
-{"square-dimensions",0xe73c},
-{"square-divide",0xe16d},
-{"square-dot",0xe16e},
-{"square-equal",0xe16f},
-{"square-exclamation-point",0xe75b},
-{"square-function",0xe22d},
-{"square-gantt-chart",0xe169},
-{"square-kanban",0xe170},
-{"square-kanban-plus",0xe805},
-{"square-letter-a",0xe806},
-{"square-letter-b",0xe807},
-{"square-letter-c",0xe808},
-{"square-letter-d",0xe809},
-{"square-letter-e",0xe80a},
-{"square-letter-f",0xe80b},
-{"square-letter-g",0xe80c},
-{"square-letter-h",0xe80d},
-{"square-letter-i",0xe80e},
-{"square-letter-j",0xe80f},
-{"square-letter-k",0xe810},
-{"square-letter-l",0xe811},
-{"square-letter-m",0xe503},
-{"square-letter-n",0xe812},
-{"square-letter-o",0xe813},
-{"square-letter-p",0xe3cb},
-{"square-letter-p-off",0xe3cc},
-{"square-letter-q",0xe814},
-{"square-letter-r",0xe815},
-{"square-letter-s",0xe816},
-{"square-letter-t",0xe817},
-{"square-letter-u",0xe818},
-{"square-letter-v",0xe819},
-{"square-letter-w",0xe81a},
-{"square-letter-x",0xe81b},
-{"square-letter-y",0xe81c},
-{"square-letter-z",0xe81d},
-{"square-library",0xe54f},
-{"square-m",0xe503},
-{"square-menu",0xe453},
-{"square-minus",0xe171},
-{"square-mouse-pointer",0xe202},
-{"square-off",0xe728},
-{"square-padding",0xe82e},
-{"square-padding-bottom",0xe828},
-{"square-padding-horizontal",0xe829},
-{"square-padding-left",0xe82a},
-{"square-padding-right",0xe82b},
-{"square-padding-top",0xe82c},
-{"square-padding-vertical",0xe82d},
-{"square-parking",0xe3cb},
-{"square-parking-off",0xe3cc},
-{"square-pause",0xe684},
-{"square-pen",0xe172},
-{"square-percent",0xe51c},
-{"square-pi",0xe488},
-{"square-pilcrow",0xe48b},
-{"square-play",0xe481},
-{"square-plus",0xe173},
-{"square-power",0xe551},
-{"square-radical",0xe5c3},
-{"square-round-corner",0xe648},
-{"square-scissors",0xe4ec},
-{"square-sigma",0xe489},
-{"square-slash",0xe174},
-{"square-sparkles",0xe78c},
-{"square-split-horizontal",0xe3b6},
-{"square-split-vertical",0xe3b7},
-{"square-square",0xe60e},
-{"square-stack",0xe4a2},
-{"square-star",0xe68e},
-{"square-stop",0xe685},
-{"square-terminal",0xe20a},
-{"square-text",0xe736},
-{"square-user",0xe465},
-{"square-user-round",0xe466},
-{"square-x",0xe175},
-{"squares-exclude",0xe657},
-{"squares-intersect",0xe658},
-{"squares-subtract",0xe659},
-{"squares-unite",0xe65a},
-{"squircle",0xe57a},
-{"squircle-dashed",0xe679},
-{"squirrel",0xe49f},
-{"stamp",0xe3bb},
-{"star",0xe176},
-{"star-check",0xe707},
-{"star-half",0xe20b},
-{"star-minus",0xe708},
-{"star-off",0xe2b0},
-{"star-plus",0xe709},
-{"star-x",0xe70a},
-{"stars",0xe412},
-{"step-back",0xe3e9},
-{"step-forward",0xe3ea},
-{"stethoscope",0xe2f1},
-{"sticker",0xe302},
-{"sticky-note",0xe303},
-{"sticky-note-check",0xe6f6},
-{"sticky-note-minus",0xe6f7},
-{"sticky-note-off",0xe6f8},
-{"sticky-note-plus",0xe6f9},
-{"sticky-note-x",0xe6fa},
-{"sticky-notes",0xe6fb},
-{"stone",0xe6eb},
-{"stop-circle",0xe083},
-{"store",0xe3e4},
-{"stretch-horizontal",0xe27c},
-{"stretch-vertical",0xe27d},
-{"strikethrough",0xe177},
-{"stroke-line-cap-butt",0xe848},
-{"stroke-line-cap-round",0xe849},
-{"stroke-line-cap-square",0xe84a},
-{"stroke-line-join-bevel",0xe84b},
-{"stroke-line-join-miter",0xe84c},
-{"stroke-line-join-round",0xe84d},
-{"stroke-width",0xe877},
-{"subscript",0xe25c},
-{"subtitles",0xe3a4},
-{"summary",0xe711},
-{"sun",0xe178},
-{"sun-dim",0xe299},
-{"sun-medium",0xe2b1},
-{"sun-moon",0xe2b2},
-{"sun-snow",0xe372},
-{"sunrise",0xe179},
-{"sunset",0xe17a},
-{"superscript",0xe25e},
-{"swatch-book",0xe59f},
-{"swiss-franc",0xe17b},
-{"switch-camera",0xe17c},
-{"sword",0xe2b3},
-{"swords",0xe2b4},
-{"syringe",0xe2f2},
-{"table",0xe17d},
-{"table-2",0xe2f9},
-{"table-cells-merge",0xe5c7},
-{"table-cells-split",0xe5c8},
-{"table-columns-split",0xe5c9},
-{"table-config",0xe661},
-{"table-of-contents",0xe61e},
-{"table-properties",0xe4db},
-{"table-rows-split",0xe5ca},
-{"tablet",0xe17e},
-{"tablet-smartphone",0xe50a},
-{"tablets",0xe3be},
-{"tag",0xe17f},
-{"tag-plus",0xe712},
-{"tag-x",0xe713},
-{"tags",0xe35c},
-{"tally-1",0xe4d6},
-{"tally-2",0xe4d7},
-{"tally-3",0xe4d8},
-{"tally-4",0xe4d9},
-{"tally-5",0xe4da},
-{"tangent",0xe52e},
-{"target",0xe180},
-{"telescope",0xe5c5},
-{"tent",0xe227},
-{"tent-tree",0xe53b},
-{"terminal",0xe181},
-{"terminal-square",0xe20a},
-{"test-tube",0xe405},
-{"test-tube-2",0xe406},
-{"test-tube-diagonal",0xe406},
-{"test-tubes",0xe407},
-{"text",0xe185},
-{"text-align-center",0xe182},
-{"text-align-end",0xe183},
-{"text-align-justify",0xe184},
-{"text-align-justify-center",0xe795},
-{"text-align-justify-end",0xe796},
-{"text-align-justify-start",0xe797},
-{"text-align-start",0xe185},
-{"text-cursor",0xe264},
-{"text-cursor-input",0xe265},
-{"text-initial",0xe605},
-{"text-pen",0xe853},
-{"text-quote",0xe49e},
-{"text-search",0xe5ad},
-{"text-select",0xe6ea},
-{"text-selection",0xe3de},
-{"text-wrap",0xe248},
-{"theater",0xe522},
-{"thermometer",0xe186},
-{"thermometer-snowflake",0xe187},
-{"thermometer-sun",0xe188},
-{"thumbs-down",0xe189},
-{"thumbs-up",0xe18a},
-{"tic-tac-toe",0xe768},
-{"ticket",0xe20f},
-{"ticket-check",0xe5ae},
-{"ticket-minus",0xe5af},
-{"ticket-percent",0xe5b0},
-{"ticket-plus",0xe5b1},
-{"ticket-slash",0xe5b2},
-{"ticket-x",0xe5b3},
-{"tickets",0xe622},
-{"tickets-plane",0xe623},
-{"timeline",0xe6ec},
-{"timer",0xe1e0},
-{"timer-off",0xe249},
-{"timer-reset",0xe236},
-{"toggle-left",0xe18b},
-{"toggle-right",0xe18c},
-{"toilet",0xe635},
-{"tombstone",0xe7b9},
-{"tool-case",0xe67d},
-{"toolbox",0xe6b0},
-{"toothbrush",0xe76a},
-{"toothbrush-sparkles",0xe769},
-{"tornado",0xe218},
-{"torus",0xe52f},
-{"touchpad",0xe449},
-{"touchpad-off",0xe44a},
-{"towel-rack",0xe6c7},
-{"tower-control",0xe3bc},
-{"toy-brick",0xe347},
-{"tractor",0xe504},
-{"traffic-cone",0xe505},
-{"trailer",0xe742},
-{"train",0xe2a9},
-{"train-front",0xe506},
-{"train-front-tunnel",0xe507},
-{"train-track",0xe508},
-{"tram-front",0xe2a9},
-{"transgender",0xe644},
-{"trash",0xe18d},
-{"trash-2",0xe18e},
-{"trash-off",0xe763},
-{"tree-deciduous",0xe2f3},
-{"tree-palm",0xe281},
-{"tree-pine",0xe2f4},
-{"trees",0xe2f5},
-{"trending-down",0xe190},
-{"trending-up",0xe191},
-{"trending-up-down",0xe625},
-{"triangle",0xe192},
-{"triangle-alert",0xe193},
-{"triangle-dashed",0xe63d},
-{"triangle-exclamation-point",0xe193},
-{"triangle-right",0xe4ed},
-{"triangles-centerline-dashed-horizontal",0xe35e},
-{"triangles-centerline-dashed-vertical",0xe360},
-{"trophy",0xe373},
-{"truck",0xe194},
-{"truck-electric",0xe65f},
-{"tube-lotion",0xe786},
-{"turkish-lira",0xe680},
-{"turntable",0xe68c},
-{"turtle",0xe4f9},
-{"tv",0xe195},
-{"tv-2",0xe203},
-{"tv-minimal",0xe203},
-{"tv-minimal-play",0xe5ec},
-{"type",0xe198},
-{"type-outline",0xe602},
-{"umbrella",0xe199},
-{"umbrella-off",0xe543},
-{"underline",0xe19a},
-{"undo",0xe19b},
-{"undo-2",0xe2a1},
-{"undo-dot",0xe451},
-{"unfold-horizontal",0xe43d},
-{"unfold-vertical",0xe43e},
-{"ungroup",0xe467},
-{"university",0xe3e5},
-{"unlink",0xe19c},
-{"unlink-2",0xe19d},
-{"unlock",0xe10c},
-{"unlock-keyhole",0xe532},
-{"unplug",0xe45d},
-{"upload",0xe19e},
-{"upload-cloud",0xe091},
-{"usb",0xe356},
-{"usb-c-port",0xe73d},
-{"user",0xe19f},
-{"user-2",0xe468},
-{"user-check",0xe1a0},
-{"user-check-2",0xe469},
-{"user-circle",0xe461},
-{"user-circle-2",0xe462},
-{"user-cog",0xe342},
-{"user-cog-2",0xe46a},
-{"user-exclamation-point",0xe83b},
-{"user-group",0xe764},
-{"user-key",0xe6c8},
-{"user-lock",0xe660},
-{"user-minus",0xe1a1},
-{"user-minus-2",0xe46b},
-{"user-pen",0xe5fc},
-{"user-plus",0xe1a2},
-{"user-plus-2",0xe46c},
-{"user-round",0xe468},
-{"user-round-arrow-left",0xe714},
-{"user-round-check",0xe469},
-{"user-round-clock",0xe881},
-{"user-round-cog",0xe46a},
-{"user-round-exclamation-point",0xe83c},
-{"user-round-group",0xe765},
-{"user-round-key",0xe6c9},
-{"user-round-minus",0xe46b},
-{"user-round-pen",0xe5fd},
-{"user-round-plus",0xe46c},
-{"user-round-search",0xe578},
-{"user-round-shield",0xe7d2},
-{"user-round-star",0xe7a2},
-{"user-round-x",0xe46d},
-{"user-search",0xe579},
-{"user-shield",0xe729},
-{"user-square",0xe465},
-{"user-square-2",0xe466},
-{"user-star",0xe687},
-{"user-x",0xe1a3},
-{"user-x-2",0xe46d},
-{"users",0xe1a4},
-{"users-2",0xe46e},
-{"users-collaboration",0xe7af},
-{"users-round",0xe46e},
-{"users-round-collaboration",0xe7b0},
-{"utensils",0xe2f6},
-{"utensils-crossed",0xe2f7},
-{"utility-pole",0xe3c2},
-{"van",0xe6ad},
-{"variable",0xe473},
-{"vault",0xe58f},
-{"vector-polygon",0xe74c},
-{"vector-square",0xe67c},
-{"vegan",0xe39d},
-{"venetian-mask",0xe2aa},
-{"venus",0xe645},
-{"venus-and-mars",0xe646},
-{"verified",0xe241},
-{"vibrate",0xe223},
-{"vibrate-off",0xe29d},
-{"video",0xe1a5},
-{"video-off",0xe1a6},
-{"videotape",0xe4cb},
-{"view",0xe1a7},
-{"virus",0xe75d},
-{"virus-off",0xe75c},
-{"voicemail",0xe1a8},
-{"volleyball",0xe62f},
-{"volume",0xe1a9},
-{"volume-1",0xe1aa},
-{"volume-2",0xe1ab},
-{"volume-off",0xe626},
-{"volume-x",0xe1ac},
-{"vote",0xe3ad},
-{"wallet",0xe204},
-{"wallet-2",0xe4cd},
-{"wallet-cards",0xe4cc},
-{"wallet-minimal",0xe4cd},
-{"wallpaper",0xe44b},
-{"wand",0xe246},
-{"wand-2",0xe357},
-{"wand-sparkles",0xe357},
-{"warehouse",0xe3e6},
-{"warehouse-waves",0xe878},
-{"washing-machine",0xe590},
-{"watch",0xe1ad},
-{"waves",0xe283},
-{"waves-arrow-down",0xe6a9},
-{"waves-arrow-up",0xe6aa},
-{"waves-horizontal",0xe283},
-{"waves-ladder",0xe63b},
-{"waves-vertical",0xe6f2},
-{"waypoints",0xe542},
-{"webcam",0xe205},
-{"webcam-off",0xe6ff},
-{"webhook",0xe374},
-{"webhook-off",0xe5b7},
-{"weight",0xe530},
-{"weight-tilde",0xe6ae},
-{"wheat",0xe39e},
-{"wheat-off",0xe39f},
-{"whistle",0xe74d},
-{"whole-word",0xe3df},
-{"wifi",0xe1ae},
-{"wifi-cog",0xe674},
-{"wifi-high",0xe5f7},
-{"wifi-lock",0xe7a3},
-{"wifi-low",0xe5f8},
-{"wifi-off",0xe1af},
-{"wifi-pen",0xe663},
-{"wifi-sync",0xe681},
-{"wifi-zero",0xe5f9},
-{"wind",0xe1b0},
-{"wind-arrow-down",0xe631},
-{"wind-arrow-up",0xe798},
-{"wine",0xe2f8},
-{"wine-off",0xe3a0},
-{"workflow",0xe425},
-{"worm",0xe5da},
-{"wrap-text",0xe248},
-{"wrench",0xe1b1},
-{"wrench-off",0xe70b},
-{"x",0xe1b2},
-{"x-circle",0xe084},
-{"x-line-top",0xe6ca},
-{"x-octagon",0xe128},
-{"x-square",0xe175},
-{"zap",0xe1b4},
-{"zap-off",0xe1b5},
-{"zodiac-aquarius",0xe6cb},
-{"zodiac-aries",0xe6cc},
-{"zodiac-cancer",0xe6cd},
-{"zodiac-capricorn",0xe6ce},
-{"zodiac-gemini",0xe6cf},
-{"zodiac-leo",0xe6d0},
-{"zodiac-libra",0xe6d1},
-{"zodiac-ophiuchus",0xe6d2},
-{"zodiac-pisces",0xe6d3},
-{"zodiac-sagittarius",0xe6d4},
-{"zodiac-scorpio",0xe6d5},
-{"zodiac-taurus",0xe6d6},
-{"zodiac-virgo",0xe6d7},
-{"zoom-in",0xe1b6},
-{"zoom-out",0xe1b7},
-
-};
-
-std::string utf8(unsigned int cp) {
-    std::string s;
-    if (cp < 0x80) s += (char)cp;
-    else if (cp < 0x800) { s += (char)(0xC0 | (cp >> 6)); s += (char)(0x80 | (cp & 0x3F)); }
-    else { s += (char)(0xE0 | (cp >> 12)); s += (char)(0x80 | ((cp >> 6) & 0x3F)); s += (char)(0x80 | (cp & 0x3F)); }
-    return s;
+// ---------------------------------------------------------------------------------------------
+// Top bar
+// ---------------------------------------------------------------------------------------------
+static bool icon_button(const char* id, ImVec2 p, float s, const char* icon, const char* hint, bool enabled = true) {
+    Context& c = ctx();
+    const Theme& t = c.theme;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::SetCursorScreenPos(p);
+    bool clicked = ImGui::InvisibleButton(id, ImVec2(s, s)) && enabled;
+    bool hov = ImGui::IsItemHovered() && enabled;
+    float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
+    float pr = anim(ImGui::GetID("p"), ImGui::IsItemActive() && enabled ? 1.f : 0.f, 30.f);
+    float en = anim(ImGui::GetID("en"), enabled ? 1.f : 0.f, 16.f);
+    ImVec2 in(pr, pr);
+    dl->AddRectFilled(p + in, p + ImVec2(s, s) - in, col(mix(t.raised, t.hover, hv)), 9_dp);
+    icon_centered(dl, p + ImVec2(s * 0.5f, s * 0.5f), 16_dp, col(mix(t.muted, t.text, hv), 0.35f + 0.65f * en), icon);
+    tip(ImGui::IsItemHovered(), id, hint);
+    return clicked;
 }
-} // namespace
 
-std::string font::icon(std::string_view name) {
-    auto it = std::lower_bound(std::begin(kIcons), std::end(kIcons), name, [](const IconName& a, std::string_view b) { return std::string_view(a.name) < b; });
-    if (it == std::end(kIcons) || std::string_view(it->name) != name) return {};
-    return utf8(it->cp);
+void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
+    Context& c = ctx();
+    const Theme& t = c.theme;
+    const float h = 62_dp, bs = 34_dp, sh = 32_dp, pad = 3_dp;
+    const float x0 = a.x + 24_dp;
+    float right = a.x + w - 20_dp;
+    ImVec2 tb(std::round(right - bs), std::round(a.y + (h - bs) * 0.5f));
+    float limit = tb.x - 8_dp;   // everything else lives between x0 and here (undo / redo are Ctrl+Z / Ctrl+Shift+Z)
+
+    // --- layout: try roomy first, then give things up one at a time -----------------------------
+    Tab* tab = c.active_tab;
+    bool has_subs = tab && (tab->subs_.size() > 1 || (tab->subs_.size() == 1 && !tab->subs_[0]->name_.empty()));
+    bool searching = c.search[0] || c.search_open;
+    const char* title = c.search[0] ? ui_text("ui.search_title") : (tab ? tab->label_.c_str() : "");
+    float title_w = text_w(c.bold, c.fs + 3_dp, title);
+    char count[48] = "";
+    if (c.search[0]) snprintf(count, sizeof count, c.search_count == 1 ? ui_text("ui.result") : ui_text("ui.results"), c.search_count);
+    float count_w = count[0] ? text_w(c.body, c.fs - 1_dp, count) + 10_dp : 0.f;
+    auto subs_width = [&](float tab_pad) {
+        float sw = pad * 2.f;
+        for (auto& s : tab->subs_) sw += std::round(text_w(c.body, c.fs - 0.5_dp, s->label_.c_str()) + tab_pad);
+        return sw;
+    };
+    float drop_w = 0.f;
+    if (has_subs) for (auto& s : tab->subs_) drop_w = std::max(drop_w, text_w(c.body, c.fs - 0.5_dp, s->label_.c_str()));
+    drop_w = std::round(drop_w + 44_dp);
+
+    enum { SubsFull, SubsTight, SubsDrop } subs_mode = SubsFull;
+    bool show_title = true, search_field = true;
+    float field_min = 150_dp;
+    float avail = limit - x0;
+    float tw = title_w + 18_dp;
+    if (has_subs && !c.search[0]) {
+        float full = subs_width(26_dp), tight = subs_width(16_dp);
+        if (tw + full + 12_dp + field_min <= avail) {}
+        else if (tw + full + 8_dp + bs <= avail) search_field = false;
+        else if (full + 8_dp + bs <= avail) { search_field = false; show_title = false; }
+        else if (tw + tight + 8_dp + bs <= avail) { search_field = false; subs_mode = SubsTight; }
+        else if (tight + 8_dp + bs <= avail) { search_field = false; show_title = false; subs_mode = SubsTight; }
+        else { search_field = false; subs_mode = SubsDrop; show_title = tw + drop_w + 8_dp + bs <= avail; }
+    } else {
+        search_field = tw + count_w + field_min <= avail || c.search[0];
+        show_title = tw + count_w + (search_field ? field_min : bs) <= avail;
+    }
+    // a compact search expands over the subtabs while in use
+    bool expanded_search = !search_field && searching;
+    bool show_subs = has_subs && !c.search[0] && !expanded_search;
+    if (expanded_search) show_title = false;
+
+    float x = x0;
+    if (show_title) {
+        float tw_clip = std::min(title_w, avail - (show_subs ? 0.f : bs + 8_dp));
+        text_in(dl, c.bold, c.fs + 3_dp, Box(ImVec2(x, a.y), ImVec2(x + tw_clip, a.y + h)), col(t.text), title);
+        x += tw_clip + 18_dp;
+        if (count[0] && !expanded_search) {
+            text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(x - 8_dp, a.y), ImVec2(x - 8_dp + count_w, a.y + h)), col(t.faint), count);
+            x += count_w;
+        }
+    }
+
+    // --- subtabs ------------------------------------------------------------------------------
+    float subs_end = x;
+    if (show_subs && subs_mode != SubsDrop) {
+        float tab_pad = subs_mode == SubsTight ? 16_dp : 26_dp;
+        std::vector<float> widths;
+        for (auto& s : tab->subs_) widths.push_back(std::round(text_w(c.body, c.fs - 0.5_dp, s->label_.c_str()) + tab_pad));
+        float subs_w = subs_width(tab_pad);
+        ImVec2 sa(std::round(x), std::round(a.y + (h - sh) * 0.5f));
+        dl->AddRectFilled(sa, sa + ImVec2(subs_w, sh), col(t.raised), 9_dp);
+        float sx = sa.x + pad;
+        ImDrawListSplitter split;
+        split.Split(dl, 2);
+        split.SetCurrentChannel(dl, 1);
+        for (size_t i = 0; i < tab->subs_.size(); i++) {
+            ImGui::SetCursorScreenPos(ImVec2(sx, sa.y + pad));
+            ImGui::PushID((int)i);
+            if (ImGui::InvisibleButton("##sub", ImVec2(widths[i], sh - pad * 2.f))) tab->active_ = (int)i;
+            bool hov = ImGui::IsItemHovered();
+            if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) request_scope_menu(tab, tab->subs_[i].get());
+            float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
+            ImGui::PopID();
+            bool act = tab->active_ == (int)i;
+            float at = anim(ImHashData(&tab->subs_[i], sizeof(void*)), act ? 1.f : 0.f, 16.f);
+            text_in(dl, c.body, c.fs - 0.5_dp, Box(ImVec2(sx, sa.y), ImVec2(sx + widths[i], sa.y + sh)), col(mix(mix(t.muted, t.text, hv * 0.6f), t.text, at)), tab->subs_[i]->label_.c_str(), AlignCenter);
+            sx += widths[i];
+        }
+        split.SetCurrentChannel(dl, 0);
+        // offsets are relative to the control, so moving the window doesn't animate the pill;
+        // switching tabs (or layouts) snaps it instead of flying in from elsewhere
+        // slides between the previous and the new subtab, both measured in this frame's layout,
+        // so a change of scale, language or spacing puts it straight where it belongs
+        Tab*& last_tab = c.sub_slide_tab;
+        int& from = c.sub_slide_from;
+        int& to = c.sub_slide_to;
+        float& slide = c.sub_slide;
+        int cur = std::min(tab->active_, (int)tab->subs_.size() - 1);
+        if (last_tab != tab) { from = to = cur; slide = 1.f; last_tab = tab; }
+        if (cur != to) { from = to; to = cur; slide = reduced_motion() ? 1.f : 0.f; }
+        from = std::min(from, (int)widths.size() - 1);
+        ease_toward(slide, 1.f, anim_k(18.f), 0.001f);
+        auto seg_x = [&](int i) { float x = pad; for (int j = 0; j < i; j++) x += widths[j]; return x; };
+        to = std::min(to, (int)widths.size() - 1);
+        float ind_x = seg_x(from) + (seg_x(to) - seg_x(from)) * slide;
+        float ind_w = widths[from] + (widths[to] - widths[from]) * slide;
+        ImVec2 pa(sa.x + ind_x, sa.y + pad), pb(pa.x + ind_w, sa.y + sh - pad);
+        bool dark = raw(c.dark);
+        if (!dark) dl->AddRectFilled(pa + ImVec2(0, 1_dp), pb + ImVec2(0, 1.5_dp), col(t.shadow, 0.6f), 7_dp);
+        dl->AddRectFilled(pa, pb, col(dark ? t.hover : t.surface), 7_dp);
+        split.Merge(dl);
+        subs_end = sa.x + subs_w;
+    } else if (show_subs) {
+        // too narrow for the segmented control: the current subtab with a list
+        ImVec2 da(std::round(x), std::round(a.y + (h - sh) * 0.5f));
+        float dw = std::min(drop_w, limit - bs - 8_dp - x);
+        ImGui::SetCursorScreenPos(da);
+        if (ImGui::InvisibleButton("##subdrop", ImVec2(dw, sh))) popup_toggle("##subs");
+        bool hov = ImGui::IsItemHovered();
+        if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) request_scope_menu(tab, tab->subs_[std::min(tab->active_, (int)tab->subs_.size() - 1)].get());
+        bool open = popup_is_open("##subs");
+        float hv = anim(ImGui::GetID("sdh"), hov ? 1.f : 0.f, 18.f);
+        field_frame(dl, da, da + ImVec2(dw, sh), hv, open ? 1.f : 0.f, 9_dp);
+        int cur = std::min(tab->active_, (int)tab->subs_.size() - 1);
+        text_in(dl, c.body, c.fs - 0.5_dp, Box(da + ImVec2(12_dp, 0), da + ImVec2(dw - 26_dp, sh)), col(t.text), tab->subs_[cur]->label_.c_str());
+        icon_centered(dl, ImVec2(da.x + dw - 15_dp, da.y + sh * 0.5f), 13_dp, col(mix(t.muted, t.text, hv)), open ? TS_ICON_CHEVRON_UP : TS_ICON_CHEVRON_DOWN);
+        float pw = std::max(dw, 180_dp);
+        if (begin_popup_anim("##subs", ImVec2(da.x, da.y + sh + 6_dp), pw, 5_dp, (float)tab->subs_.size() * 30_dp - 2_dp)) {
+            for (size_t i = 0; i < tab->subs_.size(); i++) {
+                ImGui::PushID((int)i);
+                ImVec2 ra = ImGui::GetCursorScreenPos();
+                const float rw = pw - 10_dp, rh = 28_dp;
+                if (ImGui::InvisibleButton("##o", ImVec2(rw, rh))) { tab->active_ = (int)i; popup_close_current(); }
+                ImDrawList* pdl = ImGui::GetWindowDrawList();
+                float rhv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
+                bool sel = (int)i == cur;
+                if (rhv > 0.f) pdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(t.hover, rhv * 0.7f), 6_dp);
+                text_in(pdl, c.body, c.fs - 0.5_dp, Box(ra + ImVec2(10_dp, 0), ra + ImVec2(rw - 28_dp, rh)), col(sel ? t.accent_text : t.text), tab->subs_[i]->label_.c_str());
+                if (sel) draw_check(pdl, ImVec2(ra.x + rw - 24_dp, ra.y + 6_dp), 16_dp, 1.f, col(t.accent_text), 1.75f);
+                ImGui::PopID();
+            }
+            end_popup_anim();
+        }
+        subs_end = da.x + dw;
+    }
+
+    if (icon_button("##theme", tb, bs, raw(c.dark) ? TS_ICON_MOON : TS_ICON_SUN, raw(c.dark) ? ui_text("ui.to_light") : ui_text("ui.to_dark"))) c.dark.set(!raw(c.dark));
+
+    // --- search: a field when there's room, otherwise an icon that expands while in use --------
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) { c.search_open = true; c.search_focus = true; }
+    if (!search_field && !searching) {
+        char hint[64];
+        snprintf(hint, sizeof hint, ui_text("ui.search_hint"), shortcut_mod());
+        if (icon_button("##search_btn", ImVec2(limit - bs, tb.y), bs, TS_ICON_SEARCH, hint)) { c.search_open = true; c.search_focus = true; }
+    } else {
+        float left = expanded_search ? x0 : (show_subs ? subs_end + 12_dp : x);
+        float sw = std::round(std::max(std::min(expanded_search ? 420_dp : 240_dp, limit - left), 60_dp));
+        if (!expanded_search && !show_subs && c.search[0]) sw = std::round(std::max(limit - left, 60_dp));   // results: the field takes the free space
+        ImVec2 sa(limit - sw, tb.y);
+        ImGuiID sid = ImGui::GetID("##search");
+        bool focused = ImGui::GetActiveID() == sid;
+        float fa = anim(ImGui::GetID("search_focus"), focused ? 1.f : 0.f, 16.f);
+        dl->AddRectFilled(sa, sa + ImVec2(sw, bs), col(t.raised), 9_dp);
+        dl->AddRect(sa, sa + ImVec2(sw, bs), col(mix(t.border, t.accent, fa * 0.8f)), 9_dp);
+        icon_centered(dl, ImVec2(sa.x + 17_dp, sa.y + bs * 0.5f), 15_dp, col(mix(t.faint, t.accent_text, fa)), TS_ICON_SEARCH);
+        ImGui::SetCursorScreenPos(ImVec2(sa.x + 28_dp, text_top_for(c.body, c.fs, sa.y + bs * 0.5f) - 7_dp));   // cap-centred
+        ImGui::SetNextItemWidth(std::max(10.f, sw - (c.search[0] ? 58_dp : 36_dp)));
+        if (c.search_focus) { ImGui::SetKeyboardFocusHere(); c.search_focus = false; }
+        push_text_colors(t.text, t.faint);
+        ImGui::InputTextWithHint("##search", ui_text("ui.search_placeholder"), c.search, sizeof c.search);
+        ImGui::PopStyleColor(2);
+        bool active = ImGui::IsItemActive();
+        if (active && ImGui::IsKeyPressed(ImGuiKey_Escape)) c.search[0] = 0;
+        // keyboard: arrows pick a result, Enter opens its page
+        if (c.search[0] && (active || !ImGui::GetIO().WantTextInput)) {
+            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) c.search_sel = std::min(c.search_sel + 1, std::max(0, c.search_count - 1));
+            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) c.search_sel = std::max(c.search_sel - 1, 0);
+            if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && c.search_sel < (int)c.search_items.size()) {
+                jump_to(c.search_items[c.search_sel]);
+                ImGui::ClearActiveID();
+            }
+        }
+        if (!active && !ImGui::IsItemActivated() && !c.search[0]) c.search_open = false;
+        if (!c.search[0] && !focused) {   // shortcut hint, when it fits beside the placeholder
+            // macOS: the command symbol (a Lucide icon; Inter's subset has no U+2318) then F, as the
+            // system writes shortcuts. Elsewhere: "Ctrl F"
+            const float kfs = c.fs - 3_dp;
+            char k[32];
+            if (mac_keys()) snprintf(k, sizeof k, "F");
+            else snprintf(k, sizeof k, "%s F", shortcut_mod());
+            const float icon_w = mac_keys() ? 11_dp + 2_dp : 0.f;
+            float kw = icon_w + text_w(c.body, kfs, k);
+            ImVec2 ka(sa.x + sw - kw - 18_dp, sa.y + 8_dp), kb(sa.x + sw - 7_dp, sa.y + bs - 8_dp);
+            if (ka.x > sa.x + 36_dp + text_w(c.body, c.fs, ui_text("ui.search_placeholder")) + 8_dp) {
+                dl->AddRectFilled(ka, kb, col(t.hover), 5_dp);
+                Box kbox = Box(ka, kb);
+                Box inner = Box::at(ImVec2(std::round(kbox.center().x - kw * 0.5f), ka.y), ImVec2(kw, kb.y - ka.y));
+                if (mac_keys()) icon_in(dl, inner.take_left(11_dp, 2_dp), 11_dp, col(t.muted), TS_ICON_COMMAND);
+                text_in(dl, c.body, kfs, inner, col(t.muted), k);
+            }
+        }
+        if (c.search[0]) {
+            ImVec2 xb(sa.x + sw - 29_dp, sa.y + 5_dp);
+            ImGui::SetCursorScreenPos(xb);
+            if (ImGui::InvisibleButton("##clear", ImVec2(24_dp, 24_dp))) c.search[0] = 0;
+            bool xh = ImGui::IsItemHovered();
+            if (xh) dl->AddRectFilled(xb, xb + ImVec2(24_dp, 24_dp), col(t.hover), 6_dp);
+            icon_centered(dl, xb + ImVec2(12_dp, 12_dp), 14_dp, col(xh ? t.text : t.faint), TS_ICON_X);
+        }
+    }
+    if (c.last_search != c.search) { c.last_search = c.search; c.search_sel = 0; }
+
+    dl->AddLine(ImVec2(a.x, a.y + h - 0.5f), ImVec2(a.x + w, a.y + h - 0.5f), col(t.border));
 }
 
 } // namespace ts

@@ -10,7 +10,6 @@
 
 namespace ts {
 
-static const Theme& T() { return ctx().theme; }
 
 bool bindable(Item& it) {
     switch (it.type) {

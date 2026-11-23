@@ -46,24 +46,21 @@ def inline_fonts(text):
     return re.sub(r'^#include "(fonts/[a-z_]+\.inc)"\s*$', repl, text, flags=re.M)
 
 internal = strip_pragma(read(os.path.join(src, "internal.h")))
+# its pieces (src/internal/*.h) inline in the order it includes them
+internal = re.sub(r'^#include "(internal/[a-z_]+\.h)"\s*$', lambda m: strip_pragma(read(os.path.join(src, m.group(1)))), internal, flags=re.M)
 internal = internal.replace('#include "tessera/tessera.h"\n', "")
 internal = re.sub(r"#ifndef IMGUI_DEFINE_MATH_OPERATORS\n#define IMGUI_DEFINE_MATH_OPERATORS\n#endif\n", "", internal)
 
-files = ["core.cpp", "toolkit.cpp", "widgets.cpp", "widgets_more.cpp", "binds.cpp", "history.cpp", "config.cpp", "overlay.cpp", "i18n.cpp", "icons.cpp"]
-seen_helpers = set()
+# modules in dependency order, files alphabetically within each (the build compiles the same set)
+modules = ["foundation", "style", "ui", "overlays", "shell"]
+files = [f"{m}/{f}" for m in modules for f in sorted(os.listdir(os.path.join(src, m))) if f.endswith(".cpp")]
+# Every file becomes part of one translation unit, so file-local (static) names must be unique
+# across the library; the smoke test compiles the result and catches clashes.
 parts = []
 for name in files:
     text = read(os.path.join(src, name))
     text = text.replace('#include "internal.h"\n', "")
     text = inline_fonts(text)
-    # file-local helpers that several files define identically: keep the first
-    def dedupe(m):
-        line = m.group(0)
-        if line in seen_helpers:
-            return ""
-        seen_helpers.add(line)
-        return line
-    text = re.sub(r"^static const Theme& T\(\) \{ return ctx\(\)\.theme; \}\n", dedupe, text, flags=re.M)
     parts.append(f"// ---- {name} " + "-" * (90 - len(name)) + "\n" + text)
 
 header = f"""// Tessera {version} - a small, modern menu framework for Dear ImGui (>= 1.92).

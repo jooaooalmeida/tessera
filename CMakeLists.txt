@@ -47,17 +47,11 @@ if(NOT TARGET imgui)
 endif()
 
 # --- Tessera ----------------------------------------------------------------------------------
-add_library(tessera STATIC
-    src/core.cpp
-    src/toolkit.cpp
-    src/widgets.cpp
-    src/widgets_more.cpp
-    src/binds.cpp
-    src/history.cpp
-    src/config.cpp
-    src/overlay.cpp
-    src/i18n.cpp
-    src/icons.cpp)
+# sources by module; tools/amalgamate.py walks the same directories
+file(GLOB _ts_lib_sources CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/foundation/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/style/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/overlays/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/shell/*.cpp)
+add_library(tessera STATIC ${_ts_lib_sources})
 target_include_directories(tessera
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/third_party ${IMGUI_DIR})
@@ -77,7 +71,7 @@ if(TESSERA_BUILD_TESTS)
     # the single header, regenerated from src/ on every build, and a headless smoke test using it
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_FOUND)
-        file(GLOB _ts_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/*.h ${CMAKE_CURRENT_SOURCE_DIR}/include/tessera/*.h)
+        file(GLOB_RECURSE _ts_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/*.h ${CMAKE_CURRENT_SOURCE_DIR}/include/tessera/*.h)
         add_custom_command(
             OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/single_include/tessera.h
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/amalgamate.py

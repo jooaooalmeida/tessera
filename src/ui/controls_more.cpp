@@ -7,7 +7,6 @@
 
 namespace ts {
 
-static const Theme& T() { return ctx().theme; }
 
 // ---------------------------------------------------------------------------------------------
 // Segmented control: equal segments with a highlight that slides to the selection.
