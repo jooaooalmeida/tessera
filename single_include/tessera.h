@@ -2505,8 +2505,11 @@ struct Curve {
     bool operator!=(const Curve& o) const { return !(*this == o); }
 };
 
+// The value types Tessera stores (a setting's kind).
 enum class Kind : uint8_t { Bool, Int, Float, Color, Key, Mask, Text, Vec2, List, Curve };
 
+// kind_of<T>::value: the Kind of a C++ value type (bool, int, float, ImVec4, Keybind, uint64_t,
+// std::string, ImVec2, std::vector<std::string>, Curve).
 template <class T> struct kind_of;
 template <> struct kind_of<bool>        { static constexpr Kind value = Kind::Bool; };
 template <> struct kind_of<int>         { static constexpr Kind value = Kind::Int; };
@@ -3533,23 +3536,30 @@ namespace ts {
 // Settings that are added or removed are fine both ways.
 // ---------------------------------------------------------------------------------------------
 namespace config {
+// A saved file: its name (no extension), when it was written (seconds since the epoch) and its size.
 struct Info { std::string name; int64_t modified = 0; size_t bytes = 0; };
 
-std::vector<uint8_t> encode(bool local = false);                    // local = per-machine values
+// Every setting as a blob (local = the per-machine values instead), and back: values missing from
+// the blob go back to their defaults. false: nothing changed; error says why.
+std::vector<uint8_t> encode(bool local = false);
 bool decode(const uint8_t* data, size_t size, std::string* error = nullptr, bool local = false);
-std::string to_text(const std::vector<uint8_t>& blob);               // base85, clipboard-safe
+// A blob as clipboard-safe text (base85), and back (false: not Tessera's text).
+std::string to_text(const std::vector<uint8_t>& blob);
 bool from_text(std::string_view text, std::vector<uint8_t>& out);
 
+// The shared settings as text (encode + to_text), and back; the clipboard versions notify the user.
 std::string export_text();
 bool import_text(std::string_view text, std::string* error = nullptr);
 void export_clipboard();
 bool import_clipboard();
 
+// Config files in Options::config_dir, by name (no extension). load() and save() make it the
+// current config; false when the file can't be read or written.
 bool save(std::string_view name);
 bool load(std::string_view name);
 bool remove(std::string_view name);
 bool rename(std::string_view from, std::string_view to);
-std::vector<Info> list();
+std::vector<Info> list();             // saved configs, newest first
 void reset();                         // every shared value back to its default
 const std::string& current();         // name of the loaded config ("" if none)
 bool dirty();                         // changed since last save/load
@@ -3568,13 +3578,15 @@ namespace theme {
 void set_dark(bool dark);
 void set_accent(ImVec4 accent);
 
+// The theme as clipboard-safe text, and back (false: unchanged; error says why).
 std::string export_text();
 bool import_text(std::string_view text, std::string* error = nullptr);
+// Theme files in <config_dir>/themes, by name (no extension). false when the file can't be written or read.
 bool save(std::string_view name);
 bool load(std::string_view name);
 bool remove(std::string_view name);
-std::vector<config::Info> list();
-void reset();
+std::vector<config::Info> list();   // saved themes, newest first
+void reset();                       // both palettes, the accent and the mode back to their defaults
 } // namespace theme
 
 } // namespace ts
@@ -3889,9 +3901,10 @@ public:
     // A switch in the card header that enables or disables the whole group.
     Ref<bool> header_toggle(std::string_view id, bool def = true);
 
+    // A full-width button (icon: TS_ICON_* or nullptr; primary: filled with the accent).
     Group& button(std::string_view label, std::function<void()> on_click, const char* icon = nullptr, bool primary = false);
     Group& text(std::string_view text);                 // muted paragraph
-    Group& separator();
+    Group& separator();                                 // a thin line between rows
     Group& custom(std::function<void(float width)> fn);  // raw ImGui inside the card
     // A row of any component, built-in or yours, editing a setting at this group's path + id with
     // default `def`; args go to C's constructor. The row gets the label (search highlight, modified
@@ -4049,30 +4062,32 @@ enum class KeybindListMode {
     Never,    // not at all
 };
 
+// How the menu starts (shell::init).
 struct Options {
-    std::string title = "Tessera";
-    std::string subtitle = TESSERA_VERSION;
-    const char* logo_icon = TS_ICON_HEXAGON;
-    ImVec2 size = ImVec2(800, 560);    // at 100% scale
-    float font_size = 14.f;
+    std::string title = "Tessera";               // the sidebar's and the watermark's title
+    std::string subtitle = TESSERA_VERSION;      // the line under the title in the sidebar
+    const char* logo_icon = TS_ICON_HEXAGON;     // TS_ICON_* in the logo square
+    ImVec2 size = ImVec2(800, 560);    // design px: the menu's size until the user resizes it
+    float font_size = 14.f;            // design px: body text
     float scale = 1.f;                 // default interface scale (users change it in Settings)
     bool load_fonts = true;            // embed Inter + Lucide; set false to use your own (call ts::font::set)
-    ImGuiKey menu_key = ImGuiKey_Insert;
-    bool dark = true;
+    ImGuiKey menu_key = ImGuiKey_Insert;   // shows and hides the menu (users rebind it in Settings)
+    bool dark = true;                  // start in dark mode (users switch in the top bar)
     ImVec4 accent = ImVec4(0.063f, 0.725f, 0.506f, 1.f);   // #10B981 emerald
-    std::string config_dir = "configs";
+    std::string config_dir = "configs";   // configs, themes and the per-machine values file
     bool load_last_config = true;      // load the config used last time on start (users can turn it off in Settings)
     std::string language_dir = "lang"; // *.lang translation files listed in Settings
-    std::string user_name = "Guest";
-    std::string user_status = "Free plan";
+    std::string user_name = "Guest";        // the profile at the bottom of the sidebar (see set_user)
+    std::string user_status = "Free plan";  // the line under it ("" hides it)
     ImTextureID avatar = ImTextureID_Invalid;   // optional profile picture (your backend's texture)
-    bool start_open = true;
+    bool start_open = true;            // the menu is open on the first frame
     // Built-in overlays. Settings > Overlays only appears while at least one listed overlay exists
     // (these, or your own overlay::graph / custom / spectators).
     bool watermark = true;             // false: no watermark overlay, no setting, no row in Settings > Overlays
     KeybindListMode keybind_list = KeybindListMode::Auto;
 };
 
+// Start Tessera: after ImGui::CreateContext(), before the first frame. init() again restarts it.
 void init(const Options& options = Options());
 // The options init() was given.
 const Options& options();
@@ -4108,6 +4123,7 @@ void open(Tab& tab);                   // make it the open tab and clear the sea
 void set_user(std::string_view name, std::string_view status = {}, ImTextureID avatar = ImTextureID_Invalid);
 void set_user(std::string_view name, const i18n::Text& status, ImTextureID avatar = ImTextureID_Invalid);
 
+// The tab with this name, made on first use (icon: TS_ICON_*). Tabs keep the order they're made in.
 Tab& tab(std::string_view name, const char* icon = nullptr);
 // Interface scale (1 = 100%). Text is re-rasterised at the new size, so it stays sharp.
 void set_scale(float scale);

@@ -12,23 +12,30 @@ namespace ts {
 // Settings that are added or removed are fine both ways.
 // ---------------------------------------------------------------------------------------------
 namespace config {
+// A saved file: its name (no extension), when it was written (seconds since the epoch) and its size.
 struct Info { std::string name; int64_t modified = 0; size_t bytes = 0; };
 
-std::vector<uint8_t> encode(bool local = false);                    // local = per-machine values
+// Every setting as a blob (local = the per-machine values instead), and back: values missing from
+// the blob go back to their defaults. false: nothing changed; error says why.
+std::vector<uint8_t> encode(bool local = false);
 bool decode(const uint8_t* data, size_t size, std::string* error = nullptr, bool local = false);
-std::string to_text(const std::vector<uint8_t>& blob);               // base85, clipboard-safe
+// A blob as clipboard-safe text (base85), and back (false: not Tessera's text).
+std::string to_text(const std::vector<uint8_t>& blob);
 bool from_text(std::string_view text, std::vector<uint8_t>& out);
 
+// The shared settings as text (encode + to_text), and back; the clipboard versions notify the user.
 std::string export_text();
 bool import_text(std::string_view text, std::string* error = nullptr);
 void export_clipboard();
 bool import_clipboard();
 
+// Config files in Options::config_dir, by name (no extension). load() and save() make it the
+// current config; false when the file can't be read or written.
 bool save(std::string_view name);
 bool load(std::string_view name);
 bool remove(std::string_view name);
 bool rename(std::string_view from, std::string_view to);
-std::vector<Info> list();
+std::vector<Info> list();             // saved configs, newest first
 void reset();                         // every shared value back to its default
 const std::string& current();         // name of the loaded config ("" if none)
 bool dirty();                         // changed since last save/load

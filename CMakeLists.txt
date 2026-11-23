@@ -93,6 +93,10 @@ if(TESSERA_BUILD_TESTS)
         add_dependencies(tessera_smoke tessera_single_header)
     endif()
     add_test(NAME smoke COMMAND tessera_smoke)
+    # every public declaration has a doc comment (the headers are the API reference)
+    if(Python3_FOUND)
+        add_test(NAME api_docs COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_api.py --strict)
+    endif()
 endif()
 
 # --- Demo hosts -------------------------------------------------------------------------------

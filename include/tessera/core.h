@@ -60,8 +60,11 @@ struct Curve {
     bool operator!=(const Curve& o) const { return !(*this == o); }
 };
 
+// The value types Tessera stores (a setting's kind).
 enum class Kind : uint8_t { Bool, Int, Float, Color, Key, Mask, Text, Vec2, List, Curve };
 
+// kind_of<T>::value: the Kind of a C++ value type (bool, int, float, ImVec4, Keybind, uint64_t,
+// std::string, ImVec2, std::vector<std::string>, Curve).
 template <class T> struct kind_of;
 template <> struct kind_of<bool>        { static constexpr Kind value = Kind::Bool; };
 template <> struct kind_of<int>         { static constexpr Kind value = Kind::Int; };

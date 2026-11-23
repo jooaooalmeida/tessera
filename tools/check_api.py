@@ -5,8 +5,9 @@
 
 A declaration counts as documented when it has a trailing // comment, or when it sits in a group of
 consecutive lines (no blank line in between) that starts with a comment. Only namespace and class
-scope is checked: function bodies, enumerators and preprocessor lines are skipped. Rough by design:
-it keeps the habit honest without a C++ parser."""
+scope is checked: function bodies, enumerators and preprocessor lines are skipped, and so is
+namespace detail (private by definition). Rough by design: it keeps the habit honest without a C++
+parser."""
 import glob, os, re, sys
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -18,7 +19,7 @@ SKIP_FILES = {"icons.h"}   # generated: icon codepoints
 
 def check(path):
     missing = []
-    scopes = []          # 'decl' (namespace / class), 'body' (function, initialiser), 'enum'
+    scopes = []          # 'decl' (namespace / class), 'body' (function, initialiser), 'enum', 'detail'
     pending = None       # kind for the next '{' when a declaration header spans lines
     documented = False   # the current group of lines started with a comment
     with open(path, encoding="utf-8") as f:
@@ -32,18 +33,20 @@ def check(path):
             documented = True
             continue
         in_decl = not scopes or scopes[-1] == "decl"
+        if "detail" in scopes:
+            in_decl = False
         code = s.split("//")[0]
         if in_decl and not SKIP.match(line) and not documented and "//" not in s and pending is None:
             missing.append((n, s))
         # track scopes by braces on this line
-        kind = "decl" if OPENS_DECL_SCOPE.match(line) else "enum" if OPENS_ENUM.match(line) else "body"
+        kind = "detail" if re.match(r"^\s*namespace\s+detail\b", line) else "decl" if OPENS_DECL_SCOPE.match(line) else "enum" if OPENS_ENUM.match(line) else "body"
         if pending is not None and "{" in code:
             kind, pending = pending, None
         elif "{" not in code and (OPENS_DECL_SCOPE.match(line) or OPENS_ENUM.match(line)) and not code.rstrip().endswith(";"):
             pending = kind
         for ch in code:
             if ch == "{":
-                scopes.append(kind if in_decl else "body")
+                scopes.append(kind if in_decl or kind == "detail" else ("detail" if "detail" in scopes else "body"))
                 kind = "body"   # a second brace on the same line is a body (inline function)
             elif ch == "}":
                 if scopes:
