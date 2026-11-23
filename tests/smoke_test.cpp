@@ -368,7 +368,7 @@ int main() {
     {
         auto overlays_sub = [] {
             for (auto& s : ts::ctx().settings_tab->subs_) if (s->slug_ == "overlays") return s.get();
-            return (ts::shell::Subtab*)nullptr;
+            return (ts::detail::SubtabState*)nullptr;
         };
         std::error_code ec;
         std::filesystem::remove_all("/tmp/tessera-smoke-ov", ec);
@@ -430,7 +430,7 @@ int main() {
         CHECK(!ts::ctx().by_path["overlays.bar.enabled"]->history);       // not undoable
         ts::overlay::custom("mine", "Mine", [](ImDrawList*, ImVec2, float) { return ImVec2(10, 10); });
         frame(2);
-        ts::shell::Subtab* sub = overlays_sub();
+        ts::detail::SubtabState* sub = overlays_sub();
         CHECK(sub && !sub->groups_.empty() && sub->groups_[0]->items_.size() == 1 && sub->groups_[0]->items_[0]->id == "mine");
 
         // the default host: watermark first, the keybind list right after it, then the app's own

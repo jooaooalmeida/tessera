@@ -17,6 +17,7 @@
 #include "internal/base.h"
 #include "internal/settings.h"
 #include "internal/items.h"
+#include "internal/shell.h"
 #include "internal/style.h"
 #include "internal/overlays.h"
 #include "internal/context.h"

@@ -371,7 +371,7 @@ void apply_language_setting() {
 
 void build_settings_tab() {
     Context& c = ctx();
-    Tab& t = tab("Settings", TS_ICON_SETTINGS);
+    Tab& t = detail::tab_state("Settings", TS_ICON_SETTINGS);
     t.builtin_ = true;
     c.settings_tab = &t;
     c.active_tab = nullptr;

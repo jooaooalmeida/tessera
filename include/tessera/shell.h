@@ -27,6 +27,7 @@ Row* add_row(shell::Group* g, std::string_view id, std::string_view label, Kind 
 
 namespace shell {
 
+// A card of rows on a page. Its builders add rows and return handles to their settings.
 class Group {
 public:
     Ref<bool> toggle(std::string_view id, std::string_view label, bool def = false);
@@ -93,49 +94,51 @@ public:
     // An inset canvas you draw into, e.g. a live preview of the settings around it.
     Group& preview(float height, std::function<void(ImDrawList*, ImVec2 min, ImVec2 max)> draw);
 
-    const std::string& name() const { return name_; }
+    // The name the group was created with (its title before translation).
+    const std::string& name() const;
 
-    // internal
-    Group(Subtab* parent, std::string name, int column);
-    ~Group();
-    Subtab* parent_;
-    std::string name_, label_, slug_;
-    int column_;
-    float height_ = 0.f;
-    Setting* header_ = nullptr;
-    std::vector<std::unique_ptr<detail::Row>> items_;
-    detail::Row* new_row(int type, std::string_view id, std::string_view label);
-    std::string path(std::string_view id) const;
-    std::string key() const;   // translation key of the group itself
+    Group(const Group&) = delete;              // groups live in their subtab; keep references
+    Group& operator=(const Group&) = delete;   // not copyable
+
+protected:
+    Group() = default;    // made by Subtab::group() / Tab::group()
+    ~Group() = default;   // owned by its subtab
 };
 
+// A page of a tab (the pills under the top bar), holding groups in two columns.
 class Subtab {
 public:
-    // column: 0 = left, 1 = right, -1 = whichever is shorter.
+    // The group with this name, made on first use. column: 0 = left, 1 = right, -1 = whichever is shorter.
     Group& group(std::string_view name, int column = -1);
-    const std::string& name() const { return name_; }
+    // The name the subtab was created with.
+    const std::string& name() const;
 
-    // internal
-    Subtab(Tab* parent, std::string name, std::string slug) : parent_(parent), name_(name), label_(std::move(name)), slug_(std::move(slug)) {}
-    Tab* parent_;
-    std::string name_, label_, slug_;
-    std::vector<std::unique_ptr<Group>> groups_;
+    Subtab(const Subtab&) = delete;              // subtabs live in their tab; keep references
+    Subtab& operator=(const Subtab&) = delete;   // not copyable
+
+protected:
+    Subtab() = default;    // made by Tab::subtab()
+    ~Subtab() = default;   // owned by its tab
 };
 
+// A sidebar entry: a page of subtabs, or of groups directly.
 class Tab {
 public:
+    // The subtab with this name, made on first use.
     Subtab& subtab(std::string_view name);
-    // Shortcut for tabs without subtabs.
+    // Shortcut for tabs without subtabs: a group on the tab's only page.
     Group& group(std::string_view name, int column = -1);
-    Tab& badge(std::string_view text) { badge_ = badge_src_ = std::string(text); return *this; }
-    const std::string& name() const { return name_; }
+    // A small pill after the tab's name in the sidebar ("NEW"); "" removes it.
+    Tab& badge(std::string_view text);
+    // The name the tab was created with.
+    const std::string& name() const;
 
-    // internal
-    Tab(std::string name, std::string slug, std::string icon) : name_(name), label_(std::move(name)), slug_(std::move(slug)), icon_(std::move(icon)) {}
-    std::string name_, label_, slug_, icon_, badge_, badge_src_;
-    std::vector<std::unique_ptr<Subtab>> subs_;
-    int active_ = 0;
-    bool builtin_ = false;
+    Tab(const Tab&) = delete;              // tabs live in the Tessera context; keep references
+    Tab& operator=(const Tab&) = delete;   // not copyable
+
+protected:
+    Tab() = default;    // made by shell::tab()
+    ~Tab() = default;   // owned by the Tessera context
 };
 
 // ---------------------------------------------------------------------------------------------

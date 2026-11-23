@@ -4,9 +4,11 @@
 namespace ts {
 
 // The implementation refers to these often; the public API keeps them in their modules.
-using shell::Group;
-using shell::Subtab;
-using shell::Tab;
+namespace detail { struct GroupState; struct SubtabState; struct TabState; }
+// The layout tree's private state (internal/shell.h); public code sees shell::Group / Subtab / Tab.
+using Group = detail::GroupState;
+using Subtab = detail::SubtabState;
+using Tab = detail::TabState;
 using shell::Options;
 using shell::KeybindListMode;
 using shell::Toast;

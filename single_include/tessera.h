@@ -3358,6 +3358,7 @@ Row* add_row(shell::Group* g, std::string_view id, std::string_view label, Kind 
 
 namespace shell {
 
+// A card of rows on a page. Its builders add rows and return handles to their settings.
 class Group {
 public:
     Ref<bool> toggle(std::string_view id, std::string_view label, bool def = false);
@@ -3424,49 +3425,51 @@ public:
     // An inset canvas you draw into, e.g. a live preview of the settings around it.
     Group& preview(float height, std::function<void(ImDrawList*, ImVec2 min, ImVec2 max)> draw);
 
-    const std::string& name() const { return name_; }
+    // The name the group was created with (its title before translation).
+    const std::string& name() const;
 
-    // internal
-    Group(Subtab* parent, std::string name, int column);
-    ~Group();
-    Subtab* parent_;
-    std::string name_, label_, slug_;
-    int column_;
-    float height_ = 0.f;
-    Setting* header_ = nullptr;
-    std::vector<std::unique_ptr<detail::Row>> items_;
-    detail::Row* new_row(int type, std::string_view id, std::string_view label);
-    std::string path(std::string_view id) const;
-    std::string key() const;   // translation key of the group itself
+    Group(const Group&) = delete;              // groups live in their subtab; keep references
+    Group& operator=(const Group&) = delete;   // not copyable
+
+protected:
+    Group() = default;    // made by Subtab::group() / Tab::group()
+    ~Group() = default;   // owned by its subtab
 };
 
+// A page of a tab (the pills under the top bar), holding groups in two columns.
 class Subtab {
 public:
-    // column: 0 = left, 1 = right, -1 = whichever is shorter.
+    // The group with this name, made on first use. column: 0 = left, 1 = right, -1 = whichever is shorter.
     Group& group(std::string_view name, int column = -1);
-    const std::string& name() const { return name_; }
+    // The name the subtab was created with.
+    const std::string& name() const;
 
-    // internal
-    Subtab(Tab* parent, std::string name, std::string slug) : parent_(parent), name_(name), label_(std::move(name)), slug_(std::move(slug)) {}
-    Tab* parent_;
-    std::string name_, label_, slug_;
-    std::vector<std::unique_ptr<Group>> groups_;
+    Subtab(const Subtab&) = delete;              // subtabs live in their tab; keep references
+    Subtab& operator=(const Subtab&) = delete;   // not copyable
+
+protected:
+    Subtab() = default;    // made by Tab::subtab()
+    ~Subtab() = default;   // owned by its tab
 };
 
+// A sidebar entry: a page of subtabs, or of groups directly.
 class Tab {
 public:
+    // The subtab with this name, made on first use.
     Subtab& subtab(std::string_view name);
-    // Shortcut for tabs without subtabs.
+    // Shortcut for tabs without subtabs: a group on the tab's only page.
     Group& group(std::string_view name, int column = -1);
-    Tab& badge(std::string_view text) { badge_ = badge_src_ = std::string(text); return *this; }
-    const std::string& name() const { return name_; }
+    // A small pill after the tab's name in the sidebar ("NEW"); "" removes it.
+    Tab& badge(std::string_view text);
+    // The name the tab was created with.
+    const std::string& name() const;
 
-    // internal
-    Tab(std::string name, std::string slug, std::string icon) : name_(name), label_(std::move(name)), slug_(std::move(slug)), icon_(std::move(icon)) {}
-    std::string name_, label_, slug_, icon_, badge_, badge_src_;
-    std::vector<std::unique_ptr<Subtab>> subs_;
-    int active_ = 0;
-    bool builtin_ = false;
+    Tab(const Tab&) = delete;              // tabs live in the Tessera context; keep references
+    Tab& operator=(const Tab&) = delete;   // not copyable
+
+protected:
+    Tab() = default;    // made by shell::tab()
+    ~Tab() = default;   // owned by the Tessera context
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -3558,9 +3561,11 @@ void notify(std::string_view title, std::string_view body = {}, Toast type = Toa
 namespace ts {
 
 // The implementation refers to these often; the public API keeps them in their modules.
-using shell::Group;
-using shell::Subtab;
-using shell::Tab;
+namespace detail { struct GroupState; struct SubtabState; struct TabState; }
+// The layout tree's private state (internal/shell.h); public code sees shell::Group / Subtab / Tab.
+using Group = detail::GroupState;
+using Subtab = detail::SubtabState;
+using Tab = detail::TabState;
 using shell::Options;
 using shell::KeybindListMode;
 using shell::Toast;
@@ -3770,6 +3775,57 @@ struct RowAccess {
 };
 } // namespace detail
 
+} // namespace ts
+
+// Tessera internals: the layout tree's state behind shell::Tab, Subtab and Group. Not part of the public API.
+namespace ts {
+namespace detail {
+
+struct GroupState final : shell::Group {
+    GroupState(SubtabState* parent, std::string name, int column);
+    SubtabState* parent_;
+    std::string name_, label_, slug_;
+    int column_;
+    float height_ = 0.f;
+    Setting* header_ = nullptr;
+    std::vector<std::unique_ptr<Row>> items_;
+    Row* new_row(int type, std::string_view id, std::string_view label);
+    std::string path(std::string_view id) const;
+    std::string key() const;   // translation key of the group itself
+};
+
+struct SubtabState final : shell::Subtab {
+    SubtabState(TabState* parent, std::string name, std::string slug) : parent_(parent), name_(name), label_(std::move(name)), slug_(std::move(slug)) {}
+    TabState* parent_;
+    std::string name_, label_, slug_;
+    std::vector<std::unique_ptr<GroupState>> groups_;
+    GroupState& group(std::string_view name, int column = -1);   // shell::Subtab::group, typed
+};
+
+struct TabState final : shell::Tab {
+    TabState(std::string name, std::string slug, std::string icon) : name_(name), label_(std::move(name)), slug_(std::move(slug)), icon_(std::move(icon)) {}
+    std::string name_, label_, slug_, icon_, badge_, badge_src_;
+    std::vector<std::unique_ptr<SubtabState>> subs_;
+    int active_ = 0;
+    bool builtin_ = false;
+    SubtabState& subtab(std::string_view name);                  // shell::Tab::subtab, typed
+    GroupState& group(std::string_view name, int column = -1);   // shell::Tab::group, typed
+};
+
+// The state behind a public handle (every Group, Subtab and Tab is one of these).
+inline GroupState* state(shell::Group* g) { return static_cast<GroupState*>(g); }
+inline const GroupState* state(const shell::Group* g) { return static_cast<const GroupState*>(g); }
+inline SubtabState* state(shell::Subtab* s) { return static_cast<SubtabState*>(s); }
+inline const SubtabState* state(const shell::Subtab* s) { return static_cast<const SubtabState*>(s); }
+inline TabState* state(shell::Tab* t) { return static_cast<TabState*>(t); }
+inline const TabState* state(const shell::Tab* t) { return static_cast<const TabState*>(t); }
+inline GroupState& SubtabState::group(std::string_view name, int column) { return *state(&shell::Subtab::group(name, column)); }
+inline SubtabState& TabState::subtab(std::string_view name) { return *state(&shell::Tab::subtab(name)); }
+inline GroupState& TabState::group(std::string_view name, int column) { return *state(&shell::Tab::group(name, column)); }
+// shell::tab(), typed
+inline TabState& tab_state(std::string_view name, const char* icon = nullptr) { return *state(&shell::tab(name, icon)); }
+
+} // namespace detail
 } // namespace ts
 
 // Tessera internals: the theme and fades. Not part of the public API.
@@ -23755,37 +23811,50 @@ std::string slugify(std::string_view s) {
     return r.empty() ? "x" : r;
 }
 
-Tab& shell::tab(std::string_view name, const char* icon) {
+shell::Tab& shell::tab(std::string_view name, const char* icon) {
     Context& c = ctx();
     std::string slug = slugify(name);
     for (auto& t : c.tabs) if (t->slug_ == slug) return *t;
-    c.tabs.emplace_back(new Tab(std::string(name), slug, icon ? icon : ""));
-    Tab* t = c.tabs.back().get();
+    c.tabs.emplace_back(new detail::TabState(std::string(name), slug, icon ? icon : ""));
+    detail::TabState* t = c.tabs.back().get();
     // keep the built-in settings tab last
     if (c.settings_tab && c.tabs.size() > 1) std::iter_swap(c.tabs.end() - 1, c.tabs.end() - 2);
     if (!c.active_tab || c.active_tab == c.settings_tab) c.active_tab = t;
     return *t;
 }
 
-Group::Group(Subtab* parent, std::string name, int column) : parent_(parent), name_(name), label_(name), slug_(slugify(name)), column_(column) {}
-Group::~Group() = default;
+namespace detail {
+GroupState::GroupState(SubtabState* parent, std::string name, int column) : parent_(parent), name_(name), label_(name), slug_(slugify(name)), column_(column) {}
+} // namespace detail
 
-Subtab& Tab::subtab(std::string_view name) {
+const std::string& shell::Group::name() const { return detail::state(this)->name_; }
+const std::string& shell::Subtab::name() const { return detail::state(this)->name_; }
+const std::string& shell::Tab::name() const { return detail::state(this)->name_; }
+shell::Tab& shell::Tab::badge(std::string_view text) {
+    detail::TabState* t = detail::state(this);
+    t->badge_ = t->badge_src_ = std::string(text);
+    return *this;
+}
+
+shell::Subtab& shell::Tab::subtab(std::string_view name) {
+    detail::TabState* t = detail::state(this);
     std::string slug = slugify(name);
-    for (auto& s : subs_) if (s->slug_ == slug) return *s;
-    subs_.emplace_back(new Subtab(this, std::string(name), slug));
-    return *subs_.back();
+    for (auto& s : t->subs_) if (s->slug_ == slug) return *s;
+    t->subs_.emplace_back(new detail::SubtabState(t, std::string(name), slug));
+    return *t->subs_.back();
 }
 
-Group& Tab::group(std::string_view name, int column) {
-    if (subs_.empty()) subs_.emplace_back(new Subtab(this, "", ""));
-    return subs_.front()->group(name, column);
+shell::Group& shell::Tab::group(std::string_view name, int column) {
+    detail::TabState* t = detail::state(this);
+    if (t->subs_.empty()) t->subs_.emplace_back(new detail::SubtabState(t, "", ""));
+    return t->subs_.front()->group(name, column);
 }
 
-Group& Subtab::group(std::string_view name, int column) {
-    for (auto& g : groups_) if (g->name_ == name) return *g;
-    groups_.emplace_back(new Group(this, std::string(name), column));
-    return *groups_.back();
+shell::Group& shell::Subtab::group(std::string_view name, int column) {
+    detail::SubtabState* s = detail::state(this);
+    for (auto& g : s->groups_) if (g->name_ == name) return *g;
+    s->groups_.emplace_back(new detail::GroupState(s, std::string(name), column));
+    return *s->groups_.back();
 }
 
 std::string Group::path(std::string_view id) const {
@@ -23842,7 +23911,8 @@ static void assign_value(Kind kind, void* dst, const void* src) {
 }
 
 namespace detail {
-Row* add_row(Group* g, std::string_view id, std::string_view label, Kind kind, const void* def, std::unique_ptr<component::Base> comp) {
+Row* add_row(shell::Group* public_group, std::string_view id, std::string_view label, Kind kind, const void* def, std::unique_ptr<component::Base> comp) {
+    GroupState* g = state(public_group);
     Row* it = g->new_row(IT_Component, id, label);
     RowAccess::attach(*comp, it);
     it->comp = std::move(comp);
@@ -23871,89 +23941,90 @@ void row_menu(Row* it, std::string_view label, const char* icon, std::function<v
 }
 } // namespace detail
 
-Ref<bool> Group::toggle(std::string_view id, std::string_view label, bool def) { return add<component::Toggle>(id, label, def); }
-Ref<bool> Group::checkbox(std::string_view id, std::string_view label, bool def) { return add<component::Checkbox>(id, label, def); }
-Ref<float> Group::slider(std::string_view id, std::string_view label, float mn, float mx, float def, const char* fmt) {
-    auto r = make_ref<float>(this, IT_SliderF, id, label, def);
+Ref<bool> shell::Group::toggle(std::string_view id, std::string_view label, bool def) { return add<component::Toggle>(id, label, def); }
+Ref<bool> shell::Group::checkbox(std::string_view id, std::string_view label, bool def) { return add<component::Checkbox>(id, label, def); }
+Ref<float> shell::Group::slider(std::string_view id, std::string_view label, float mn, float mx, float def, const char* fmt) {
+    auto r = make_ref<float>(detail::state(this), IT_SliderF, id, label, def);
     r.row()->fmin = mn; r.row()->fmax = mx; r.row()->fmt = fmt;
     return r;
 }
-Ref<int> Group::slider(std::string_view id, std::string_view label, int mn, int mx, int def, const char* fmt) {
-    auto r = make_ref<int>(this, IT_SliderI, id, label, def);
+Ref<int> shell::Group::slider(std::string_view id, std::string_view label, int mn, int mx, int def, const char* fmt) {
+    auto r = make_ref<int>(detail::state(this), IT_SliderI, id, label, def);
     r.row()->imin = mn; r.row()->imax = mx; r.row()->fmt = fmt;
     return r;
 }
-Ref<ImVec2> Group::range(std::string_view id, std::string_view label, float mn, float mx, float lo, float hi, const char* fmt) {
-    auto r = make_ref<ImVec2>(this, IT_Range, id, label, ImVec2(lo, hi));
+Ref<ImVec2> shell::Group::range(std::string_view id, std::string_view label, float mn, float mx, float lo, float hi, const char* fmt) {
+    auto r = make_ref<ImVec2>(detail::state(this), IT_Range, id, label, ImVec2(lo, hi));
     r.row()->fmin = mn; r.row()->fmax = mx; r.row()->fmt = fmt;
     return r;
 }
 static void set_options(Row* it, std::vector<std::string> o) { it->options = o; it->options_src = std::move(o); }
-Ref<int> Group::combo(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {
-    auto r = make_ref<int>(this, IT_Combo, id, label, def);
+Ref<int> shell::Group::combo(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {
+    auto r = make_ref<int>(detail::state(this), IT_Combo, id, label, def);
     set_options(r.row(), std::move(o));
     return r;
 }
-Ref<uint64_t> Group::multi(std::string_view id, std::string_view label, std::vector<std::string> o, uint64_t def) {
+Ref<uint64_t> shell::Group::multi(std::string_view id, std::string_view label, std::vector<std::string> o, uint64_t def) {
     IM_ASSERT(o.size() <= 60);
-    auto r = make_ref<uint64_t>(this, IT_Multi, id, label, def);
+    auto r = make_ref<uint64_t>(detail::state(this), IT_Multi, id, label, def);
     set_options(r.row(), std::move(o));
     return r;
 }
-Ref<int> Group::select(std::string_view id, std::string_view label, std::vector<std::string> o, int def, int rows) {
-    auto r = make_ref<int>(this, IT_Select, id, label, def);
+Ref<int> shell::Group::select(std::string_view id, std::string_view label, std::vector<std::string> o, int def, int rows) {
+    auto r = make_ref<int>(detail::state(this), IT_Select, id, label, def);
     set_options(r.row(), std::move(o));
     r.row()->rows = rows;
     return r;
 }
-Ref<int> Group::segmented(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {
-    auto r = make_ref<int>(this, IT_Segmented, id, label, def);
+Ref<int> shell::Group::segmented(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {
+    auto r = make_ref<int>(detail::state(this), IT_Segmented, id, label, def);
     set_options(r.row(), std::move(o));
     return r;
 }
-Ref<ImVec4> Group::color(std::string_view id, std::string_view label, ImVec4 def, bool alpha) {
-    auto r = make_ref<ImVec4>(this, IT_Color, id, label, def);
+Ref<ImVec4> shell::Group::color(std::string_view id, std::string_view label, ImVec4 def, bool alpha) {
+    auto r = make_ref<ImVec4>(detail::state(this), IT_Color, id, label, def);
     r.row()->alpha = alpha;
     detail::color_companion(r.row()->s);
     return r;
 }
-Ref<Keybind> Group::keybind(std::string_view id, std::string_view label, ImGuiKeyChord def, BindMode mode) {
-    return make_ref<Keybind>(this, IT_Key, id, label, Keybind(def, mode));
+Ref<Keybind> shell::Group::keybind(std::string_view id, std::string_view label, ImGuiKeyChord def, BindMode mode) {
+    return make_ref<Keybind>(detail::state(this), IT_Key, id, label, Keybind(def, mode));
 }
-Ref<std::string> Group::input(std::string_view id, std::string_view label, std::string def, std::string hint) {
-    auto r = make_ref<std::string>(this, IT_Input, id, label, def);
+Ref<std::string> shell::Group::input(std::string_view id, std::string_view label, std::string def, std::string hint) {
+    auto r = make_ref<std::string>(detail::state(this), IT_Input, id, label, def);
     r.row()->hint = std::move(hint);
     return r;
 }
-Ref<std::vector<std::string>> Group::list(std::string_view id, std::string_view label, std::vector<std::string> def, std::string hint) {
-    auto r = make_ref<std::vector<std::string>>(this, IT_List, id, label, def);
+Ref<std::vector<std::string>> shell::Group::list(std::string_view id, std::string_view label, std::vector<std::string> def, std::string hint) {
+    auto r = make_ref<std::vector<std::string>>(detail::state(this), IT_List, id, label, def);
     r.row()->hint = std::move(hint);
     return r;
 }
-Ref<Curve> Group::curve(std::string_view id, std::string_view label, Curve def) {
+Ref<Curve> shell::Group::curve(std::string_view id, std::string_view label, Curve def) {
     normalize_curve(def);
-    return make_ref<Curve>(this, IT_Curve, id, label, def);
+    return make_ref<Curve>(detail::state(this), IT_Curve, id, label, def);
 }
-Ref<Curve> Group::curve(std::string_view id, std::string_view label, ImVec4 bezier_def) {
+Ref<Curve> shell::Group::curve(std::string_view id, std::string_view label, ImVec4 bezier_def) {
     return curve(id, label, Curve::from_bezier(bezier_def));
 }
-Ref<bool> Group::header_toggle(std::string_view id, bool def) {
-    header_ = make_setting(path(id), Kind::Bool);
-    header_->cur.b = header_->def.b = def;
+Ref<bool> shell::Group::header_toggle(std::string_view id, bool def) {
+    detail::GroupState* g = detail::state(this);
+    g->header_ = make_setting(g->path(id), Kind::Bool);
+    g->header_->cur.b = g->header_->def.b = def;
     // an invisible item owns it, so search, undo labels and translations see a name
-    Row* it = new_row(IT_Header, id, label_);
-    it->s = header_;
+    Row* it = g->new_row(IT_Header, id, g->label_);
+    it->s = g->header_;
     it->visible = [] { return false; };
-    header_->owner = it;
-    return Ref<bool>(it, header_);
+    g->header_->owner = it;
+    return Ref<bool>(it, g->header_);
 }
-Group& Group::button(std::string_view label, std::function<void()> fn, const char* icon, bool primary) {
+shell::Group& shell::Group::button(std::string_view label, std::function<void()> fn, const char* icon, bool primary) {
     return add<component::Button>(label, std::move(fn), icon, primary);
 }
-Group& Group::text(std::string_view t) { return add<component::Text>(t); }
-Group& Group::separator() { return add<component::Separator>({}); }
-Group& Group::custom(std::function<void(float)> fn) { return add<component::Custom>({}, std::move(fn)); }
-Group& Group::preview(float height, std::function<void(ImDrawList*, ImVec2, ImVec2)> fn) { return add<component::Preview>({}, height, std::move(fn)); }
+shell::Group& shell::Group::text(std::string_view t) { return add<component::Text>(t); }
+shell::Group& shell::Group::separator() { return add<component::Separator>({}); }
+shell::Group& shell::Group::custom(std::function<void(float)> fn) { return add<component::Custom>({}, std::move(fn)); }
+shell::Group& shell::Group::preview(float height, std::function<void(ImDrawList*, ImVec2, ImVec2)> fn) { return add<component::Preview>({}, height, std::move(fn)); }
 
 } // namespace ts
 // ---- shell/menu.cpp ----------------------------------------------------------------------------
@@ -24769,7 +24840,7 @@ void apply_language_setting() {
 
 void build_settings_tab() {
     Context& c = ctx();
-    Tab& t = tab("Settings", TS_ICON_SETTINGS);
+    Tab& t = detail::tab_state("Settings", TS_ICON_SETTINGS);
     t.builtin_ = true;
     c.settings_tab = &t;
     c.active_tab = nullptr;
