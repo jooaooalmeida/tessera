@@ -32,9 +32,11 @@ enum Align { AlignLeft, AlignCenter, AlignRight };
 
 // drawing helpers (core.cpp)
 // Text vertically centred on the font's cap height (optical centre), aligned horizontally,
-// clipped to the box only when it doesn't fit.
+// shortened with an ellipsis when it doesn't fit.
 void text_in(ImDrawList* dl, ImFont* f, float size, const Box& b, ImU32 c, const char* s, Align align = AlignLeft);
 float text_w(ImFont* f, float size, const char* s);
+// `s` cut to fit max_w, with an ellipsis ("Ctrl+Shift+Al…"); unchanged when it fits
+std::string fit_text(ImFont* f, float size, const char* s, float max_w);
 // raw text at a top-left position, snapped to physical pixels (optionally wrapped)
 void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const char* s, const char* e = nullptr, float wrap = 0.f);
 // circular arc from angle a0 to a1 (radians, 0 = right, clockwise on screen)
@@ -76,6 +78,17 @@ void highlight_matches(ImDrawList* dl, ImFont* f, float size, const Box& text_bo
 
 // widgets.cpp
 float item_height(Row& it, float width);
+// how a row is carved at a width (see carve_row)
+struct RowCarve {
+    bool labelled = false;   // a label column (Layout::Label with a label)
+    bool stacked = false;    // the label sits on its own line above the control
+    bool measure = false;    // check whether the control spills into the label column
+    float cw = 0.f;          // the control's width
+    float label_h = 0.f;     // stacked: the label line's height
+    float control_h = 0.f;   // the control's height
+    float h = 0.f;           // the row's height
+};
+RowCarve carve_row(Row& it, float w);
 void draw_item(Row& it, float width);
 bool item_visible(Row& it);
 bool item_modified(Row& it);
@@ -108,7 +121,8 @@ void label_text(ImDrawList* dl, Row& it, ImVec2 p, float h, float hover, float m
 // a colour setting's swatch at a (opens its picker); the right-click menu targets it when it's the row's attached colour
 void color_button(Row* it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 size, bool alpha);
 void field_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover, float active, float rounding = -1.f);
-float key_chip_ex(Keybind& kb, const void* id, ImVec2 right_top, float h, bool compact, bool* changed);
+void key_chip_text(const Keybind& kb, const void* id, char* buf, size_t n);
+float key_chip_ex(Keybind& kb, const void* id, ImVec2 right_top, float h, bool compact, bool* changed, float max_w = 0.f);
 // value binds
 void value_binds_frame();
 void value_binds_popup(Row& it);

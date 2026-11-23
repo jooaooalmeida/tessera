@@ -32,11 +32,12 @@ struct Player { bool playing = true, muted = false; float pos = 0.35f; int track
 class Stars : public ts::component::Component<int> {
 public:
     float height(float) const override { return std::round(ts::style::dp(30.f)); }
+    float min_control_width() const override { return 5 * std::round(ts::style::dp(22)); }   // five stars, never squeezed
     bool draw(ts::component::Ctx& c, int& v) override {
         using namespace ts;
         const float s = style::dp(22);
-        Box b = c.control;
-        Box stars = b.take_right(5 * s);
+        const Box all = c.control.right(5 * s, c.control.h());   // at the right end of the control
+        Box stars = all;
         int hovered = -1;
         bool changed = false;
         for (int i = 0; i < 5; i++) {
@@ -47,7 +48,7 @@ public:
             if (ImGui::IsItemHovered()) hovered = i;
             ImGui::PopID();
         }
-        stars = Box(ImVec2(b.max.x - 5 * s, b.min.y), b.max);
+        stars = all;
         for (int i = 0; i < 5; i++) {
             Box star = stars.take_left(s).left(s, s);
             bool on = hovered >= 0 ? i <= hovered : i < v;
@@ -251,7 +252,7 @@ void demo_build() {
     auto& aim = tab("Aim", TS_ICON_CROSSHAIR);
     {
         auto& g = aim.subtab("General").group("Targeting");
-        g.toggle("enabled", "Enabled", true).keybind(ImGuiKey_MouseX1, BindMode::Hold).tooltip("Aims while its key is held. Right-click to change the key.");
+        g.toggle("enabled", "Enabled", true).tooltip("Right-click to add key binds of your own.");
         // a value bind declared in code: holding Alt narrows the field of view (users add their own
         // from the right-click menu)
         g.slider("fov", "Field of view", 1.f, 180.f, 42.f, "%.0f\xC2\xB0").hotkey(ImGuiKey_LeftAlt, 10.f);
@@ -272,7 +273,7 @@ void demo_build() {
         r.slider("rcs_x", "Horizontal", 0, 100, 65, "%d%%");
         r.slider("rcs_y", "Vertical", 0, 100, 80, "%d%%");
         auto& t = aim.subtab("Accuracy").group("Trigger");
-        t.toggle("trigger", "Triggerbot").keybind(ImGuiKey_LeftAlt, BindMode::Hold);
+        t.toggle("trigger", "Triggerbot");
         t.slider("delay", "Delay", 0, 300, 40, "%d ms");
         t.checkbox("burst", "Burst fire");
     }
@@ -320,7 +321,7 @@ void demo_build() {
     auto& mov = tab("Movement", TS_ICON_GAUGE).badge("BETA");
     {
         auto& g = mov.group("Movement", 0);
-        static auto bhop = g.toggle("bhop", "Bunny hop", true).keybind(ImGuiKey_Space, BindMode::Hold);
+        static auto bhop = g.toggle("bhop", "Bunny hop", true);
         g_bhop = &bhop;
         g.toggle("strafe", "Auto strafe", true);
         g.slider("strafe_speed", "Strafe speed", 0.f, 100.f, 70.f, "%.0f%%");
@@ -356,7 +357,7 @@ void demo_build() {
             }
             draw::text_in(b, v.empty() ? "Not set" : v.c_str(), {.color = v.empty() ? style::colors().faint : style::colors().muted, .size = style::TextSize::Control});
             return changed;
-        })
+        }, {.min_width = 160})
             .tooltip("A custom control: saved with configs, undoable, and reset from the right-click menu.")
             .menu_item("Detect automatically", TS_ICON_WAND_SPARKLES, [] { settings::get<std::string>("toolkit.folder").set("~/Videos"); });
 
@@ -381,7 +382,7 @@ void demo_build() {
                 if (sel > 0.01f) c.dl->AddCircle(ctr, d * 0.5f + style::dp(3), style::col(colors[i], sel), 0, style::dp(1.5f));
             }
             return changed;
-        }, {.height = 30});
+        }, {.height = 30, .min_width = 5 * 18 + 4 * 8 + 4});
 
         // a float shown as a segmented control: custom bool / int / float controls take value binds
         g.control<float>("speed", "Playback speed", 1.f, [](component::Ctx& c, float& v) {
@@ -392,7 +393,7 @@ void demo_build() {
             if (!ui::segmented("##speed", &sel, {"0.5x", "1x", "1.5x", "2x"})) return false;
             v = speeds[sel];
             return true;
-        }).tooltip("Right-click to bind keys to speeds, like any built-in slider.");
+        }, {.min_width = 176}).tooltip("Right-click to bind keys to speeds, like any built-in slider.");
 
         auto& r = kit.group("Drawn with the toolkit", 1);
         // display-only content in the same row box
@@ -406,8 +407,9 @@ void demo_build() {
             draw::icon_in(art, TS_ICON_CLAPPERBOARD, {.color = t.on_accent, .px = style::dp(18), .dl = c.dl});
             Box title = in.take_top(in.h() * 0.5f);
             const char* name = "Episode 4: The Long Night";
-            float tw = draw::text_size(name, {.weight = style::Weight::Bold}).x;
-            draw::text_in(title, name, {.weight = style::Weight::Bold, .dl = c.dl});
+            const float badge_w = style::dp(40);   // "NEW" and the gap before it
+            float tw = std::min(draw::text_size(name, {.weight = style::Weight::Bold}).x, std::max(0.f, title.w() - badge_w));
+            draw::text_in(title.left(tw, title.h()), name, {.weight = style::Weight::Bold, .dl = c.dl});   // shortened with "..." when narrow
             draw::badge(ImVec2(title.min.x + tw + style::dp(8), title.center().y), "NEW", 1.f, c.dl);
             draw::text_in(in, "Season 2  \xC2\xB7  47 min", {.color = t.muted, .size = style::TextSize::Small, .dl = c.dl});
         }, {.height = 64, .full_width = true});

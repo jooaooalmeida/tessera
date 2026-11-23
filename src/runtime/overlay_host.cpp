@@ -139,8 +139,7 @@ static void register_keybind_list(bool late) {
     }
 }
 
-// Anything for the keybind list to show: a key slot on a toggle, a keybind row (other than the
-// menu key) or a value bind.
+// Anything for the keybind list to show: a keybind row (other than the menu key) or a value bind.
 static bool app_has_binds() {
     Context& c = ctx();
     Setting* menu = c.menu_key.setting();

@@ -14,7 +14,7 @@ int main() {
     ts::shell::init(o);
 
     auto& g = ts::shell::tab("Aim").subtab("General").group("Targeting");
-    auto on = g.toggle("enabled", "Enabled").keybind(ImGuiKey_F).color(ImVec4(1, 0, 0, 1));
+    auto on = g.toggle("enabled", "Enabled").color(ImVec4(1, 0, 0, 1));
     auto fov = g.slider("fov", "FOV", 1.f, 180.f, 90.f, "%.0f");
     auto smooth = g.slider("smooth", "Smooth", 0.f, 1.f, 0.5f, "%.3f");
     auto odd = g.slider("odd", "Odd", 0.f, 1.f, 0.f, "%.3f");
@@ -42,12 +42,11 @@ int main() {
     ts::raw(key) = ts::Keybind{ImGuiKey_MouseX1, ts::BindMode::Toggle};
     ts::raw(name) = "hello \xC3\xA9";
     ts::raw(range) = ImVec2(80.f, 160.f);
-    on.keybind_var().set(ts::Keybind{ImGuiKey_G, ts::BindMode::Always});
     on.color_var().set(ImVec4(0, 1, 0, 1));
 
     auto blob = ts::config::encode();
     std::string text = ts::config::to_text(blob);
-    printf("13 changed values: %zu bytes, %zu chars: %s\n", blob.size(), text.size(), text.c_str());
+    printf("12 changed values: %zu bytes, %zu chars: %s\n", blob.size(), text.size(), text.c_str());
 
     ts::config::reset();
     CHECK(on.value() == false && fov.value() == 90.f && count.value() == 0 && name.value().empty());
@@ -65,7 +64,6 @@ int main() {
     CHECK(key.value().key == ImGuiKey_MouseX1 && key.value().mode == ts::BindMode::Toggle);
     CHECK(name.value() == "hello \xC3\xA9");
     CHECK(range.value().x == 80.f && range.value().y == 160.f);
-    CHECK(on.keybind_var().value().key == ImGuiKey_G && on.keybind_var().value().mode == ts::BindMode::Always);
 
     // whitespace and line breaks in a paste are fine
     std::string spaced = text.substr(0, 7) + "\n  " + text.substr(7);

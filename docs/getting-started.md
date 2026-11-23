@@ -98,7 +98,7 @@ on/off switch in Settings > Overlays:
   `opt.watermark = false` and there is no watermark, no setting for it and no row for it.
   `ts::overlay::watermark_ping` / `watermark_segments` then do nothing.
 - **Keybind list**, off until the user turns it on. It's only offered once your app has a key
-  bind: a toggle's `.keybind()`, a `group.keybind(...)` row, or a value bind (`.hotkey(...)` in
+  bind: a `group.keybind(...)` row, or a value bind (`.hotkey(...)` in
   code, or one a user adds from a control's right-click menu). Binds that turn up later, even
   while the app runs, bring it in then, with its saved state and position.
   `opt.keybind_list = ts::shell::KeybindListMode::Always` offers it from the start,
@@ -124,8 +124,7 @@ auto sides  = look.slider("sides", "Sides", 3, 64, 48);   // int slider
 auto shape  = look.segmented("fill", "Style", {"Outline", "Filled"}, 1);
 
 auto spin = scene.group("Motion").toggle("spin", "Spin", true)
-                .keybind(ImGuiKey_S, ts::BindMode::Toggle)
-                .tooltip("Turns with S as well.");
+                .tooltip("Right-click to bind a key to it.");
 look.button("Say hello", [] { ts::shell::notify("Hello", "Buttons run any code."); });
 ```
 
@@ -153,9 +152,9 @@ ImVec4 c = show.color_var().live();          // the colour right now (users can 
 - `handle.value()` reads the value. Change it with `handle.set(v)`.
 - `handle.active()` says whether the setting is in effect right now: what the menu shows as on
   and usable. A row greyed out by its group's header switch or by `enabled_if`, or hidden by
-  `visible_if`, is not active. A toggle or checkbox must also be on, and if the row has a key
-  attached (`.keybind()`), the key condition must hold: held, toggled on, or always. Use `active()` to
-  decide whether a feature runs, and `value()` for the value itself.
+  `visible_if`, is not active. A toggle or checkbox must also be on. Key binds the user adds from
+  the right-click menu change the value itself while they hold. Use `active()` to decide whether a
+  feature runs, and `value()` for the value itself.
 - `colour.live()` gives a colour as it should be drawn now; users can animate colours.
 - `keybind.pressed()` says whether a keybind's key went down this frame.
 - `curve.eval(t)` gives a curve's value at `t` (0 to 1).
@@ -199,7 +198,7 @@ void build_menu() {
     settings.radius     = look.slider("radius", "Radius", 10.f, 300.f, 120.f, "%.0f px");
     settings.sides      = look.slider("sides", "Sides", 3, 64, 48);
     settings.shape      = look.segmented("fill", "Style", {"Outline", "Filled"}, 1);
-    settings.spin       = scene.group("Motion").toggle("spin", "Spin", true).keybind(ImGuiKey_S, ts::BindMode::Toggle);
+    settings.spin       = scene.group("Motion").toggle("spin", "Spin", true);
 }
 ```
 
@@ -222,7 +221,6 @@ subtab part:
 | `radius` in tab "Scene" (no subtabs) | `scene.radius` |
 | `fov` in tab "Aimbot", subtab "Field of View" | `aimbot.field_of_view.fov` |
 | the colour attached to a row with `.color()` | `scene.show.color` |
-| the key attached to a row with `.keybind()` | `scene.spin.key` |
 
 `T` must match the widget: `bool` for toggles and checkboxes, `float` or `int` for sliders (as
 created), `int` for combos, selects and segmented, `uint64_t` for multi, `ImVec2` for range,
@@ -254,7 +252,7 @@ void game_frame(float dt) {
 
 The menu shows labels, not paths. To see the paths, write a translation template with
 `ts::i18n::export_template("paths.lang")`. Among the group titles and tooltips, each setting
-appears as `path = English label`. Attached `.color` and `.key` aren't listed.
+appears as `path = English label`. Attached `.color` settings aren't listed.
 
 ### Binding, reacting and setting
 
@@ -467,9 +465,18 @@ Per-row state (an editor, a drag, animations) goes in the class: there is one in
 Other hooks, all with defaults: `height(width)` (pixels; `ts::style::metrics()` has the standard
 row heights), `layout()` (`Label`: Tessera draws the label column; `Full`: you get the whole row
 and call `draw_label()` or let a `ts::ui` control draw it after `next_control_is_row(c)`),
-`control_width`, `bindable`, `search_text`, `options` (for "next option" value binds),
-`strings` (translatable text such as option names) and `attachment_line` (where an attached
-colour swatch sits). Display-only rows derive from `Component<void>`.
+`control_width`, `min_control_width`, `bindable`, `search_text`, `options` (for "next option"
+value binds), `strings` (translatable text such as option names) and `attachment_line` (where an
+attached colour swatch sits). Display-only rows derive from `Component<void>`.
+
+**Narrow rows.** A `Label` row keeps its control at least `min_control_width()` wide. When that
+leaves the label too little room (a small menu, a long label, a large UI scale), Tessera moves
+the label to a line of its own and the control spans the row under it; `height()` is still just
+the control's height. A control that draws past the left edge of `c.control` anyway is measured,
+and from the next frame on it gets the room it took. Rows are clipped to their card, and
+`ts::draw::text_in` shortens text that doesn't fit with an ellipsis. So anchor what you draw to
+`c.control` (its right end, or its full width) instead of fixed offsets, and declare a minimum
+for controls that stretch to whatever width they get, like segmented buttons.
 
 ### A row drawn by a function
 
@@ -484,15 +491,15 @@ auto folder = g.control<std::string>("video_dir", "Video folder", "", [](ts::com
     if (ts::ui::button("Browse", {.icon = TS_ICON_FOLDER_OPEN, .size = {84, 32}})) changed = pick_folder(v);
     ts::draw::text_in(b, v.empty() ? "Not set" : v.c_str(), {.color = ts::style::colors().muted});
     return changed;
-})
+}, {.min_width = 160})   // the button and some of the path; narrower rows put the label above
     .tooltip("Where the player looks for the next episode")
     .menu_item("Detect automatically", TS_ICON_WAND_SPARKLES, [] { detect_folder(); });
 ```
 
-`ts::component::Opts` sets the row height (design px, 32 by default), the control column's width,
-or `full_width` for no label column. `Group::custom_row(fn, opts)` gives display-only content the
+`ts::component::Opts` sets the row height (design px, 32 by default), the control column's width
+and the narrowest it may get (`min_width`), or `full_width` for no label column. `Group::custom_row(fn, opts)` gives display-only content the
 same row box. `.menu_item(label, icon, fn)` works on every setting, built-in or not, and
-`.color()` / `.keybind()` attach a colour swatch or an activation key to any row.
+`.color()` attaches a colour swatch to any row.
 
 ### An overlay of your own
 

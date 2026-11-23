@@ -36,7 +36,6 @@ struct Row {
     Group* group = nullptr;
     Setting* s = nullptr;       // the value (nullptr for display-only rows)
     Setting* color = nullptr;   // attached swatch (toggles)
-    Setting* bind = nullptr;    // attached keybind (toggles)
     bool color_alpha = true;    // the attached swatch edits opacity
     std::function<bool()> visible, enabled;
     ImGuiID uid = 0;
@@ -53,6 +52,7 @@ struct Row {
     struct MenuEntry { std::string label, icon; std::function<void()> fn; };
     std::vector<MenuEntry> menu;
     ImVec2 swatch_min, swatch_max;   // attached colour swatch this frame (empty when not drawn)
+    float need_cw = 0.f;        // design px: the control drew past the left of its column; it gets this much from now on
     bool ctx_color = false;     // the right-click menu was opened on the swatch: it acts on the colour
 };
 

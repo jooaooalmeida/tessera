@@ -60,8 +60,8 @@ int main() {
     look.slider("zoom", "Zoom", 0.5f, 2.f, 1.f, "%.2fx").bind(&g_zoom);   // writes straight into g_zoom
 
     auto& motion = scene.group("Motion");
-    auto spin = motion.toggle("spin", "Spin", true).keybind(ImGuiKey_S, ts::BindMode::Toggle)
-                    .tooltip("Turns with S as well. Right-click any setting for more.");
+    auto spin = motion.toggle("spin", "Spin", true)
+                    .tooltip("Right-click any setting to bind keys to it.");
     auto speed = motion.slider("speed", "Speed", 0.f, 5.f, 1.f, "%.1f");
     motion.button("Say hello", [] { ts::shell::notify("Hello", "Buttons run any code you give them.", ts::shell::Toast::Success); });
 
@@ -78,7 +78,7 @@ int main() {
         // Your app, using the values (Tessera already handled the menu key and key binds)
         ImGuiIO& io = ImGui::GetIO();
         fps.push(io.Framerate);
-        if (spin.active()) angle += speed.value() * io.DeltaTime;   // on, usable, and its key condition holds
+        if (spin.active()) angle += speed.value() * io.DeltaTime;   // on and usable (a key bind may be holding it)
         if (show.active()) {
             ImDrawList* dl = ImGui::GetBackgroundDrawList();
             ImVec2 c(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);

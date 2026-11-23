@@ -26,7 +26,7 @@
 //   ts::shell::init();                                    // after ImGui::CreateContext()
 //   auto& aim = ts::shell::tab("Aimbot", TS_ICON_CROSSHAIR);
 //   auto& g   = aim.subtab("General").group("Targeting");
-//   auto on   = g.toggle("enabled", "Enabled").keybind(ImGuiKey_F);
+//   auto on   = g.toggle("enabled", "Enabled");
 //   auto fov  = g.slider("fov", "Field of view", 1.f, 180.f, 90.f, "%.0f deg");
 //   ...
 //   ImGui::NewFrame(); ts::shell::render(); ImGui::Render();
@@ -2540,9 +2540,7 @@ void row_visible(Row* it, std::function<bool()> fn);
 void row_enabled(Row* it, std::function<bool()> fn, std::string_view reason);
 void row_on_change(Row* it, std::function<void()> fn);
 Setting* row_color(Row* it, ImVec4 def, bool alpha);
-Setting* row_keybind(Row* it, Keybind k);
 Setting* row_color_setting(Row* it);
-Setting* row_keybind_setting(Row* it);
 void row_hotkey(Row* it, Keybind k, const void* value);
 bool active(Setting* s);
 bool key_active(Setting* s);
@@ -2568,9 +2566,9 @@ public:
 
     // Whether the setting is in effect right now, i.e. the menu shows it as on and usable:
     //  - not greyed out: its group's header switch is on and its enabled_if() / visible_if() hold
-    //  - toggles and checkboxes: also on and, if a key is bound, its condition holds
+    //  - toggles and checkboxes: also on
     //  - keybinds: also the key condition holds (held / toggled on / always)
-    //  - a toggle's attached colour or key: the same as the toggle
+    //  - a row's attached colour: the same as the row
     // Use it to decide whether a feature runs; value() is the stored value, whatever the state.
     bool active() const { return detail::active(s_); }
     // Keybinds: the key went down this frame.
@@ -2623,11 +2621,7 @@ public:
     // Attach a colour swatch to the row (stored as "<path>.color"). It sits where the row's
     // component puts attachments (before a switch, at the end of a label) and follows active().
     Ref& color(ImVec4 def = ImVec4(0.063f, 0.725f, 0.506f, 1.f), bool alpha = true) { detail::row_color(row_, def, alpha); return *this; }
-    // Attach a keybind to the row (stored as "<path>.key"). active() then also checks the key; it's
-    // edited from the row's right-click menu (Key binds) and listed in the keybind list overlay.
-    Ref& keybind(ImGuiKeyChord key = ImGuiKey_None, BindMode mode = BindMode::Hold) { detail::row_keybind(row_, Keybind(key, mode)); return *this; }
     Var<ImVec4> color_var() const { return Var<ImVec4>(detail::row_color_setting(row_)); }
-    Var<Keybind> keybind_var() const { return Var<Keybind>(detail::row_keybind_setting(row_)); }
 
     // The row that shows this setting (opaque; Tessera's own tests look inside).
     detail::Row* row() const { return row_; }
@@ -2845,8 +2839,8 @@ bool wants_mouse();
 bool wants_keyboard();
 // A key bind as the menu shows it ("Ctrl+K", "M4", "None").
 std::string key_name(const Keybind& k);
-// A key bind somewhere in the menu: a key attached to a row, a keybind row (not the menu key) or a
-// value bind ("hold Alt: FOV 10").
+// A key bind somewhere in the menu: a keybind row (not the menu key) or a value bind
+// ("hold Alt: FOV 10").
 struct Bind {
     std::string id;       // unique: the key setting's path (value binds: "<path>#<n>")
     std::string label;    // the row's label (value binds: with the value they set)
@@ -3044,6 +3038,13 @@ public:
     // Width of the control column in pixels, for a row `width` pixels wide (Layout::Label with a
     // label only). Default: what the built-in combos and inputs use, about half the row.
     virtual float control_width(float width) const;
+    // The narrowest the control can be drawn without crowding or overlapping, in pixels (Layout::Label
+    // with a label only). The control column never gets less; when that leaves the label too little
+    // room, Tessera puts the label on a line of its own above the control, which then spans the row.
+    // Default: 0 (no minimum). A control that draws past the left edge of its box is measured and
+    // given the room it took on the next frame, so this mostly matters for controls that stretch
+    // to fill whatever width they get (segmented buttons, a row of chips).
+    virtual float min_control_width() const { return 0.f; }
     // Extra words the menu's search matches besides the label and tooltip (option names). Default: none.
     virtual std::string search_text() const { return {}; }
     // For int values that pick one of n options: n, so value binds can step to the next option.
@@ -3137,8 +3138,8 @@ public:
 // g.add<component::Toggle>("aim", "Aim", false).
 // ---------------------------------------------------------------------------------------------
 
-// A switch row (Group::toggle). Clicking anywhere on the row flips it; a colour swatch and a key
-// slot attached with Ref::color() / Ref::keybind() sit before the switch.
+// A switch row (Group::toggle). Clicking anywhere on the row flips it; a colour swatch attached
+// with Ref::color() sits before the switch.
 class Toggle : public Component<bool> {
 public:
     float height(float width) const override;   // style::metrics().row
@@ -3430,6 +3431,7 @@ template <class T> using Fn = std::function<bool(Ctx&, T& value)>;
 struct Opts {
     float height = 32.f;        // design px: the row's height (a field row; switches are 30, sliders 44)
     float control_width = 0.f;  // design px; 0: the width the built-in combos and inputs use
+    float min_width = 0.f;      // design px: the narrowest the control can be (Base::min_control_width); 0: none
     bool full_width = false;    // no label column: the control spans the row
 };
 
@@ -3445,6 +3447,7 @@ public:
     float control_width(float width) const override {
         return opts_.control_width > 0.f ? std::min(width, std::round(style::dp(opts_.control_width))) : Base::control_width(width);
     }
+    float min_control_width() const override { return std::round(style::dp(opts_.min_width)); }
     bool draw(Ctx& c, T& value) override { return fn_ && fn_(c, value); }
 
 private:
@@ -3463,6 +3466,7 @@ public:
     float control_width(float width) const override {
         return opts_.control_width > 0.f ? std::min(width, std::round(style::dp(opts_.control_width))) : Base::control_width(width);
     }
+    float min_control_width() const override { return std::round(style::dp(opts_.min_width)); }
     void draw(Ctx& c) override { if (fn_) fn_(c); }
 
 private:
@@ -3846,7 +3850,7 @@ void watermark_ping(std::function<float()> fn);
 // ts::shell: the menu itself - setup, the frame, tabs and groups, notifications.
 //   ts::shell::init();                                     // after ImGui::CreateContext()
 //   auto& g  = ts::shell::tab("Aimbot", TS_ICON_CROSSHAIR).subtab("General").group("Targeting");
-//   auto on  = g.toggle("enabled", "Enabled").keybind(ImGuiKey_F);
+//   auto on  = g.toggle("enabled", "Enabled");
 //   ImGui::NewFrame(); ts::shell::render(); ImGui::Render();
 
 
@@ -4057,7 +4061,7 @@ private:
 // ---------------------------------------------------------------------------------------------
 // When the built-in keybind list overlay is offered in Settings > Overlays.
 enum class KeybindListMode {
-    Auto,     // once the app has a bind: a toggle's .keybind(), a Group::keybind() or a value bind / .hotkey()
+    Auto,     // once the app has a bind: a Group::keybind() row or a value bind / .hotkey()
     Always,   // from the start, even with nothing bound
     Never,    // not at all
 };
@@ -4320,7 +4324,6 @@ struct Row {
     Group* group = nullptr;
     Setting* s = nullptr;       // the value (nullptr for display-only rows)
     Setting* color = nullptr;   // attached swatch (toggles)
-    Setting* bind = nullptr;    // attached keybind (toggles)
     bool color_alpha = true;    // the attached swatch edits opacity
     std::function<bool()> visible, enabled;
     ImGuiID uid = 0;
@@ -4337,6 +4340,7 @@ struct Row {
     struct MenuEntry { std::string label, icon; std::function<void()> fn; };
     std::vector<MenuEntry> menu;
     ImVec2 swatch_min, swatch_max;   // attached colour swatch this frame (empty when not drawn)
+    float need_cw = 0.f;        // design px: the control drew past the left of its column; it gets this much from now on
     bool ctx_color = false;     // the right-click menu was opened on the swatch: it acts on the colour
 };
 
@@ -4704,9 +4708,11 @@ enum Align { AlignLeft, AlignCenter, AlignRight };
 
 // drawing helpers (core.cpp)
 // Text vertically centred on the font's cap height (optical centre), aligned horizontally,
-// clipped to the box only when it doesn't fit.
+// shortened with an ellipsis when it doesn't fit.
 void text_in(ImDrawList* dl, ImFont* f, float size, const Box& b, ImU32 c, const char* s, Align align = AlignLeft);
 float text_w(ImFont* f, float size, const char* s);
+// `s` cut to fit max_w, with an ellipsis ("Ctrl+Shift+Al…"); unchanged when it fits
+std::string fit_text(ImFont* f, float size, const char* s, float max_w);
 // raw text at a top-left position, snapped to physical pixels (optionally wrapped)
 void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const char* s, const char* e = nullptr, float wrap = 0.f);
 // circular arc from angle a0 to a1 (radians, 0 = right, clockwise on screen)
@@ -4748,6 +4754,17 @@ void highlight_matches(ImDrawList* dl, ImFont* f, float size, const Box& text_bo
 
 // widgets.cpp
 float item_height(Row& it, float width);
+// how a row is carved at a width (see carve_row)
+struct RowCarve {
+    bool labelled = false;   // a label column (Layout::Label with a label)
+    bool stacked = false;    // the label sits on its own line above the control
+    bool measure = false;    // check whether the control spills into the label column
+    float cw = 0.f;          // the control's width
+    float label_h = 0.f;     // stacked: the label line's height
+    float control_h = 0.f;   // the control's height
+    float h = 0.f;           // the row's height
+};
+RowCarve carve_row(Row& it, float w);
 void draw_item(Row& it, float width);
 bool item_visible(Row& it);
 bool item_modified(Row& it);
@@ -4780,7 +4797,8 @@ void label_text(ImDrawList* dl, Row& it, ImVec2 p, float h, float hover, float m
 // a colour setting's swatch at a (opens its picker); the right-click menu targets it when it's the row's attached colour
 void color_button(Row* it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 size, bool alpha);
 void field_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover, float active, float rounding = -1.f);
-float key_chip_ex(Keybind& kb, const void* id, ImVec2 right_top, float h, bool compact, bool* changed);
+void key_chip_text(const Keybind& kb, const void* id, char* buf, size_t n);
+float key_chip_ex(Keybind& kb, const void* id, ImVec2 right_top, float h, bool compact, bool* changed, float max_w = 0.f);
 // value binds
 void value_binds_frame();
 void value_binds_popup(Row& it);
@@ -5710,8 +5728,6 @@ static const UiString kUi[] = {
     {"ui.vb_flip", "Flip"},
     {"ui.vb_next", "Next"},
     {"ui.vb_action_hint", "Click to change what the key does"},
-    {"ui.vb_mode_hint", "Hold: on while the key is down. Toggle: each press switches it. Always: ignores the key."},
-    {"ui.vb_activates", "Turns it on"},
     {"ui.vb_value_hint", "Click to change the value"},
     {"ui.vb_value_hint_number", "Click to use the slider's current value"},
     // colours
@@ -6592,15 +6608,7 @@ Setting* row_color(Row* it, ImVec4 def, bool alpha) {
     color_companion(it->color);
     return it->color;
 }
-Setting* row_keybind(Row* it, Keybind k) {
-    it->bind = make_setting(it->s->path + ".key", Kind::Key);
-    it->bind->cur.k = it->bind->def.k = k;
-    it->bind->owner = it;
-    it->bind->role = "key";
-    return it->bind;
-}
 Setting* row_color_setting(Row* it) { return it->color; }
-Setting* row_keybind_setting(Row* it) { return it->bind; }
 // Var::active(): in effect right now, i.e. what the menu shows as on and usable.
 bool active(Setting* s) {
     IM_ASSERT(s && "invalid ts::Var");
@@ -6608,12 +6616,11 @@ bool active(Setting* s) {
     if (!it) return s->kind == Kind::Bool ? *(bool*)s->ptr() : s->kind == Kind::Key ? key_active(s) : true;
     Group* g = it->group;
     if (g && g->header_ == s) return *(bool*)s->ptr();   // a group's header switch is never greyed out itself
-    if (it->s != s) return active(it->s);                // attached colour, key, hotkey: follow the row
+    if (it->s != s) return active(it->s);                // attached colour, hotkey: follow the row
     // greyed out (or hidden) rows are not in effect
     if (g && g->header_ && !*(bool*)g->header_->ptr()) return false;
     if (it->visible && !it->visible()) return false;
     if (it->enabled && !it->enabled()) return false;
-    if (it->bind && !key_active(it->bind)) return false;   // an attached key must hold
     switch (s->kind) {
     case Kind::Bool: return *(bool*)s->ptr();
     case Kind::Key: return key_active(s);
@@ -6814,7 +6821,7 @@ void value_binds_popup(Row& it) {
     if (!s || !s->vb) return;
     const float pw = 320_dp, pad = 10_dp, iw = pw - pad * 2.f;
     int n = (int)s->vbinds.size();
-    float est = 30_dp + std::max(n, 1) * 34_dp + 40_dp + 60_dp + (it.bind ? 41_dp : 0.f);
+    float est = 30_dp + std::max(n, 1) * 34_dp + 40_dp + 60_dp;
     if (!begin_popup_anim("##vbinds", c.vb_menu_at + ImVec2(2_dp, 2_dp), pw, pad, est)) return;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     vb_sync(s);
@@ -6835,53 +6842,13 @@ void value_binds_popup(Row& it) {
     // the key column is as wide as the widest chip, so the rows line up without a gap
     auto chip_w = [&](const Keybind& k, const void* id) {
         char kl[64];
-        if (c.capture_id == id) snprintf(kl, sizeof kl, "%s", ui_text("ui.press_key")); else key_label(k, kl, sizeof kl);
+        key_chip_text(k, id, kl, sizeof kl);
         return std::min(120_dp, std::round(std::max(64_dp, text_w(c.body, c.fs - 1_dp, kl) + 22_dp)));
     };
     float key_col = 64_dp;
-    if (it.bind) key_col = std::max(key_col, chip_w(*(Keybind*)it.bind->ptr(), it.bind));
     for (int i = 0; i < (int)binds.size(); i++) key_col = std::max(key_col, chip_w(binds[i].key, (const void*)((uintptr_t)s ^ (0x9E3779B1u * (uintptr_t)(i + 1)))));
 
-    // the key that switches the setting on (toggles with .keybind()): same row layout as value binds
-    if (it.bind) {
-        Keybind& ak = *(Keybind*)it.bind->ptr();
-        ImGui::PushID("##activation");
-        ImVec2 rp = ImGui::GetCursorScreenPos();
-        const float rh = 30_dp;
-        float cw = chip_w(ak, it.bind);
-        Keybind kb = ak;
-        key_chip_ex(kb, it.bind, ImVec2(rp.x + cw, rp.y + 2_dp), rh - 4_dp, false, nullptr);
-        if (!(kb == ak)) { kb.mode = ak.mode; ak = kb; it.bind->latch = false; fire_changed(it.bind); }
-        ImVec2 ap(rp.x + key_col + 8_dp, rp.y + 4_dp);
-        const float aw = 64_dp, ah = rh - 8_dp;
-        ImGui::SetCursorScreenPos(ap);
-        if (ImGui::InvisibleButton("##mode", ImVec2(aw, ah))) { ak.mode = (BindMode)(((int)ak.mode + 1) % 3); it.bind->latch = false; fire_changed(it.bind); }
-        bool mhov = ImGui::IsItemHovered();
-        float mh = anim(ImGui::GetID("mh"), mhov ? 1.f : 0.f, 18.f);
-        tip(mhov, &ak, ui_text("ui.vb_mode_hint"));
-        const char* mode = ak.mode == BindMode::Hold ? ui_text("ui.mode_hold") : ak.mode == BindMode::Toggle ? ui_text("ui.mode_toggle") : ui_text("ui.mode_always");
-        dl->AddRectFilled(ap, ap + ImVec2(aw, ah), col(mix(T().raised, T().hover, mh)), 6_dp);
-        text_in(dl, c.body, c.fs - 1.5_dp, Box::at(ap, ImVec2(aw, ah)), col(mix(T().muted, T().text, mh)), mode, AlignCenter);
-        Box vb = Box::at(ImVec2(ap.x + aw + 8_dp, rp.y), ImVec2(iw - (ap.x - rp.x + aw + 8_dp) - 28_dp, rh));
-        icon_in(dl, vb.take_left(12_dp, 6_dp), 12_dp, col(T().faint), TS_ICON_ARROW_RIGHT);
-        bool on = detail::key_active(it.bind) && ak.key != ImGuiKey_None;
-        text_in(dl, c.body, c.fs - 0.5_dp, vb, col(on ? T().accent_text : T().text), ui_text("ui.vb_activates"));
-        if (ak.key != ImGuiKey_None) {
-            ImVec2 xp(rp.x + iw - 24_dp, rp.y + (rh - 24_dp) * 0.5f);
-            ImGui::SetCursorScreenPos(xp);
-            if (ImGui::InvisibleButton("##clear", ImVec2(24_dp, 24_dp))) { ak.key = ImGuiKey_None; ak.mods = 0; fire_changed(it.bind); }
-            float xh = anim(ImGui::GetID("xh"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
-            if (xh > 0.f) dl->AddRectFilled(xp, xp + ImVec2(24_dp, 24_dp), col(with_alpha(T().danger, 0.14f), xh), 6_dp);
-            icon_centered(dl, xp + ImVec2(12_dp, 12_dp), 13_dp, col(mix(T().faint, T().danger, xh)), TS_ICON_X);
-        }
-        ImGui::SetCursorScreenPos(rp);
-        ImGui::Dummy(ImVec2(iw, rh));
-        ImGui::PopID();
-        ImVec2 sp = ImGui::GetCursorScreenPos();
-        dl->AddLine(ImVec2(sp.x, sp.y + 4_dp), ImVec2(sp.x + iw, sp.y + 4_dp), col(T().border));
-        ImGui::Dummy(ImVec2(iw, 9_dp));
-    }
-    if (binds.empty() && !it.bind) {
+    if (binds.empty()) {
         ImVec2 ep = ImGui::GetCursorScreenPos();
         text_in(dl, c.body, c.fs - 1_dp, Box::at(ep, ImVec2(iw, 28_dp)), col(T().faint), ui_text("ui.vb_none"), AlignCenter);
         ImGui::Dummy(ImVec2(iw, 28_dp));
@@ -6895,9 +6862,9 @@ void value_binds_popup(Row& it) {
         // [key chip] [action] [= value] [x]
         bool kch = false;
         Keybind kb = b.key;
-        // chips sit left-aligned in a 96dp column (the width key_chip_ex will use)
+        // chips sit left-aligned in the key column, never wider than chip_w() (longer text is shortened)
         float cw = chip_w(kb, cid);
-        key_chip_ex(kb, cid, ImVec2(rp.x + cw, rp.y + 2_dp), rh - 4_dp, false, nullptr);
+        key_chip_ex(kb, cid, ImVec2(rp.x + cw, rp.y + 2_dp), rh - 4_dp, false, nullptr, cw);
         if (!(kb == b.key)) { b.key = kb; b.key.mode = BindMode::Hold; kch = true; }
         if (kch) changed = true;
         // action pill: click to cycle
@@ -7131,6 +7098,8 @@ void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickne
 #include <cfloat>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
+#include <vector>
 
 namespace ts {
 
@@ -7211,11 +7180,42 @@ void text_on_baseline(ImDrawList* dl, ImFont* f, float size, float x, float base
 
 static bool debug_guides() { static const bool d = getenv("TESSERA_DEBUG_ICONS") != nullptr; return d; }
 
+// The longest start of `s` that fits in max_w with an ellipsis after it ("Ctrl+Shift+Al…"). Cuts
+// on UTF-8 character boundaries; returns s unchanged when it already fits.
+std::string fit_text(ImFont* f, float size, const char* s, float max_w) {
+    if (text_w(f, size, s) <= max_w + 0.5f) return s;
+    const char* dots = f->IsGlyphInFont((ImWchar)0x2026) ? "\xE2\x80\xA6" : "...";
+    float dw = text_w(f, size, dots);
+    std::vector<const char*> cuts;   // every character boundary after the first character
+    for (const char* p = s; *p;) {
+        unsigned int cp;
+        int n = ImTextCharFromUtf8(&cp, p, nullptr);
+        p += n > 0 ? n : 1;
+        cuts.push_back(p);
+    }
+    // binary search the last cut that fits, trailing spaces and separators dropped
+    int lo = 0, hi = (int)cuts.size() - 1, best = -1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (text_size(f, size, s, cuts[(size_t)mid]).x + dw <= max_w + 0.5f) { best = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    if (best < 0) return dots;
+    const char* e = cuts[(size_t)best];
+    while (e > s && (e[-1] == ' ' || e[-1] == '+')) e--;
+    return std::string(s, e) + dots;
+}
+
 void text_in(ImDrawList* dl, ImFont* f, float size, const Box& b, ImU32 c, const char* s, Align align) {
     float tw = text_w(f, size, s);
+    std::string fitted;
+    if (tw > b.w() + 0.5f && b.w() > 0.f) {   // too long for the box: shorten it with an ellipsis
+        fitted = fit_text(f, size, s, b.w());
+        s = fitted.c_str();
+        tw = text_w(f, size, s);
+    }
     float x = align == AlignLeft ? b.min.x : align == AlignCenter ? b.min.x + (b.w() - tw) * 0.5f : b.max.x - tw;
     float y = text_top_for(f, size, b.center().y);
-    bool clip = tw > b.w() + 0.5f;
+    bool clip = tw > b.w() + 0.5f;   // not even an ellipsis fits
     if (clip) { dl->PushClipRect(ImVec2(b.min.x, b.min.y - size), ImVec2(b.max.x, b.max.y + size), true); x = b.min.x; }
     add_text(dl, f, size, ImVec2(x, y), c, s);
     if (clip) dl->PopClipRect();
@@ -10118,12 +10118,10 @@ bool item_visible(Row& it) { return !it.visible || it.visible(); }
 
 static float badge_w(Row& it) { return it.badge.empty() ? 0.f : std::round(text_w(ctx().bold, ctx().fs - 4_dp, it.badge.c_str()) + 10_dp) + 6_dp; }
 static bool has_binds(Row& it) {
-    return (it.s && it.s->vb && !it.s->vbinds.empty()) || (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None);
+    return it.s && it.s->vb && !it.s->vbinds.empty();
 }
 static bool binds_lit(Row& it) {
-    if (it.s && it.s->overridden) return true;
-    if (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None && ((Keybind*)it.bind->ptr())->mode != BindMode::Always) return detail::key_active(it.bind);
-    return false;
+    return it.s && it.s->overridden;
 }
 
 // A built-in item's row: its label, tooltip and decorations.
@@ -10514,27 +10512,40 @@ int poll_capture(Keybind& kb, const void* id) {
     return 0;
 }
 
+// The text a key chip shows: the key, or while capturing "Press a key" / the held modifiers.
+void key_chip_text(const Keybind& kb, const void* id, char* buf, size_t n) {
+    if (ctx().capture_id != id) { key_label(kb, buf, n); return; }
+    int held = ImGui::GetIO().KeyMods & ImGuiMod_Mask_;
+    if (ctx().capture_mod != ImGuiKey_None || held) {
+        Keybind preview(ImGuiKey_None, BindMode::Hold, held);
+        char mods[48];
+        key_label(preview, mods, sizeof mods);   // "Ctrl+Shift+"
+        snprintf(buf, n, "%s...", preview.mods ? mods : "");
+    } else snprintf(buf, n, "%s", ui_text("ui.press_key"));
+}
+
 // Draws a key chip whose right edge is at rt.x; returns its width. Click to capture; with modes,
-// right-click picks hold / toggle / always.
-float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact, bool* changed) {
+// right-click picks hold / toggle / always. max_w > 0 caps the width: the mode goes first, then
+// the key text is shortened with an ellipsis (the full text is in the tooltip).
+float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact, bool* changed, float max_w) {
     Context& c = ctx();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     bool capturing = c.capture_id == id;
     char buf[64];
-    if (capturing) {
-        if (c.capture_mod != ImGuiKey_None || (ImGui::GetIO().KeyMods & ImGuiMod_Mask_)) {
-            Keybind preview(ImGuiKey_None, BindMode::Hold, ImGui::GetIO().KeyMods & ImGuiMod_Mask_);
-            char mods[48];
-            key_label(preview, mods, sizeof mods);   // "Ctrl+Shift+"
-            snprintf(buf, sizeof buf, "%s...", preview.mods ? mods : "");
-        } else snprintf(buf, sizeof buf, "%s", ui_text("ui.press_key"));
-    } else key_label(kb, buf, sizeof buf);
+    key_chip_text(kb, id, buf, sizeof buf);
     const char* mode = kb.mode == BindMode::Hold ? ui_text("ui.mode_hold") : kb.mode == BindMode::Toggle ? ui_text("ui.mode_toggle") : "";
     bool show_mode = !compact && !capturing && kb.key != ImGuiKey_None && *mode && changed;
     float fs = compact ? c.fs - 1.5_dp : c.fs - 1_dp;
     float tw = text_size(c.body, fs, buf).x;
     float mw = show_mode ? text_size(c.body, fs - 1_dp, mode).x + 8_dp : 0.f;
-    float w = std::round(std::max(compact ? 34_dp : 64_dp, tw + mw + (compact ? 14_dp : 22_dp)));
+    const float pad = compact ? 14_dp : 22_dp, min_w = compact ? 34_dp : 64_dp;
+    float w = std::round(std::max(min_w, tw + mw + pad));
+    bool squeezed = false;
+    if (max_w > 0.f && w > max_w) {
+        mw = 0.f; show_mode = false;
+        w = std::round(std::max(std::min(min_w, max_w), std::min(tw + pad, max_w)));
+        if (tw + pad > w) { tw = std::max(0.f, w - pad); squeezed = true; }
+    }
     ImVec2 pa(rt.x - w, rt.y);
     ImGui::SetCursorScreenPos(pa);
     ImGui::PushID(id);
@@ -10551,7 +10562,8 @@ float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact,
     Box content = Box::at(ImVec2(std::round(pa.x + (w - tw - mw) * 0.5f), pa.y), ImVec2(tw + mw, h));
     text_in(dl, c.body, fs, content.take_left(tw), col(tc, pulse), buf);
     if (show_mode) text_in(dl, c.body, fs - 1_dp, content, col(T().faint), mode, AlignRight);
-    tip(hov && !capturing, id, changed ? ui_text("ui.key_hint") : ui_text("ui.key_hint_short"));
+    if (squeezed && hov && !capturing) tip(true, id, buf);   // shortened: the tooltip shows it whole
+    else tip(hov && !capturing, id, changed ? ui_text("ui.key_hint") : ui_text("ui.key_hint_short"));
 
     if (changed && begin_popup_anim("##mode", ImVec2(pa.x + w - 150_dp, pa.y + h + 6_dp), 150_dp, 5_dp, 3 * 30_dp - 2_dp)) {
         const char* names[] = {ui_text("ui.mode_hold"), ui_text("ui.mode_toggle"), ui_text("ui.mode_always")};
@@ -10826,7 +10838,34 @@ void color_button(Row* it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 
 // ---------------------------------------------------------------------------------------------
 // Items
 // ---------------------------------------------------------------------------------------------
-float item_height(Row& it, float width) { return it.comp->height(width); }
+// How a row is carved at a width. Layout::Label rows with a label put the label beside the control
+// or, when the control's minimum leaves the label too little room, on a line of its own above it.
+RowCarve carve_row(Row& it, float w) {
+    component::Base& comp = *it.comp;
+    RowCarve k;
+    k.labelled = comp.layout() == component::Layout::Label && !it.label.empty();
+    k.control_h = comp.height(w);
+    k.h = k.control_h;
+    k.cw = w;
+    if (!k.labelled) return k;
+    float natural = std::max(comp.control_width(w), comp.min_control_width());
+    float need = std::round(it.need_cw * 1_dp);
+    k.measure = need <= natural + 0.5f;   // a measured need not applied yet: keep measuring
+    k.cw = std::min(w, std::max(natural, need));
+    // the label keeps its full width when it can, and at least about a third of the row
+    float label_w = text_w(ctx().body, ctx().fs, it.label.c_str()) + label_tail(it) + (it.color ? 30_dp : 0.f);
+    float want = std::min(label_w, std::max(72_dp, std::round(w * 0.36f)));
+    if (w - k.cw - 8_dp < want) {
+        k.stacked = true;
+        k.cw = w;
+        k.label_h = std::round(style::metrics().field * 0.75f);
+        k.control_h = comp.height(w);
+        k.h = k.label_h + k.control_h;
+    }
+    return k;
+}
+
+float item_height(Row& it, float width) { return carve_row(it, width).h; }
 
 // Switch or checkbox row. reserved: pixels kept free left of the switch for attachments the
 // caller drew first (a toggle's colour swatch).
@@ -11156,7 +11195,9 @@ bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w) {
         row_tip(r, hov);
     }
     bool changed = false;
-    float kw = key_chip_ex(*k, id, ImVec2(p.x + w, p.y + 3_dp), 26_dp, false, &changed);
+    // the chip grows with the key text but leaves the label room (it shortens the text past that)
+    float max_kw = labelled ? std::max(64_dp, std::round(w * 0.55f)) : w;
+    float kw = key_chip_ex(*k, id, ImVec2(p.x + w, p.y + 3_dp), 26_dp, false, &changed, max_kw);
     if (labelled) row_label(dl, r, p, K_FIELD, hov ? 1.f : 0.f, w - kw - 8_dp);
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, K_FIELD));
@@ -11225,18 +11266,24 @@ static void draw_component(Row& it, float w) {
     component::Base& comp = *it.comp;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float h = comp.height(w);
+    RowCarve k = carve_row(it, w);
+    float h = k.h;
     bool label_column = comp.layout() == component::Layout::Label;
-    bool labelled = label_column && !it.label.empty();
-    float cw = labelled ? std::min(w, comp.control_width(w)) : w;
+    bool labelled = k.labelled;
     Box row = Box::at(p, ImVec2(w, h));
-    Box control(ImVec2(p.x + w - cw, p.y), row.max);
-    Box label = labelled ? Box(p, ImVec2(std::max(p.x, control.min.x - 8_dp), p.y + h)) : Box(p, ImVec2(p.x, p.y + h));
+    Box control, label;
+    if (k.stacked) {   // label on its own line, the control spans the row under it
+        label = Box::at(p, ImVec2(w, k.label_h));
+        control = Box(ImVec2(p.x, p.y + k.label_h), row.max);
+    } else {
+        control = Box(ImVec2(p.x + w - k.cw, p.y), row.max);
+        label = labelled ? Box(p, ImVec2(std::max(p.x, control.min.x - 8_dp), p.y + h)) : Box(p, ImVec2(p.x, p.y + h));
+    }
     bool disabled = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
     bool row_hov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(row.min, row.max);
     if (labelled) {
         ImGui::SetCursorScreenPos(p);
-        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, label.w()), h));
+        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, label.w()), label.h()));
         tooltip_for(it, ImGui::IsItemHovered());
     } else if (label_column) tooltip_for(it, row_hov);   // the control's own tooltips (drawn after) win
     float hv = anim(ImGui::GetID("h"), row_hov ? 1.f : 0.f, 18.f);
@@ -11254,13 +11301,21 @@ static void draw_component(Row& it, float w) {
         color_button(&it, it.color, it.color_state, ImVec2(line.max.x - 24_dp, line.min.y + (line.h() - 18_dp) * 0.5f), ImVec2(24_dp, 18_dp), it.color_alpha);
         cx.attachments = 30_dp;
     }
-    if (labelled) label_text(dl, it, p, h, hv, label.w() - cx.attachments);
+    if (labelled) label_text(dl, it, p, label.h(), hv, label.w() - cx.attachments);
     ImGui::SetCursorScreenPos(control.min);
     ImGui::PushID("##control");
     ImGui::BeginGroup();
+    int vtx0 = dl->VtxBuffer.Size;
     bool changed = comp.draw_erased(cx, it.s ? it.s->ptr() : nullptr);
     ImGui::EndGroup();
     ImGui::PopID();
+    // a control that drew into the label column needs more room than it was given: it gets what it
+    // took from the next frame on (beside the label if that still fits, above it otherwise)
+    if (labelled && !k.stacked && k.measure) {
+        float left = ImGui::GetItemRectMin().x;
+        for (int i = vtx0; i < dl->VtxBuffer.Size; i++) left = std::min(left, dl->VtxBuffer[i].pos.x);
+        if (control.min.x - left > 4_dp) it.need_cw = std::max(it.need_cw, std::ceil((control.max.x - left + 2_dp) / 1_dp));
+    }
     if (changed && it.s) fire_changed(it.s);
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, h));
@@ -11268,7 +11323,7 @@ static void draw_component(Row& it, float w) {
 
 bool item_modified(Row& it) {
     auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
-    return mod(it.s) || mod(it.color) || mod(it.bind);
+    return mod(it.s) || mod(it.color);
 }
 
 static void item_context(Row& it, ImVec2 p, float w, float h) {
@@ -11294,7 +11349,7 @@ static void item_context(Row& it, ImVec2 p, float w, float h) {
     }
     const float rw = 200_dp;
     auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
-    bool modified = on_color ? mod(it.color) : mod(it.s) || mod(it.bind);
+    bool modified = on_color ? mod(it.color) : mod(it.s);
     if (menu_row("##reset", TS_ICON_ROTATE_CCW, ui_text("ui.reset_default"), nullptr, modified, rw)) {
         auto rs = [](Setting* s) {
             if (!s) return;
@@ -11303,7 +11358,7 @@ static void item_context(Row& it, ImVec2 p, float w, float h) {
             if (s->vb) { s->vb->reset(); fire_changed(s->vb); }
         };
         if (on_color) rs(it.color);
-        else { rs(it.s); rs(it.bind); }
+        else rs(it.s);
         popup_close_current();
     }
     std::string v = value_to_text(target->stored());
@@ -11320,7 +11375,7 @@ static void item_context(Row& it, ImVec2 p, float w, float h) {
     bool open_binds = false;
     if (can_bind) {
         char n[16];
-        int count = (int)it.s->vbinds.size() + (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None ? 1 : 0);
+        int count = (int)it.s->vbinds.size();
         snprintf(n, sizeof n, "%d", count);
         if (menu_row("##binds", TS_ICON_KEYBOARD, ui_text("ui.key_binds"), count ? n : nullptr, true, rw)) {
             popup_close_current();
@@ -13102,10 +13157,7 @@ std::vector<input::Bind> input::binds() {
         for (auto& sub : tab->subs_)
             for (auto& g : sub->groups_)
                 for (auto& it : g->items_) {
-                    if (it->bind && (it->s->kind != Kind::Bool || it->s->stored().b) && ((Keybind*)it->bind->ptr())->key != ImGuiKey_None) {
-                        key_label(*(Keybind*)it->bind->ptr(), kb, sizeof kb);
-                        out.push_back({it->bind->path, it->label, kb, detail::active(it->s)});
-                    } else if (it->s && it->s->kind == Kind::Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {
+                    if (it->s && it->s->kind == Kind::Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {
                         key_label(*(Keybind*)it->s->ptr(), kb, sizeof kb);
                         out.push_back({it->s->path, it->label, kb, detail::active(it->s)});
                     }
@@ -24553,8 +24605,7 @@ static void register_keybind_list(bool late) {
     }
 }
 
-// Anything for the keybind list to show: a key slot on a toggle, a keybind row (other than the
-// menu key) or a value bind.
+// Anything for the keybind list to show: a keybind row (other than the menu key) or a value bind.
 static bool app_has_binds() {
     Context& c = ctx();
     Setting* menu = c.menu_key.setting();
@@ -25093,7 +25144,7 @@ ImTextureID avatar() { return ctx().avatar; }
 // ---------------------------------------------------------------------------------------------
 static void group_settings(const detail::GroupState* g, std::vector<Setting*>& out) {
     auto add = [&](Setting* s) { if (s) { out.push_back(s); if (s->fx) out.push_back(s->fx); if (s->vb) out.push_back(s->vb); } };
-    for (auto& it : g->items_) { add(it->s); add(it->color); add(it->bind); }
+    for (auto& it : g->items_) { add(it->s); add(it->color); }
 }
 static void subtab_settings(const detail::SubtabState* sub, std::vector<Setting*>& out) { for (auto& g : sub->groups_) group_settings(g.get(), out); }
 static void tab_settings(const detail::TabState* tab, std::vector<Setting*>& out) { for (auto& sub : tab->subs_) subtab_settings(sub.get(), out); }
@@ -25299,6 +25350,7 @@ void group_menu(shell::Group& g);
 } // namespace ts
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 
@@ -25432,6 +25484,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
     }
     const float inner = w - pad * 2.f;
     if (!group_on) ImGui::BeginDisabled();
+    ImGui::PushClipRect(ImVec2(pos.x + 1_dp, pos.y), ImVec2(pos.x + w - 1_dp, FLT_MAX), true);   // rows stay inside the card
     for (const shell::RowView& it : card.items) {
         // rows shown and hidden by visible_if grow / shrink and fade instead of popping; the rows
         // below (and the card's height) follow, since y advances by the revealed height
@@ -25470,6 +25523,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
         it.draw(inner);
         y += h + 6_dp;
     }
+    ImGui::PopClipRect();
     if (!group_on) ImGui::EndDisabled();
     y += pad - 6_dp;
     float h = std::round(y - pos.y);

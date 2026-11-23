@@ -3,7 +3,7 @@
 A component is a kind of row in a group card. Tessera owns the row: the label column (search
 highlight, info icon, binds icon, badge, modified dot), the tooltip, greying (`enabled_if`, the
 group's header switch), the right-click menu (reset, copy, paste, value binds, the app's own
-`menu_item`s), attachments (`.color()`, `.keybind()`), undo, configs and search. The component
+`menu_item`s), attachments (`.color()`), undo, configs and search. The component
 supplies what differs: its height, how the row is carved, and the control.
 
 This file is the API. Where the class goes depends on where you are: in an app, your own files
@@ -57,6 +57,7 @@ private:
 | `float height(float width) const` | `style::metrics().field` | the row isn't a field row. Pixels, for a row `width` pixels wide; `metrics()` has `row` (30 dp, switches), `field` (32), `slider` (44), `button` (34) |
 | `Layout layout() const` | `Label` | `Label`: Tessera draws the label column and gives you `c.control`. `Full`: you get the whole row (`c.row`) and draw the label yourself (`draw_label()`, or a `ts::ui` control after `next_control_is_row(c)`) |
 | `float control_width(float width) const` | about half the row | a `Label`-layout control needs another width |
+| `float min_control_width() const` | 0 | the control can't shrink below a width without crowding (fixed-size parts, or it stretches to fill like segmented buttons). Narrower rows put the label on its own line above the control, which then spans the row. Controls that draw past the left of `c.control` are measured and widened anyway, but declaring it avoids the one-frame jump |
 | `void clamp(T&) const` | accept anything | the value has bounds. Values from configs, the clipboard and value binds go through it |
 | `std::string format(const T&) const` | Tessera's text | the binds editor should show the value as your control does |
 | `bool bindable() const` | bool, int, float | value binds ("hold Alt: 10") make sense for another type, or not for yours |

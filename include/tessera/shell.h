@@ -2,7 +2,7 @@
 // ts::shell: the menu itself - setup, the frame, tabs and groups, notifications.
 //   ts::shell::init();                                     // after ImGui::CreateContext()
 //   auto& g  = ts::shell::tab("Aimbot", TS_ICON_CROSSHAIR).subtab("General").group("Targeting");
-//   auto on  = g.toggle("enabled", "Enabled").keybind(ImGuiKey_F);
+//   auto on  = g.toggle("enabled", "Enabled");
 //   ImGui::NewFrame(); ts::shell::render(); ImGui::Render();
 #include "component.h"
 #include "i18n.h"
@@ -213,7 +213,7 @@ private:
 // ---------------------------------------------------------------------------------------------
 // When the built-in keybind list overlay is offered in Settings > Overlays.
 enum class KeybindListMode {
-    Auto,     // once the app has a bind: a toggle's .keybind(), a Group::keybind() or a value bind / .hotkey()
+    Auto,     // once the app has a bind: a Group::keybind() row or a value bind / .hotkey()
     Always,   // from the start, even with nothing bound
     Never,    // not at all
 };

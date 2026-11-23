@@ -21,12 +21,10 @@ bool item_visible(Row& it) { return !it.visible || it.visible(); }
 
 static float badge_w(Row& it) { return it.badge.empty() ? 0.f : std::round(text_w(ctx().bold, ctx().fs - 4_dp, it.badge.c_str()) + 10_dp) + 6_dp; }
 static bool has_binds(Row& it) {
-    return (it.s && it.s->vb && !it.s->vbinds.empty()) || (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None);
+    return it.s && it.s->vb && !it.s->vbinds.empty();
 }
 static bool binds_lit(Row& it) {
-    if (it.s && it.s->overridden) return true;
-    if (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None && ((Keybind*)it.bind->ptr())->mode != BindMode::Always) return detail::key_active(it.bind);
-    return false;
+    return it.s && it.s->overridden;
 }
 
 // A built-in item's row: its label, tooltip and decorations.
@@ -417,27 +415,40 @@ int poll_capture(Keybind& kb, const void* id) {
     return 0;
 }
 
+// The text a key chip shows: the key, or while capturing "Press a key" / the held modifiers.
+void key_chip_text(const Keybind& kb, const void* id, char* buf, size_t n) {
+    if (ctx().capture_id != id) { key_label(kb, buf, n); return; }
+    int held = ImGui::GetIO().KeyMods & ImGuiMod_Mask_;
+    if (ctx().capture_mod != ImGuiKey_None || held) {
+        Keybind preview(ImGuiKey_None, BindMode::Hold, held);
+        char mods[48];
+        key_label(preview, mods, sizeof mods);   // "Ctrl+Shift+"
+        snprintf(buf, n, "%s...", preview.mods ? mods : "");
+    } else snprintf(buf, n, "%s", ui_text("ui.press_key"));
+}
+
 // Draws a key chip whose right edge is at rt.x; returns its width. Click to capture; with modes,
-// right-click picks hold / toggle / always.
-float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact, bool* changed) {
+// right-click picks hold / toggle / always. max_w > 0 caps the width: the mode goes first, then
+// the key text is shortened with an ellipsis (the full text is in the tooltip).
+float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact, bool* changed, float max_w) {
     Context& c = ctx();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     bool capturing = c.capture_id == id;
     char buf[64];
-    if (capturing) {
-        if (c.capture_mod != ImGuiKey_None || (ImGui::GetIO().KeyMods & ImGuiMod_Mask_)) {
-            Keybind preview(ImGuiKey_None, BindMode::Hold, ImGui::GetIO().KeyMods & ImGuiMod_Mask_);
-            char mods[48];
-            key_label(preview, mods, sizeof mods);   // "Ctrl+Shift+"
-            snprintf(buf, sizeof buf, "%s...", preview.mods ? mods : "");
-        } else snprintf(buf, sizeof buf, "%s", ui_text("ui.press_key"));
-    } else key_label(kb, buf, sizeof buf);
+    key_chip_text(kb, id, buf, sizeof buf);
     const char* mode = kb.mode == BindMode::Hold ? ui_text("ui.mode_hold") : kb.mode == BindMode::Toggle ? ui_text("ui.mode_toggle") : "";
     bool show_mode = !compact && !capturing && kb.key != ImGuiKey_None && *mode && changed;
     float fs = compact ? c.fs - 1.5_dp : c.fs - 1_dp;
     float tw = text_size(c.body, fs, buf).x;
     float mw = show_mode ? text_size(c.body, fs - 1_dp, mode).x + 8_dp : 0.f;
-    float w = std::round(std::max(compact ? 34_dp : 64_dp, tw + mw + (compact ? 14_dp : 22_dp)));
+    const float pad = compact ? 14_dp : 22_dp, min_w = compact ? 34_dp : 64_dp;
+    float w = std::round(std::max(min_w, tw + mw + pad));
+    bool squeezed = false;
+    if (max_w > 0.f && w > max_w) {
+        mw = 0.f; show_mode = false;
+        w = std::round(std::max(std::min(min_w, max_w), std::min(tw + pad, max_w)));
+        if (tw + pad > w) { tw = std::max(0.f, w - pad); squeezed = true; }
+    }
     ImVec2 pa(rt.x - w, rt.y);
     ImGui::SetCursorScreenPos(pa);
     ImGui::PushID(id);
@@ -454,7 +465,8 @@ float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact,
     Box content = Box::at(ImVec2(std::round(pa.x + (w - tw - mw) * 0.5f), pa.y), ImVec2(tw + mw, h));
     text_in(dl, c.body, fs, content.take_left(tw), col(tc, pulse), buf);
     if (show_mode) text_in(dl, c.body, fs - 1_dp, content, col(T().faint), mode, AlignRight);
-    tip(hov && !capturing, id, changed ? ui_text("ui.key_hint") : ui_text("ui.key_hint_short"));
+    if (squeezed && hov && !capturing) tip(true, id, buf);   // shortened: the tooltip shows it whole
+    else tip(hov && !capturing, id, changed ? ui_text("ui.key_hint") : ui_text("ui.key_hint_short"));
 
     if (changed && begin_popup_anim("##mode", ImVec2(pa.x + w - 150_dp, pa.y + h + 6_dp), 150_dp, 5_dp, 3 * 30_dp - 2_dp)) {
         const char* names[] = {ui_text("ui.mode_hold"), ui_text("ui.mode_toggle"), ui_text("ui.mode_always")};
@@ -729,7 +741,34 @@ void color_button(Row* it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 
 // ---------------------------------------------------------------------------------------------
 // Items
 // ---------------------------------------------------------------------------------------------
-float item_height(Row& it, float width) { return it.comp->height(width); }
+// How a row is carved at a width. Layout::Label rows with a label put the label beside the control
+// or, when the control's minimum leaves the label too little room, on a line of its own above it.
+RowCarve carve_row(Row& it, float w) {
+    component::Base& comp = *it.comp;
+    RowCarve k;
+    k.labelled = comp.layout() == component::Layout::Label && !it.label.empty();
+    k.control_h = comp.height(w);
+    k.h = k.control_h;
+    k.cw = w;
+    if (!k.labelled) return k;
+    float natural = std::max(comp.control_width(w), comp.min_control_width());
+    float need = std::round(it.need_cw * 1_dp);
+    k.measure = need <= natural + 0.5f;   // a measured need not applied yet: keep measuring
+    k.cw = std::min(w, std::max(natural, need));
+    // the label keeps its full width when it can, and at least about a third of the row
+    float label_w = text_w(ctx().body, ctx().fs, it.label.c_str()) + label_tail(it) + (it.color ? 30_dp : 0.f);
+    float want = std::min(label_w, std::max(72_dp, std::round(w * 0.36f)));
+    if (w - k.cw - 8_dp < want) {
+        k.stacked = true;
+        k.cw = w;
+        k.label_h = std::round(style::metrics().field * 0.75f);
+        k.control_h = comp.height(w);
+        k.h = k.label_h + k.control_h;
+    }
+    return k;
+}
+
+float item_height(Row& it, float width) { return carve_row(it, width).h; }
 
 // Switch or checkbox row. reserved: pixels kept free left of the switch for attachments the
 // caller drew first (a toggle's colour swatch).
@@ -1059,7 +1098,9 @@ bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w) {
         row_tip(r, hov);
     }
     bool changed = false;
-    float kw = key_chip_ex(*k, id, ImVec2(p.x + w, p.y + 3_dp), 26_dp, false, &changed);
+    // the chip grows with the key text but leaves the label room (it shortens the text past that)
+    float max_kw = labelled ? std::max(64_dp, std::round(w * 0.55f)) : w;
+    float kw = key_chip_ex(*k, id, ImVec2(p.x + w, p.y + 3_dp), 26_dp, false, &changed, max_kw);
     if (labelled) row_label(dl, r, p, K_FIELD, hov ? 1.f : 0.f, w - kw - 8_dp);
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, K_FIELD));
@@ -1128,18 +1169,24 @@ static void draw_component(Row& it, float w) {
     component::Base& comp = *it.comp;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float h = comp.height(w);
+    RowCarve k = carve_row(it, w);
+    float h = k.h;
     bool label_column = comp.layout() == component::Layout::Label;
-    bool labelled = label_column && !it.label.empty();
-    float cw = labelled ? std::min(w, comp.control_width(w)) : w;
+    bool labelled = k.labelled;
     Box row = Box::at(p, ImVec2(w, h));
-    Box control(ImVec2(p.x + w - cw, p.y), row.max);
-    Box label = labelled ? Box(p, ImVec2(std::max(p.x, control.min.x - 8_dp), p.y + h)) : Box(p, ImVec2(p.x, p.y + h));
+    Box control, label;
+    if (k.stacked) {   // label on its own line, the control spans the row under it
+        label = Box::at(p, ImVec2(w, k.label_h));
+        control = Box(ImVec2(p.x, p.y + k.label_h), row.max);
+    } else {
+        control = Box(ImVec2(p.x + w - k.cw, p.y), row.max);
+        label = labelled ? Box(p, ImVec2(std::max(p.x, control.min.x - 8_dp), p.y + h)) : Box(p, ImVec2(p.x, p.y + h));
+    }
     bool disabled = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
     bool row_hov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(row.min, row.max);
     if (labelled) {
         ImGui::SetCursorScreenPos(p);
-        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, label.w()), h));
+        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, label.w()), label.h()));
         tooltip_for(it, ImGui::IsItemHovered());
     } else if (label_column) tooltip_for(it, row_hov);   // the control's own tooltips (drawn after) win
     float hv = anim(ImGui::GetID("h"), row_hov ? 1.f : 0.f, 18.f);
@@ -1157,13 +1204,21 @@ static void draw_component(Row& it, float w) {
         color_button(&it, it.color, it.color_state, ImVec2(line.max.x - 24_dp, line.min.y + (line.h() - 18_dp) * 0.5f), ImVec2(24_dp, 18_dp), it.color_alpha);
         cx.attachments = 30_dp;
     }
-    if (labelled) label_text(dl, it, p, h, hv, label.w() - cx.attachments);
+    if (labelled) label_text(dl, it, p, label.h(), hv, label.w() - cx.attachments);
     ImGui::SetCursorScreenPos(control.min);
     ImGui::PushID("##control");
     ImGui::BeginGroup();
+    int vtx0 = dl->VtxBuffer.Size;
     bool changed = comp.draw_erased(cx, it.s ? it.s->ptr() : nullptr);
     ImGui::EndGroup();
     ImGui::PopID();
+    // a control that drew into the label column needs more room than it was given: it gets what it
+    // took from the next frame on (beside the label if that still fits, above it otherwise)
+    if (labelled && !k.stacked && k.measure) {
+        float left = ImGui::GetItemRectMin().x;
+        for (int i = vtx0; i < dl->VtxBuffer.Size; i++) left = std::min(left, dl->VtxBuffer[i].pos.x);
+        if (control.min.x - left > 4_dp) it.need_cw = std::max(it.need_cw, std::ceil((control.max.x - left + 2_dp) / 1_dp));
+    }
     if (changed && it.s) fire_changed(it.s);
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, h));
@@ -1171,7 +1226,7 @@ static void draw_component(Row& it, float w) {
 
 bool item_modified(Row& it) {
     auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
-    return mod(it.s) || mod(it.color) || mod(it.bind);
+    return mod(it.s) || mod(it.color);
 }
 
 static void item_context(Row& it, ImVec2 p, float w, float h) {
@@ -1197,7 +1252,7 @@ static void item_context(Row& it, ImVec2 p, float w, float h) {
     }
     const float rw = 200_dp;
     auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
-    bool modified = on_color ? mod(it.color) : mod(it.s) || mod(it.bind);
+    bool modified = on_color ? mod(it.color) : mod(it.s);
     if (menu_row("##reset", TS_ICON_ROTATE_CCW, ui_text("ui.reset_default"), nullptr, modified, rw)) {
         auto rs = [](Setting* s) {
             if (!s) return;
@@ -1206,7 +1261,7 @@ static void item_context(Row& it, ImVec2 p, float w, float h) {
             if (s->vb) { s->vb->reset(); fire_changed(s->vb); }
         };
         if (on_color) rs(it.color);
-        else { rs(it.s); rs(it.bind); }
+        else rs(it.s);
         popup_close_current();
     }
     std::string v = value_to_text(target->stored());
@@ -1223,7 +1278,7 @@ static void item_context(Row& it, ImVec2 p, float w, float h) {
     bool open_binds = false;
     if (can_bind) {
         char n[16];
-        int count = (int)it.s->vbinds.size() + (it.bind && ((Keybind*)it.bind->ptr())->key != ImGuiKey_None ? 1 : 0);
+        int count = (int)it.s->vbinds.size();
         snprintf(n, sizeof n, "%d", count);
         if (menu_row("##binds", TS_ICON_KEYBOARD, ui_text("ui.key_binds"), count ? n : nullptr, true, rw)) {
             popup_close_current();

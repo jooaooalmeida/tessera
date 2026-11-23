@@ -6,6 +6,8 @@
 #include <cfloat>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
+#include <vector>
 
 namespace ts {
 
@@ -86,11 +88,42 @@ void text_on_baseline(ImDrawList* dl, ImFont* f, float size, float x, float base
 
 static bool debug_guides() { static const bool d = getenv("TESSERA_DEBUG_ICONS") != nullptr; return d; }
 
+// The longest start of `s` that fits in max_w with an ellipsis after it ("Ctrl+Shift+Al…"). Cuts
+// on UTF-8 character boundaries; returns s unchanged when it already fits.
+std::string fit_text(ImFont* f, float size, const char* s, float max_w) {
+    if (text_w(f, size, s) <= max_w + 0.5f) return s;
+    const char* dots = f->IsGlyphInFont((ImWchar)0x2026) ? "\xE2\x80\xA6" : "...";
+    float dw = text_w(f, size, dots);
+    std::vector<const char*> cuts;   // every character boundary after the first character
+    for (const char* p = s; *p;) {
+        unsigned int cp;
+        int n = ImTextCharFromUtf8(&cp, p, nullptr);
+        p += n > 0 ? n : 1;
+        cuts.push_back(p);
+    }
+    // binary search the last cut that fits, trailing spaces and separators dropped
+    int lo = 0, hi = (int)cuts.size() - 1, best = -1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (text_size(f, size, s, cuts[(size_t)mid]).x + dw <= max_w + 0.5f) { best = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    if (best < 0) return dots;
+    const char* e = cuts[(size_t)best];
+    while (e > s && (e[-1] == ' ' || e[-1] == '+')) e--;
+    return std::string(s, e) + dots;
+}
+
 void text_in(ImDrawList* dl, ImFont* f, float size, const Box& b, ImU32 c, const char* s, Align align) {
     float tw = text_w(f, size, s);
+    std::string fitted;
+    if (tw > b.w() + 0.5f && b.w() > 0.f) {   // too long for the box: shorten it with an ellipsis
+        fitted = fit_text(f, size, s, b.w());
+        s = fitted.c_str();
+        tw = text_w(f, size, s);
+    }
     float x = align == AlignLeft ? b.min.x : align == AlignCenter ? b.min.x + (b.w() - tw) * 0.5f : b.max.x - tw;
     float y = text_top_for(f, size, b.center().y);
-    bool clip = tw > b.w() + 0.5f;
+    bool clip = tw > b.w() + 0.5f;   // not even an ellipsis fits
     if (clip) { dl->PushClipRect(ImVec2(b.min.x, b.min.y - size), ImVec2(b.max.x, b.max.y + size), true); x = b.min.x; }
     add_text(dl, f, size, ImVec2(x, y), c, s);
     if (clip) dl->PopClipRect();

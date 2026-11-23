@@ -6,7 +6,7 @@
 //   ts::shell::init();                                    // after ImGui::CreateContext()
 //   auto& aim = ts::shell::tab("Aimbot", TS_ICON_CROSSHAIR);
 //   auto& g   = aim.subtab("General").group("Targeting");
-//   auto on   = g.toggle("enabled", "Enabled").keybind(ImGuiKey_F);
+//   auto on   = g.toggle("enabled", "Enabled");
 //   auto fov  = g.slider("fov", "Field of view", 1.f, 180.f, 90.f, "%.0f deg");
 //   ...
 //   ImGui::NewFrame(); ts::shell::render(); ImGui::Render();

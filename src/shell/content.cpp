@@ -2,6 +2,7 @@
 #include "shell_ui.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 
@@ -135,6 +136,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
     }
     const float inner = w - pad * 2.f;
     if (!group_on) ImGui::BeginDisabled();
+    ImGui::PushClipRect(ImVec2(pos.x + 1_dp, pos.y), ImVec2(pos.x + w - 1_dp, FLT_MAX), true);   // rows stay inside the card
     for (const shell::RowView& it : card.items) {
         // rows shown and hidden by visible_if grow / shrink and fade instead of popping; the rows
         // below (and the card's height) follow, since y advances by the revealed height
@@ -173,6 +175,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
         it.draw(inner);
         y += h + 6_dp;
     }
+    ImGui::PopClipRect();
     if (!group_on) ImGui::EndDisabled();
     y += pad - 6_dp;
     float h = std::round(y - pos.y);

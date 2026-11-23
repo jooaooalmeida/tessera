@@ -141,21 +141,13 @@ void component_test(const ts::shell::Options& base) {
     CHECK(rating.value() == 3);
     frame(30);
 
-    // attachments work on any row: a colour and a key attached to a slider
+    // attachments work on any row: a colour attached to a slider
     {
-        auto gain = g.slider("gain", "Gain", 0.f, 10.f, 5.f).color(ImVec4(1, 0, 0, 1)).keybind(ImGuiKey_G);
+        auto gain = g.slider("gain", "Gain", 0.f, 10.f, 5.f).color(ImVec4(1, 0, 0, 1));
         frame(10);
         ts::Var<ImVec4> tint = gain.color_var();
         CHECK(tint.valid() && ts::settings::get<ImVec4>("library.gain.color").setting() == tint.setting());
-        CHECK(gain.keybind_var().valid() && ts::settings::get<ts::Keybind>("library.gain.key").setting() == gain.keybind_var().setting());
-        // the attached key gates active(), for the slider and its colour alike
-        CHECK(!gain.active() && !tint.active());
-        io.AddKeyEvent(ImGuiKey_G, true);
-        frame(2);
-        CHECK(gain.active() && tint.active());
-        io.AddKeyEvent(ImGuiKey_G, false);
-        frame(2);
-        CHECK(!gain.active());
+        CHECK(gain.active() && tint.active());   // the colour follows its row
         // saved and loaded with configs
         tint.set(ImVec4(0, 0, 1, 1));
         frame(2);
@@ -165,6 +157,35 @@ void component_test(const ts::shell::Options& base) {
         frame(2);
         CHECK(ts::config::load("tinted") && tint.value().z == 1.f && tint.value().y == 0.f);
         frame(30);
+    }
+
+    // narrow rows: a control that needs more room than the row has puts its label above it, and a
+    // control that draws into the label column gets the room it took, once (no creeping)
+    {
+        auto& rg = ts::shell::tab("Library").group("Layout");
+        ts::Box wide_label, wide_control, spill_control;
+        float spill_row_h = 0.f, first_w = -1.f;
+        rg.control<int>("wide", "Wide control", 0, [&](ts::component::Ctx& c, int&) {
+            wide_label = c.label; wide_control = c.control;
+            return false;
+        }, {.min_width = 5000});
+        rg.control<int>("spill", "Spills", 0, [&](ts::component::Ctx& c, int&) {
+            spill_control = c.control;
+            spill_row_h = c.row.h();
+            if (first_w < 0.f) first_w = c.control.w();
+            // a fixed 40 design px strip right-aligned, wider than the column it is given at first
+            float need = ts::style::dp(40.f);
+            c.dl->AddRectFilled(ImVec2(c.control.max.x - std::max(need, c.control.w()) - ts::style::dp(20.f), c.control.min.y), c.control.max, IM_COL32_WHITE);
+            return false;
+        });
+        frame(5);
+        CHECK(!wide_label.empty() && wide_label.max.y <= wide_control.min.y + 0.5f);   // stacked: label line, control under it
+        CHECK(near(wide_control.min.x, wide_label.min.x) && near(wide_control.max.x, wide_label.max.x));   // the control spans the row
+        float grown_w = spill_control.w();
+        CHECK(grown_w >= first_w + ts::style::dp(20.f) - 1.f);   // given what it took
+        frame(30);
+        CHECK(near(spill_control.w(), grown_w));                  // and no more
+        CHECK(near(spill_row_h, ts::style::metrics().field));      // still beside its label
     }
 
     // search matches the component's own words, and skips display-only rows

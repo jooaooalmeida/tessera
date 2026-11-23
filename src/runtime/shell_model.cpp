@@ -103,7 +103,7 @@ ImTextureID avatar() { return ctx().avatar; }
 // ---------------------------------------------------------------------------------------------
 static void group_settings(const detail::GroupState* g, std::vector<Setting*>& out) {
     auto add = [&](Setting* s) { if (s) { out.push_back(s); if (s->fx) out.push_back(s->fx); if (s->vb) out.push_back(s->vb); } };
-    for (auto& it : g->items_) { add(it->s); add(it->color); add(it->bind); }
+    for (auto& it : g->items_) { add(it->s); add(it->color); }
 }
 static void subtab_settings(const detail::SubtabState* sub, std::vector<Setting*>& out) { for (auto& g : sub->groups_) group_settings(g.get(), out); }
 static void tab_settings(const detail::TabState* tab, std::vector<Setting*>& out) { for (auto& sub : tab->subs_) subtab_settings(sub.get(), out); }

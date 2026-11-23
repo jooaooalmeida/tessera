@@ -95,9 +95,7 @@ void row_visible(Row* it, std::function<bool()> fn);
 void row_enabled(Row* it, std::function<bool()> fn, std::string_view reason);
 void row_on_change(Row* it, std::function<void()> fn);
 Setting* row_color(Row* it, ImVec4 def, bool alpha);
-Setting* row_keybind(Row* it, Keybind k);
 Setting* row_color_setting(Row* it);
-Setting* row_keybind_setting(Row* it);
 void row_hotkey(Row* it, Keybind k, const void* value);
 bool active(Setting* s);
 bool key_active(Setting* s);
@@ -123,9 +121,9 @@ public:
 
     // Whether the setting is in effect right now, i.e. the menu shows it as on and usable:
     //  - not greyed out: its group's header switch is on and its enabled_if() / visible_if() hold
-    //  - toggles and checkboxes: also on and, if a key is bound, its condition holds
+    //  - toggles and checkboxes: also on
     //  - keybinds: also the key condition holds (held / toggled on / always)
-    //  - a toggle's attached colour or key: the same as the toggle
+    //  - a row's attached colour: the same as the row
     // Use it to decide whether a feature runs; value() is the stored value, whatever the state.
     bool active() const { return detail::active(s_); }
     // Keybinds: the key went down this frame.
@@ -178,11 +176,7 @@ public:
     // Attach a colour swatch to the row (stored as "<path>.color"). It sits where the row's
     // component puts attachments (before a switch, at the end of a label) and follows active().
     Ref& color(ImVec4 def = ImVec4(0.063f, 0.725f, 0.506f, 1.f), bool alpha = true) { detail::row_color(row_, def, alpha); return *this; }
-    // Attach a keybind to the row (stored as "<path>.key"). active() then also checks the key; it's
-    // edited from the row's right-click menu (Key binds) and listed in the keybind list overlay.
-    Ref& keybind(ImGuiKeyChord key = ImGuiKey_None, BindMode mode = BindMode::Hold) { detail::row_keybind(row_, Keybind(key, mode)); return *this; }
     Var<ImVec4> color_var() const { return Var<ImVec4>(detail::row_color_setting(row_)); }
-    Var<Keybind> keybind_var() const { return Var<Keybind>(detail::row_keybind_setting(row_)); }
 
     // The row that shows this setting (opaque; Tessera's own tests look inside).
     detail::Row* row() const { return row_; }

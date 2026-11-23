@@ -85,6 +85,13 @@ public:
     // Width of the control column in pixels, for a row `width` pixels wide (Layout::Label with a
     // label only). Default: what the built-in combos and inputs use, about half the row.
     virtual float control_width(float width) const;
+    // The narrowest the control can be drawn without crowding or overlapping, in pixels (Layout::Label
+    // with a label only). The control column never gets less; when that leaves the label too little
+    // room, Tessera puts the label on a line of its own above the control, which then spans the row.
+    // Default: 0 (no minimum). A control that draws past the left edge of its box is measured and
+    // given the room it took on the next frame, so this mostly matters for controls that stretch
+    // to fill whatever width they get (segmented buttons, a row of chips).
+    virtual float min_control_width() const { return 0.f; }
     // Extra words the menu's search matches besides the label and tooltip (option names). Default: none.
     virtual std::string search_text() const { return {}; }
     // For int values that pick one of n options: n, so value binds can step to the next option.
@@ -178,8 +185,8 @@ public:
 // g.add<component::Toggle>("aim", "Aim", false).
 // ---------------------------------------------------------------------------------------------
 
-// A switch row (Group::toggle). Clicking anywhere on the row flips it; a colour swatch and a key
-// slot attached with Ref::color() / Ref::keybind() sit before the switch.
+// A switch row (Group::toggle). Clicking anywhere on the row flips it; a colour swatch attached
+// with Ref::color() sits before the switch.
 class Toggle : public Component<bool> {
 public:
     float height(float width) const override;   // style::metrics().row
@@ -471,6 +478,7 @@ template <class T> using Fn = std::function<bool(Ctx&, T& value)>;
 struct Opts {
     float height = 32.f;        // design px: the row's height (a field row; switches are 30, sliders 44)
     float control_width = 0.f;  // design px; 0: the width the built-in combos and inputs use
+    float min_width = 0.f;      // design px: the narrowest the control can be (Base::min_control_width); 0: none
     bool full_width = false;    // no label column: the control spans the row
 };
 
@@ -486,6 +494,7 @@ public:
     float control_width(float width) const override {
         return opts_.control_width > 0.f ? std::min(width, std::round(style::dp(opts_.control_width))) : Base::control_width(width);
     }
+    float min_control_width() const override { return std::round(style::dp(opts_.min_width)); }
     bool draw(Ctx& c, T& value) override { return fn_ && fn_(c, value); }
 
 private:
@@ -504,6 +513,7 @@ public:
     float control_width(float width) const override {
         return opts_.control_width > 0.f ? std::min(width, std::round(style::dp(opts_.control_width))) : Base::control_width(width);
     }
+    float min_control_width() const override { return std::round(style::dp(opts_.min_width)); }
     void draw(Ctx& c) override { if (fn_) fn_(c); }
 
 private:

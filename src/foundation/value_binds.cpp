@@ -176,7 +176,7 @@ void value_binds_popup(Row& it) {
     if (!s || !s->vb) return;
     const float pw = 320_dp, pad = 10_dp, iw = pw - pad * 2.f;
     int n = (int)s->vbinds.size();
-    float est = 30_dp + std::max(n, 1) * 34_dp + 40_dp + 60_dp + (it.bind ? 41_dp : 0.f);
+    float est = 30_dp + std::max(n, 1) * 34_dp + 40_dp + 60_dp;
     if (!begin_popup_anim("##vbinds", c.vb_menu_at + ImVec2(2_dp, 2_dp), pw, pad, est)) return;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     vb_sync(s);
@@ -197,53 +197,13 @@ void value_binds_popup(Row& it) {
     // the key column is as wide as the widest chip, so the rows line up without a gap
     auto chip_w = [&](const Keybind& k, const void* id) {
         char kl[64];
-        if (c.capture_id == id) snprintf(kl, sizeof kl, "%s", ui_text("ui.press_key")); else key_label(k, kl, sizeof kl);
+        key_chip_text(k, id, kl, sizeof kl);
         return std::min(120_dp, std::round(std::max(64_dp, text_w(c.body, c.fs - 1_dp, kl) + 22_dp)));
     };
     float key_col = 64_dp;
-    if (it.bind) key_col = std::max(key_col, chip_w(*(Keybind*)it.bind->ptr(), it.bind));
     for (int i = 0; i < (int)binds.size(); i++) key_col = std::max(key_col, chip_w(binds[i].key, (const void*)((uintptr_t)s ^ (0x9E3779B1u * (uintptr_t)(i + 1)))));
 
-    // the key that switches the setting on (toggles with .keybind()): same row layout as value binds
-    if (it.bind) {
-        Keybind& ak = *(Keybind*)it.bind->ptr();
-        ImGui::PushID("##activation");
-        ImVec2 rp = ImGui::GetCursorScreenPos();
-        const float rh = 30_dp;
-        float cw = chip_w(ak, it.bind);
-        Keybind kb = ak;
-        key_chip_ex(kb, it.bind, ImVec2(rp.x + cw, rp.y + 2_dp), rh - 4_dp, false, nullptr);
-        if (!(kb == ak)) { kb.mode = ak.mode; ak = kb; it.bind->latch = false; fire_changed(it.bind); }
-        ImVec2 ap(rp.x + key_col + 8_dp, rp.y + 4_dp);
-        const float aw = 64_dp, ah = rh - 8_dp;
-        ImGui::SetCursorScreenPos(ap);
-        if (ImGui::InvisibleButton("##mode", ImVec2(aw, ah))) { ak.mode = (BindMode)(((int)ak.mode + 1) % 3); it.bind->latch = false; fire_changed(it.bind); }
-        bool mhov = ImGui::IsItemHovered();
-        float mh = anim(ImGui::GetID("mh"), mhov ? 1.f : 0.f, 18.f);
-        tip(mhov, &ak, ui_text("ui.vb_mode_hint"));
-        const char* mode = ak.mode == BindMode::Hold ? ui_text("ui.mode_hold") : ak.mode == BindMode::Toggle ? ui_text("ui.mode_toggle") : ui_text("ui.mode_always");
-        dl->AddRectFilled(ap, ap + ImVec2(aw, ah), col(mix(T().raised, T().hover, mh)), 6_dp);
-        text_in(dl, c.body, c.fs - 1.5_dp, Box::at(ap, ImVec2(aw, ah)), col(mix(T().muted, T().text, mh)), mode, AlignCenter);
-        Box vb = Box::at(ImVec2(ap.x + aw + 8_dp, rp.y), ImVec2(iw - (ap.x - rp.x + aw + 8_dp) - 28_dp, rh));
-        icon_in(dl, vb.take_left(12_dp, 6_dp), 12_dp, col(T().faint), TS_ICON_ARROW_RIGHT);
-        bool on = detail::key_active(it.bind) && ak.key != ImGuiKey_None;
-        text_in(dl, c.body, c.fs - 0.5_dp, vb, col(on ? T().accent_text : T().text), ui_text("ui.vb_activates"));
-        if (ak.key != ImGuiKey_None) {
-            ImVec2 xp(rp.x + iw - 24_dp, rp.y + (rh - 24_dp) * 0.5f);
-            ImGui::SetCursorScreenPos(xp);
-            if (ImGui::InvisibleButton("##clear", ImVec2(24_dp, 24_dp))) { ak.key = ImGuiKey_None; ak.mods = 0; fire_changed(it.bind); }
-            float xh = anim(ImGui::GetID("xh"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
-            if (xh > 0.f) dl->AddRectFilled(xp, xp + ImVec2(24_dp, 24_dp), col(with_alpha(T().danger, 0.14f), xh), 6_dp);
-            icon_centered(dl, xp + ImVec2(12_dp, 12_dp), 13_dp, col(mix(T().faint, T().danger, xh)), TS_ICON_X);
-        }
-        ImGui::SetCursorScreenPos(rp);
-        ImGui::Dummy(ImVec2(iw, rh));
-        ImGui::PopID();
-        ImVec2 sp = ImGui::GetCursorScreenPos();
-        dl->AddLine(ImVec2(sp.x, sp.y + 4_dp), ImVec2(sp.x + iw, sp.y + 4_dp), col(T().border));
-        ImGui::Dummy(ImVec2(iw, 9_dp));
-    }
-    if (binds.empty() && !it.bind) {
+    if (binds.empty()) {
         ImVec2 ep = ImGui::GetCursorScreenPos();
         text_in(dl, c.body, c.fs - 1_dp, Box::at(ep, ImVec2(iw, 28_dp)), col(T().faint), ui_text("ui.vb_none"), AlignCenter);
         ImGui::Dummy(ImVec2(iw, 28_dp));
@@ -257,9 +217,9 @@ void value_binds_popup(Row& it) {
         // [key chip] [action] [= value] [x]
         bool kch = false;
         Keybind kb = b.key;
-        // chips sit left-aligned in a 96dp column (the width key_chip_ex will use)
+        // chips sit left-aligned in the key column, never wider than chip_w() (longer text is shortened)
         float cw = chip_w(kb, cid);
-        key_chip_ex(kb, cid, ImVec2(rp.x + cw, rp.y + 2_dp), rh - 4_dp, false, nullptr);
+        key_chip_ex(kb, cid, ImVec2(rp.x + cw, rp.y + 2_dp), rh - 4_dp, false, nullptr, cw);
         if (!(kb == b.key)) { b.key = kb; b.key.mode = BindMode::Hold; kch = true; }
         if (kch) changed = true;
         // action pill: click to cycle

@@ -475,15 +475,7 @@ Setting* row_color(Row* it, ImVec4 def, bool alpha) {
     color_companion(it->color);
     return it->color;
 }
-Setting* row_keybind(Row* it, Keybind k) {
-    it->bind = make_setting(it->s->path + ".key", Kind::Key);
-    it->bind->cur.k = it->bind->def.k = k;
-    it->bind->owner = it;
-    it->bind->role = "key";
-    return it->bind;
-}
 Setting* row_color_setting(Row* it) { return it->color; }
-Setting* row_keybind_setting(Row* it) { return it->bind; }
 // Var::active(): in effect right now, i.e. what the menu shows as on and usable.
 bool active(Setting* s) {
     IM_ASSERT(s && "invalid ts::Var");
@@ -491,12 +483,11 @@ bool active(Setting* s) {
     if (!it) return s->kind == Kind::Bool ? *(bool*)s->ptr() : s->kind == Kind::Key ? key_active(s) : true;
     Group* g = it->group;
     if (g && g->header_ == s) return *(bool*)s->ptr();   // a group's header switch is never greyed out itself
-    if (it->s != s) return active(it->s);                // attached colour, key, hotkey: follow the row
+    if (it->s != s) return active(it->s);                // attached colour, hotkey: follow the row
     // greyed out (or hidden) rows are not in effect
     if (g && g->header_ && !*(bool*)g->header_->ptr()) return false;
     if (it->visible && !it->visible()) return false;
     if (it->enabled && !it->enabled()) return false;
-    if (it->bind && !key_active(it->bind)) return false;   // an attached key must hold
     switch (s->kind) {
     case Kind::Bool: return *(bool*)s->ptr();
     case Kind::Key: return key_active(s);

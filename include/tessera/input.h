@@ -11,8 +11,8 @@ bool wants_mouse();
 bool wants_keyboard();
 // A key bind as the menu shows it ("Ctrl+K", "M4", "None").
 std::string key_name(const Keybind& k);
-// A key bind somewhere in the menu: a key attached to a row, a keybind row (not the menu key) or a
-// value bind ("hold Alt: FOV 10").
+// A key bind somewhere in the menu: a keybind row (not the menu key) or a value bind
+// ("hold Alt: FOV 10").
 struct Bind {
     std::string id;       // unique: the key setting's path (value binds: "<path>#<n>")
     std::string label;    // the row's label (value binds: with the value they set)

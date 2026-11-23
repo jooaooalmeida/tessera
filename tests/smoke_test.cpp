@@ -84,7 +84,7 @@ int main() {
     o.config_dir = "/tmp/tessera-smoke";
     ts::shell::init(o);
     auto& g = ts::shell::tab("Aim", TS_ICON_CROSSHAIR).subtab("General").group("Targeting");
-    auto on = g.toggle("enabled", "Enabled", true).keybind(ImGuiMod_Ctrl | ImGuiKey_K, ts::BindMode::Toggle).color();
+    auto on = g.toggle("enabled", "Enabled", true).color();
     auto fov = g.slider("fov", "Field of view", 1.f, 180.f, 90.f, "%.0f").hotkey(ImGuiKey_LeftAlt, 10.f);
     auto style = g.segmented("style", "Style", {"2D", "Corners", "3D"}, 1);
     auto curve = g.curve("curve", "Curve");
@@ -174,13 +174,15 @@ int main() {
         CHECK(twin.value() == 33.f);     // the user's edit is what's left once every bind lets go
     }
 
-    // key chords: Ctrl+K toggles the attached key
-    CHECK(!on.active());
+    // key chords: Ctrl+K toggles a keybind row
+    auto chord = g.keybind("chord", "Chord", ImGuiMod_Ctrl | ImGuiKey_K, ts::BindMode::Toggle);
+    frame();
+    CHECK(!chord.active());
     io.AddKeyEvent(ImGuiMod_Ctrl, true); frame();
     io.AddKeyEvent(ImGuiKey_K, true); frame();
     io.AddKeyEvent(ImGuiKey_K, false); frame();
     io.AddKeyEvent(ImGuiMod_Ctrl, false); frame();
-    CHECK(on.active());
+    CHECK(chord.active());
 
     // header toggle switches the whole group off (items still keep their values)
     master.set(false);
@@ -214,10 +216,10 @@ int main() {
     ImVec4 b = on.color_var().live();
     CHECK(a.x != b.x || a.y != b.y || a.z != b.z);   // rainbow moves
 
-    // active() is the same on every handle; attached colour and key follow their toggle
+    // active() is the same on every handle; an attached colour follows its toggle
     auto on_by_path = ts::settings::get<bool>("aim.general.enabled");
     CHECK(on_by_path.valid() && on_by_path.active() == on.active());
-    CHECK(on.color_var().active() == on.active() && on.keybind_var().active() == on.active());
+    CHECK(on.color_var().active() == on.active());
     // enabled_if greys a row out, and a greyed-out row is not in effect
     auto gated = g.toggle("gated", "Gated", true).enabled_if([=] { return style.value() == 2; });
     CHECK(!gated.active());

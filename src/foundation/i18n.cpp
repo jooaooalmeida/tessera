@@ -99,8 +99,6 @@ static const UiString kUi[] = {
     {"ui.vb_flip", "Flip"},
     {"ui.vb_next", "Next"},
     {"ui.vb_action_hint", "Click to change what the key does"},
-    {"ui.vb_mode_hint", "Hold: on while the key is down. Toggle: each press switches it. Always: ignores the key."},
-    {"ui.vb_activates", "Turns it on"},
     {"ui.vb_value_hint", "Click to change the value"},
     {"ui.vb_value_hint_number", "Click to use the slider's current value"},
     // colours

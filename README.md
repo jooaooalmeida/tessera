@@ -38,13 +38,13 @@ Tessera builds its own features from the same public layers you get:
   reorder), curve editor (click to add points, drag to move, double-click to remove; a smooth
   line through every point that never overshoots), preview canvas, button, text, separator, raw ImGui.
 - **Key binds, one place for all of them:** right-click any setting and choose *Key binds*.
-  A toggle's activation key (`.keybind()`, "only on while M4 is held") lives there, next to value
-  binds like "hold Alt: FOV = 10", "toggle V: 110" or "press K: next option". A small key icon
+  Users add binds there themselves, like "hold Alt: FOV = 10", "toggle V: 110" or "press K: next
+  option"; nothing is bound behind their back. A small key icon
   after a label shows a setting has binds and lights up while one is active. Binds travel with
   configs, show in the keybind list, and never leak a temporary value into a saved config or the
   undo history.
-- **Attachments:** any row can carry a colour swatch (`.color()`) and an activation key
-  (`.keybind()`), saved with it and following its `active()`.
+- **Attachments:** any row can carry a colour swatch (`.color()`), saved with it and following
+  its `active()`.
 - **Layout:** tabs with icons and badges, subtabs, group cards in two masonry columns, an optional
   switch in a card's header that turns the whole group on or off, collapsible sidebar.
 - **Undo / redo** with Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y). A slider drag, a config load or a
@@ -196,7 +196,7 @@ ts::shell::init();                                  // loads fonts, builds the S
 auto& aim = ts::shell::tab("Aim", TS_ICON_CROSSHAIR);
 auto& g   = aim.subtab("General").group("Targeting");
 
-auto enabled = g.toggle("enabled", "Enabled").keybind(ImGuiMod_Ctrl | ImGuiKey_F).color();
+auto enabled = g.toggle("enabled", "Enabled").color();
 auto fov     = g.slider("fov", "Field of view", 1.f, 180.f, 90.f, "%.0f°").hotkey(ImGuiKey_LeftAlt, 10.f);
 auto bone    = g.combo("bone", "Target bone", {"Head", "Neck", "Chest"});
 auto style   = g.segmented("style", "Box style", {"2D", "Corners", "3D"}).badge("NEW");
