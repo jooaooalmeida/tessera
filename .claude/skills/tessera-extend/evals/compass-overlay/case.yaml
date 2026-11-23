@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: compass-overlay
-expected_outcome: |
-  A new overlay class in its own file in src/overlays/, declared with doc comments in overlay.h, public headers only, defaults() anchored Top, listed (toggle in Settings > Overlays), a way for the app to feed the heading, a public test registered in the smoke target, and the full verification.

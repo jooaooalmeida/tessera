@@ -26,10 +26,6 @@ Either way, read the API reference for what you're building - it's the heart of 
 - a component (a row in a group): `references/component.md`
 - an overlay (something on screen): `references/overlay.md`
 
-Templates are in `assets/`: `component.cpp`, `overlay.cpp` (built-in style; for an app, keep the
-class and drop the `ts::component` / `ts::overlay` namespaces), `component_test.cpp`,
-`overlay_test.cpp`.
-
 ## Component or overlay?
 
 - It lives **in a group card** and usually edits a setting (a value saved in configs): a
@@ -59,15 +55,15 @@ These hold in an app as much as in the repository; the why matters more than the
 5. **Ids are forever.** A setting's id becomes its saved path (`tab.subtab.id`) and translation
    key; overlays' ids name their settings. Pick them deliberately.
 6. **Test through the public API.** Tessera's tests drive a headless ImGui (`frame()`, `click()`)
-   and check values, undo, configs and placement; the templates show the pattern, and an app can
-   reuse it or at least exercise the feature by hand.
+   and check values, undo, configs and placement (Tessera's `tests/component_test.cpp` and
+   `tests/overlay_test.cpp` show the pattern); an app can reuse it or at least exercise the feature by hand.
 
 ## Workflow
 
 1. Work out where you are and read the references above, plus the closest existing example (the
    built-ins in Tessera's `src/components/` and `src/overlays/`, or the demo's `Stars` and
    `PlayerBar` classes in `examples/demo.cpp`).
-2. Write the class from the template, draw with the foundation modules (or reuse a `ts::ui`
+2. Write the class, draw with the foundation modules (or reuse a `ts::ui`
    control in a component through `next_control_is_row(c)`), and register it
    (`group.add<C>(id, label, default, args...)`, `ts::overlay::add<O>(id, name, args...)`).
 3. Test it (public API, headless if the project allows) and verify: in an app, build warning-free

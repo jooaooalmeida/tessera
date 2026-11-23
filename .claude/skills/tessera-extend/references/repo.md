@@ -13,12 +13,12 @@ rules) first.
 | its implementation | `src/overlays/<name>.cpp`; short forms (`overlay::graph`-style) in `src/overlays/overlay.cpp` |
 | an overlay Tessera adds by itself (driven by `shell::Options`) | registered in `overlays_init()`, `src/runtime/overlay_host.cpp`, plus a documented `Options` field |
 | a `Group` builder (`g.slider(...)`-style), only for widely used components | declared in `include/tessera/shell.h`, implemented in `src/runtime/layout.cpp` as `return add<component::X>(...)` |
-| a public test | `tests/<name>_test.cpp` from the templates, added to `add_executable(tessera_smoke ...)` in `CMakeLists.txt`, declared in `tests/smoke.h`, called from `main()` in `tests/smoke_test.cpp` |
+| a public test | `tests/<name>_test.cpp` (after `tests/component_test.cpp` / `overlay_test.cpp`), added to `add_executable(tessera_smoke ...)` in `CMakeLists.txt`, declared in `tests/smoke.h`, called from `main()` in `tests/smoke_test.cpp` |
 | a demo row or overlay (user-facing features) | `examples/demo.cpp` |
 
 `src/components/`, `src/overlays/` and `src/shell/` build in the `tessera_public_only` target
-with only `include/` and ImGui on the include path: start files with the guard and
-`#include "tessera/tessera.h"` from the templates. If something you need is private, add a
+with only `include/` and ImGui on the include path: start files with the
+`IMGUI_DEFINE_MATH_OPERATORS` guard and `#include "tessera/tessera.h"`, as the existing files do. If something you need is private, add a
 documented public call to the right module (`include/tessera/<module>.h` + `src/`) instead.
 File-local (`static`) names must be unique across `src/`: the single header puts every file in
 one translation unit, so prefix helpers with the component's name.

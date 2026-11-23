@@ -125,7 +125,7 @@ where the shared drawing lives and keep `src/components/` public-only.
 
 ## Tests
 
-In the Tessera repository, copy `assets/component_test.cpp` to `tests/<name>_test.cpp` and
+In the Tessera repository, write `tests/<name>_test.cpp` after `tests/component_test.cpp` and
 register it (`repo.md`); in an app, use the same pattern if the project has tests, and exercise
 it by hand either way (`app.md`). The test sees only the public header
 (`#error` if `TESSERA_IMPLEMENTATION` leaks in), uses the headless helpers from `tests/smoke.h`

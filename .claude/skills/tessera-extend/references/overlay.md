@@ -97,7 +97,7 @@ Keep displayed data in members, fed by the app through methods (`set_heading`, `
 
 ## Tests
 
-In the Tessera repository, copy `assets/overlay_test.cpp` to `tests/<name>_test.cpp` and
+In the Tessera repository, write `tests/<name>_test.cpp` after `tests/overlay_test.cpp` and
 register it (`repo.md`); in an app, use the pattern if the project has tests and exercise it by
 hand either way (`app.md`). Check:
 

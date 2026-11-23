@@ -46,9 +46,9 @@ public:
 };
 ```
 
-The templates in `assets/` are written as built-ins (`namespace ts::component { ... }`, a
-`#include "tessera/tessera.h"` with a math-operators guard); in an app keep the class body and
-use the app's include and namespace instead. `ImVec2` arithmetic (`a + b`) needs
+Tessera's built-ins live in `namespace ts::component` / `ts::overlay` and include
+`"tessera/tessera.h"` behind a math-operators guard; in an app, write the same class body with
+the app's include and namespace. `ImVec2` arithmetic (`a + b`) needs
 `IMGUI_DEFINE_MATH_OPERATORS` defined before ImGui is first included - Tessera's implementation
 file defines it; in other files use `ImVec2(a.x + b.x, ...)` or define it at the top of the file
 if the project already does.
@@ -101,7 +101,7 @@ gap is real, it's worth a note to the Tessera project.
   - both: switch dark / light (top bar), set Settings > Interface > Interface scale to 75% and
     200%, turn on Reduce motion and High contrast. Hard-coded colours and pixels show up here.
 - If the project has automated tests, a headless ImGui loop can drive Tessera without a window -
-  the pattern Tessera's own tests use (`assets/component_test.cpp`, `assets/overlay_test.cpp`):
+  the pattern Tessera's own tests use (its `tests/component_test.cpp` and `tests/overlay_test.cpp`):
 
   ```cpp
   ImGui::CreateContext();

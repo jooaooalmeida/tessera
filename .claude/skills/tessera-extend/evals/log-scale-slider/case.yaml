@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: log-scale-slider
-expected_outcome: |
-  The built-in Slider gains a logarithmic option without breaking existing callers (defaulted parameter or new option), documented in the header; stored values stay linear floats and clamp/format still work; a public test covers it; render-diff shows every existing page unchanged.
