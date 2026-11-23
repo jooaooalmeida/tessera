@@ -50,7 +50,7 @@ endif()
 # sources by module; tools/amalgamate.py walks the same directories
 file(GLOB _ts_lib_sources CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/foundation/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/style/*.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/shell/*.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/shell/*.cpp)
 # Built-in components and overlays are written like user code (ground rule 2): they compile with
 # the public headers only, so reaching for an internal doesn't build.
 file(GLOB _ts_component_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/components/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/overlays/*.cpp)

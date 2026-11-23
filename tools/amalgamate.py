@@ -52,7 +52,7 @@ internal = internal.replace('#include "tessera/tessera.h"\n', "")
 internal = re.sub(r"#ifndef IMGUI_DEFINE_MATH_OPERATORS\n#define IMGUI_DEFINE_MATH_OPERATORS\n#endif\n", "", internal)
 
 # modules in dependency order, files alphabetically within each (the build compiles the same set)
-modules = ["foundation", "style", "ui", "components", "overlays", "shell"]
+modules = ["foundation", "style", "ui", "components", "overlays", "runtime", "shell"]
 files = [f"{m}/{f}" for m in modules for f in sorted(os.listdir(os.path.join(src, m))) if f.endswith(".cpp")]
 # Every file becomes part of one translation unit, so file-local (static) names must be unique
 # across the library; the smoke test compiles the result and catches clashes.
