@@ -1,6 +1,8 @@
 # Proposal: a public UI toolkit
 
-Status: accepted, implemented in the steps listed under *Order of work*. This document records the
+Status: accepted, implemented in the steps listed under *Order of work*. The next direction (a
+Component API and an Overlay API that the built-ins use too) is planned in
+[`architecture.md`](architecture.md). This document records the
 design and the decisions taken while reviewing it; `docs/getting-started.md` ("Custom controls and
 overlays") is the user-facing guide.
 

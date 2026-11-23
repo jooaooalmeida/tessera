@@ -7,8 +7,7 @@ Use it in one .cpp of your project:
     #define TESSERA_IMPLEMENTATION     // before any ImGui header in this file
     #include "tessera.h"
 
-Everywhere else just #include "tessera.h". JSON layouts and JSON language files are compiled in
-only when TESSERA_JSON is defined (and "nlohmann/json.hpp" is on your include path)."""
+Everywhere else just #include "tessera.h"."""
 import os, re
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -24,11 +23,21 @@ def read(p):
 def strip_pragma(text):
     return re.sub(r"^#pragma once\s*\n", "", text, flags=re.M)
 
-version = re.search(r'#define TESSERA_VERSION "([^"]+)"', read(os.path.join(inc, "tessera.h"))).group(1)
+version = re.search(r'#define TESSERA_VERSION "([^"]+)"', read(os.path.join(inc, "core.h"))).group(1)
 
-# --- public part: tessera.h with icons.h inlined ---------------------------------------------
-public = strip_pragma(read(os.path.join(inc, "tessera.h")))
-public = public.replace('#include "icons.h"', strip_pragma(read(os.path.join(inc, "icons.h"))).strip())
+# --- public part: tessera.h with every module header it includes inlined, once each ---------
+def expand(name, seen):
+    if name in seen:
+        return ""
+    seen.add(name)
+    text = strip_pragma(read(os.path.join(inc, name)))
+    def repl(m):   # Tessera's own headers only; imgui.h stays an include
+        if not os.path.exists(os.path.join(inc, m.group(1))):
+            return m.group(0)
+        return expand(m.group(1), seen).strip()
+    return re.sub(r'^#include "([a-z0-9_]+\.h)"[^\n]*$', repl, text, flags=re.M)
+
+public = expand("tessera.h", set())
 
 # --- implementation --------------------------------------------------------------------------
 def inline_fonts(text):
@@ -37,24 +46,35 @@ def inline_fonts(text):
     return re.sub(r'^#include "(fonts/[a-z_]+\.inc)"\s*$', repl, text, flags=re.M)
 
 internal = strip_pragma(read(os.path.join(src, "internal.h")))
+# its pieces (src/internal/*.h) inline in the order it includes them
+internal = re.sub(r'^#include "(internal/[a-z_]+\.h)"\s*$', lambda m: strip_pragma(read(os.path.join(src, m.group(1)))), internal, flags=re.M)
 internal = internal.replace('#include "tessera/tessera.h"\n', "")
 internal = re.sub(r"#ifndef IMGUI_DEFINE_MATH_OPERATORS\n#define IMGUI_DEFINE_MATH_OPERATORS\n#endif\n", "", internal)
 
-files = ["core.cpp", "toolkit.cpp", "widgets.cpp", "widgets_more.cpp", "binds.cpp", "history.cpp", "config.cpp", "overlay.cpp", "i18n.cpp", "layout_json.cpp"]
-seen_helpers = set()
+# modules in dependency order, files alphabetically within each (the build compiles the same set)
+modules = ["foundation", "style", "ui", "components", "overlays", "runtime", "shell"]
+files = [f"{m}/{f}" for m in modules for f in sorted(os.listdir(os.path.join(src, m))) if f.endswith(".cpp")]
+# Every file becomes part of one translation unit, so file-local (static) names must be unique
+# across the library; the smoke test compiles the result and catches clashes.
 parts = []
+local_seen = set()   # a module's own headers (src/shell/shell_ui.h), inlined once where first included
+def inline_local(text, module):
+    def repl(m):
+        path = os.path.join(src, module, m.group(1))
+        if not os.path.exists(path):
+            return m.group(0)
+        if path in local_seen:
+            return ""
+        local_seen.add(path)
+        return strip_pragma(read(path))
+    return re.sub(r'^#include "([a-z_]+\.h)"\s*$', repl, text, flags=re.M)
 for name in files:
     text = read(os.path.join(src, name))
+    text = inline_local(text, name.split("/")[0])
     text = text.replace('#include "internal.h"\n', "")
+    # components include only the public header (already above)
+    text = text.replace('#ifndef IMGUI_DEFINE_MATH_OPERATORS\n#define IMGUI_DEFINE_MATH_OPERATORS\n#endif\n#include "tessera/tessera.h"\n', "")
     text = inline_fonts(text)
-    # file-local helpers that several files define identically: keep the first
-    def dedupe(m):
-        line = m.group(0)
-        if line in seen_helpers:
-            return ""
-        seen_helpers.add(line)
-        return line
-    text = re.sub(r"^static const Theme& T\(\) \{ return ctx\(\)\.theme; \}\n", dedupe, text, flags=re.M)
     parts.append(f"// ---- {name} " + "-" * (90 - len(name)) + "\n" + text)
 
 header = f"""// Tessera {version} - a small, modern menu framework for Dear ImGui (>= 1.92).
@@ -64,7 +84,6 @@ header = f"""// Tessera {version} - a small, modern menu framework for Dear ImGu
 //     #define TESSERA_IMPLEMENTATION
 //     #include "tessera.h"
 // Everywhere else: #include "tessera.h". Add Dear ImGui's folder to your include path.
-// Optional: #define TESSERA_JSON (with nlohmann/json.hpp available) for JSON layouts.
 //
 // Tessera: MIT. Inter: SIL Open Font License 1.1. Lucide: ISC. See the repository for the texts.
 """

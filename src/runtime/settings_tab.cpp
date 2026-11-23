@@ -1,0 +1,142 @@
+// Tessera's Settings tab: its settings and rows. The page widgets are the shell's (shell/settings_pages.cpp).
+#include "internal.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+
+namespace fs = std::filesystem;
+
+namespace ts {
+
+// a palette colour row: a plain colour setting, part of themes, no animation companion
+static void palette_row(Group& g, bool dark, int idx, const char* id, const char* label) {
+    Context& c = ctx();
+    std::string full = std::string(dark ? "dark_" : "light_") + id;
+    Setting* s = make_setting(g.path(full), Kind::Color);
+    s->cur.c = s->def.c = palette_default(dark).c[idx];
+    s->local = true;
+    s->theme = true;
+    Row* it = add_row_for(&g, full, label, std::make_unique<component::Color>(idx == PAL_Border), s);
+    it->visible = [dark] { return raw(ctx().dark) == dark; };
+    c.pal[dark ? 1 : 0][idx] = s;
+}
+
+static std::vector<std::string> language_files(std::vector<std::string>* names) {
+    std::vector<std::string> files;
+    std::error_code ec;
+    fs::path d(ctx().opt.language_dir);
+    for (auto& e : fs::directory_iterator(d, ec)) {
+        if (!e.is_regular_file()) continue;
+        std::string ext = e.path().extension().string();
+        if (ext != ".lang") continue;
+        files.push_back(e.path().filename().string());
+    }
+    std::sort(files.begin(), files.end());
+    if (names) {
+        names->clear();
+        for (auto& f : files) names->push_back(language_display_name((d / f).string()));
+    }
+    return files;
+}
+
+void apply_language_setting() {
+    Context& c = ctx();
+    const std::string& v = raw(c.language);
+    if (v.empty()) { i18n::reset(); return; }
+    std::string err;
+    std::string path = (fs::path(c.opt.language_dir) / v).string();
+    if (!i18n::load(path.c_str(), &err)) notify(ui_text("ui.language_failed"), err, Toast::Error, 5.f);
+    else if (!c.first_frame && ImGui::GetFrameCount() > 1) notify(language_display_name(path), ui_text("ui.language_loaded"), Toast::Success, 2.f);
+}
+
+void build_settings_tab() {
+    Context& c = ctx();
+    Tab& t = detail::tab_state("Settings", TS_ICON_SETTINGS);
+    t.builtin_ = true;
+    c.settings_tab = &t;
+    c.active_tab = nullptr;
+
+    Subtab& cfg = t.subtab("Configs");
+    Group& lib = cfg.group("Library", 0);
+    lib.custom(config_list_ui);
+    lib.custom(new_config_ui);
+    lib.text("Double-click a config to load it. Files are stored in the configs folder.");
+    Group& act = cfg.group("Actions", 1);
+    act.custom(actions_ui);
+    c.load_last = act.toggle("load_last", "Load last config on start", c.opt.load_last_config).local().tooltip("Opens with the config you used last time instead of the defaults.");
+    c.load_last.setting()->history = false;
+
+    // --- Theme ---
+    Subtab& th = t.subtab("Theme");
+    Group& pre = th.group("Presets", 0);
+    pre.custom(presets_ui);
+    Group& acc = th.group("Accent", 0);
+    c.accent = acc.color("accent", "Accent colour", c.opt.accent, false).local().tooltip("Rainbow and pulse work here too: open the picker.");
+    c.accent.setting()->theme = true;
+    if (c.accent.setting()->fx) c.accent.setting()->fx->theme = true;
+    acc.custom(accent_presets_ui);
+    Group& files = th.group("Theme files", 0);
+    files.custom(theme_files_ui);
+    Group& colors = th.group("Colours", 1);
+    struct { int idx; const char* id; const char* label; } rows[] = {
+        {PAL_Bg, "bg", "Background"}, {PAL_Sidebar, "sidebar", "Sidebar"}, {PAL_Surface, "surface", "Cards"}, {PAL_Raised, "raised", "Controls"},
+        {PAL_Hover, "hover", "Hover"}, {PAL_Border, "border", "Borders"}, {PAL_Text, "text", "Text"}, {PAL_Muted, "muted", "Secondary text"}, {PAL_Faint, "faint", "Faint text"}};
+    for (bool dark : {true, false})
+        for (auto& r : rows) palette_row(colors, dark, r.idx, r.id, r.label);
+    colors.text("Edits apply to the current mode. Switch between dark and light to edit the other palette.");
+
+    // --- Interface ---
+    Subtab& uis = t.subtab("Interface");
+    Group& look = uis.group("Appearance", 0);
+    c.dark = look.toggle("dark", "Dark theme", c.opt.dark).local();
+    c.dark.setting()->theme = true;
+    c.scale_pct = look.slider("scale", "Interface scale", 75, 200, (int)std::lround(c.opt.scale * 100.f), "%d%%").local().tooltip("Applies when you let go of the slider. Text is redrawn at the new size, so it stays sharp.");
+    c.anim_speed = look.slider("anim_speed", "Animation speed", 0.5f, 2.f, 1.f, "%.2fx").local();
+    c.sidebar_collapsed = look.toggle("sidebar_collapsed", "Compact sidebar", false).local();
+    {
+        Setting* lang = make_setting(look.path("language"), Kind::Text);
+        lang->local = true;
+        add_row_for(&look, "language", "Language", std::make_unique<component::FileCombo>([](std::vector<std::string>& opts, std::vector<std::string>& vals) {
+            std::vector<std::string> names;
+            std::vector<std::string> files = language_files(&names);
+            opts = {"English"};
+            vals = {""};
+            for (size_t i = 0; i < files.size(); i++) { opts.push_back(names[i]); vals.push_back(files[i]); }
+        }), lang);
+        lang->on_change.push_back(apply_language_setting);
+        c.language = Var<std::string>(lang);
+    }
+    Group& a11y = uis.group("Accessibility", 1);
+    c.reduced_motion = a11y.toggle("reduced_motion", "Reduce motion", false).local().tooltip("Fades instead of slides and zooms.");
+    c.high_contrast = a11y.toggle("high_contrast", "High contrast", false).local().tooltip("Brighter text and visible edges.");
+    c.high_contrast.setting()->theme = true;
+    Group& in = uis.group("Input", 1);
+    c.menu_key = in.keybind("menu_key", "Menu key", c.opt.menu_key, BindMode::Toggle).local();
+    in.text("Shown and hidden with this key. Right-click a key to change how it triggers.");
+
+    // the menu's size as a fraction of the display (x10000 per axis), like its position, so it keeps
+    // its proportions across resolutions. (-1,-1) = Options::size at the current scale
+    Setting* ms = make_setting("menu.extent", Kind::Vec2);
+    ms->cur.v = ms->def.v = ImVec2(-1, -1);
+    ms->local = true;
+    ms->history = false;
+    c.menu_size = Var<ImVec2>(ms);
+    Setting* mp = make_setting("menu.pos", Kind::Vec2);
+    mp->cur.v = mp->def.v = ImVec2(-1, -1);
+    mp->local = true;
+    mp->history = false;
+    c.menu_pos = Var<ImVec2>(mp);
+    Setting* lc = make_setting("configs.last", Kind::Text);
+    lc->local = true;
+    lc->history = false;
+    c.last_config = Var<std::string>(lc);
+
+    // load per-machine values now so the theme is right on the very first frame
+    if (read_file(local_path(), c.local_blob)) config::decode(c.local_blob.data(), c.local_blob.size(), nullptr, true);
+}
+
+} // namespace ts

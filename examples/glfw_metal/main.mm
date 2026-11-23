@@ -151,7 +151,7 @@ int main(int argc, char** argv) {
     nswin.contentView.wantsLayer = YES;
 
     // --- Tessera ---
-    ts::Options opt;
+    ts::shell::Options opt;
     opt.title = "Tessera";
     opt.menu_key = ImGuiKey_Insert;
     opt.language_dir = demo_asset("lang");   // translations listed in Settings > Interface
@@ -160,16 +160,16 @@ int main(int argc, char** argv) {
         std::error_code ec;
         if (!args.configs) std::filesystem::remove_all(opt.config_dir, ec);
     }
-    ts::init(opt);
-    demo_build(demo_asset("layout.json").c_str());
+    ts::shell::init(opt);
+    demo_build();
     if (shot) {
-        ts::set_dark(!args.light);
-        if (args.tab) ts::select(args.tab, args.sub);
-        if (args.closed) ts::set_open(false);
-        if (args.scale > 0.f) ts::set_scale(args.scale);
+        ts::theme::set_dark(!args.light);
+        if (args.tab) ts::shell::select(args.tab, args.sub);
+        if (args.closed) ts::shell::set_open(false);
+        if (args.scale > 0.f) ts::shell::set_scale(args.scale);
     }
-    if (args.export_lang) { bool ok = ts::export_language_template(args.export_lang); printf("%s %s\n", ok ? "wrote" : "FAILED", args.export_lang); return ok ? 0 : 1; }
-    if (args.lang) { std::string err; if (!ts::load_language(args.lang, &err)) fprintf(stderr, "%s\n", err.c_str()); }
+    if (args.export_lang) { bool ok = ts::i18n::export_template(args.export_lang); printf("%s %s\n", ok ? "wrote" : "FAILED", args.export_lang); return ok ? 0 : 1; }
+    if (args.lang) { std::string err; if (!ts::i18n::load(args.lang, &err)) fprintf(stderr, "%s\n", err.c_str()); }
 
     MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor new];
     id<MTLTexture> target = nil;
@@ -224,16 +224,16 @@ int main(int argc, char** argv) {
                 if (frame == after && args.move.x >= 0 && !dragging) io.AddMousePosEvent(args.move.x, args.move.y);
                 else if (frame == after && args.actions.empty()) io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
                 if (args.toasts && frame == 5) {
-                    ts::notify("Config saved", "Legit", ts::Toast::Success);
-                    ts::notify("Careful", "Triggerbot is bound to a key you also use to walk.", ts::Toast::Warning);
+                    ts::shell::notify("Config saved", "Legit", ts::shell::Toast::Success);
+                    ts::shell::notify("Careful", "Triggerbot is bound to a key you also use to walk.", ts::shell::Toast::Warning);
                 }
             }
             ImGui::NewFrame();
-            if (shot && args.search && frame == 2) ts::set_search(args.search);
+            if (shot && args.search && frame == 2) ts::shell::set_search(args.search);
 
             draw_backdrop();
             demo_frame();
-            ts::render();
+            ts::shell::render();
 
             ImGui::Render();
             ImGui_ImplMetal_RenderDrawData(ImGui::GetDrawData(), cmd, enc);
@@ -261,7 +261,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    ts::shutdown();
+    ts::shell::shutdown();
     ImGui_ImplMetal_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();

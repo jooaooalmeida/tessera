@@ -1,12 +1,31 @@
 # Tessera
 
-A small, modern menu framework for [Dear ImGui](https://github.com/ocornut/imgui).
-Sidebar tabs, sliding subtabs, animated custom widgets, search, notifications, on-screen
-overlay widgets and a compact config system. It only talks to ImGui and `ImDrawList`, so
-it works with every backend.
+A styled component library for [Dear ImGui](https://github.com/ocornut/imgui), and a menu built
+from it: sidebar tabs, sliding subtabs, animated components, search, notifications, on-screen
+overlays and a compact config system. It only talks to ImGui and `ImDrawList`, so it works with
+every backend.
 
 To add Tessera to an existing ImGui project by dropping in one file, with no build system, see
-[Getting started](docs/getting-started.md).
+[Getting started](docs/getting-started.md). The [API reference](docs/reference/README.md) has a
+page per module.
+
+## Three layers
+
+Tessera builds its own features from the same public layers you get:
+
+1. **Foundation modules**, each with its own header and namespace: `ts::style` (theme colours and
+   design tokens), `ts::animation`, `ts::draw`, `ts::font`, `ts::input`, `ts::settings`,
+   `ts::config`, `ts::theme`, `ts::i18n`, and `ts::ui` (the controls on plain values, popovers,
+   menus, tooltips). `ts::` itself only holds the shared vocabulary types (`Var`, `Ref`,
+   `Keybind`, `Curve`, `Box`).
+2. **Components and overlays**: a component is a kind of row in a group (`ts::component`), an
+   overlay is something on screen with the menu open or closed (`ts::overlay`). Every built-in
+   component and overlay is written against these public APIs, so yours are peers of the
+   built-ins rather than an escape hatch.
+3. **The shell** (`ts::shell`): the menu window, sidebar, top bar, search and the Settings pages,
+   drawn from layers 1 and 2.
+
+`tessera/tessera.h` includes every module.
 
 ![Tessera](docs/screenshots/01_aim.png)
 
@@ -24,7 +43,8 @@ To add Tessera to an existing ImGui project by dropping in one file, with no bui
   after a label shows a setting has binds and lights up while one is active. Binds travel with
   configs, show in the keybind list, and never leak a temporary value into a saved config or the
   undo history.
-- **Attachments:** a toggle can carry a colour swatch on its row.
+- **Attachments:** any row can carry a colour swatch (`.color()`) and an activation key
+  (`.keybind()`), saved with it and following its `active()`.
 - **Layout:** tabs with icons and badges, subtabs, group cards in two masonry columns, an optional
   switch in a card's header that turns the whole group on or off, collapsible sidebar.
 - **Undo / redo** with Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y). A slider drag, a config load or a
@@ -48,16 +68,20 @@ To add Tessera to an existing ImGui project by dropping in one file, with no bui
   your own. Drag them while the menu is open; hold Shift to snap. Hosts choose which built-ins
   they get: `opt.watermark = false` drops the watermark, and the keybind list only appears once
   the app has a key bind (`opt.keybind_list` forces it on or off). Settings > Overlays hides
-  itself while there are no overlays. With `ts::OverlayOpts` an overlay can also be host UI:
+  itself while there are no overlays. With `ts::overlay::Opts` an overlay can also be host UI:
   fixed in place, anchored to a screen edge or corner, shown and hidden by the app instead of
   Settings, and interactive (buttons and popovers in a control bar or a "Skip intro" prompt).
-- **UI toolkit** (stable API) for controls of your own that look and behave like Tessera's:
-  theme colours and metrics (`ts::style`), animation that follows the user's motion settings
-  (`ts::motion`), cap-height text, icons, cards and fields (`ts::draw`, `ts::Box`), the built-in
-  controls on plain values in any ImGui window (`ts::ui::toggle`, `slider`, `combo`, `button`...),
-  anchored popovers, menus and tooltips, and `Group::control<T>` for host-drawn rows that save,
-  undo, reset and search like built-in items. `ts::needs_frame()`, `ts::wants_mouse()` and
-  `ts::wants_keyboard()` help apps that render on demand or share input with a viewport.
+  Overlays of your own (`ts::overlay::Overlay`) get the same placement, fades, Settings rows and
+  translations as the built-ins.
+- **Components of your own** (`ts::component::Component<T>`) get the label, tooltip, right-click
+  menu, value binds, undo, configs and search of the built-in rows; `Group::control<T>` is the
+  quick form for a row drawn by a function.
+- **UI toolkit** for controls that look and behave like Tessera's: theme colours and metrics
+  (`ts::style`), animation that follows the user's motion settings (`ts::animation`), cap-height
+  text, icons, cards and fields (`ts::draw`, `ts::Box`), the built-in controls on plain values in
+  any ImGui window (`ts::ui::toggle`, `slider`, `combo`, `button`...), anchored popovers, menus
+  and tooltips. `ts::shell::needs_frame()`, `ts::input::wants_mouse()` and
+  `ts::input::wants_keyboard()` help apps that render on demand or share input with a viewport.
 - **Configs** (always present): save / load / delete / rename files, copy and paste as text,
   reset, unsaved-changes indicator. The last config loads again on start. Theme, accent, scale,
   menu key and overlay positions are per-machine and save themselves.
@@ -67,8 +91,8 @@ To add Tessera to an existing ImGui project by dropping in one file, with no bui
 - **Interface scale** from 75% to 200%. Fonts are re-rasterised at the new size (ImGui 1.92's
   dynamic fonts), so text stays sharp on 1440p and 4K screens.
 - **Accessibility:** reduce motion (fades instead of slides and zooms) and high contrast.
-- **Translations** from files keyed by setting id (`aim.general.fov = Sichtfeld`), as plain text
-  or JSON, picked in Settings > Interface. The embedded font covers Latin, Greek and Cyrillic.
+- **Translations** from plain-text files keyed by setting id (`aim.general.fov = Sichtfeld`),
+  picked in Settings > Interface. The embedded font covers Latin, Greek and Cyrillic.
 - **Quality of life:** right-click any setting to reset it, copy its value or paste one
   (right-click its colour swatch for the colour); a dot
   marks values changed from their defaults; disabled settings say why on hover; arrow keys nudge
@@ -139,7 +163,7 @@ Demo hosts, all sharing `examples/demo.cpp`:
 | SDL3 + OpenGL 3 (`-DTESSERA_EXAMPLE_SDL3=ON`, downloads SDL3) | `examples/sdl3_opengl3` | Windows, Linux, macOS |
 
 CMake options: `TESSERA_BUILD_IMGUI` (use the vendored ImGui, or turn off and provide your
-own `imgui` target), `TESSERA_FREETYPE`, `TESSERA_JSON`, `TESSERA_BUILD_EXAMPLES`,
+own `imgui` target), `TESSERA_FREETYPE`, `TESSERA_BUILD_EXAMPLES`,
 `TESSERA_EXAMPLE_SDL3`, `TESSERA_BUILD_TESTS`.
 
 Requires C++20 and Dear ImGui 1.92 or newer (master or docking). The vendored copy is the
@@ -156,9 +180,8 @@ tagged 1.93.0 release.
 #include "tessera.h"
 ```
 
-Everywhere else just `#include "tessera.h"`. JSON layouts and JSON language files are opt-in
-there: define `TESSERA_JSON` and have `nlohmann/json.hpp` on the include path. The text language
-format works without it. [Getting started](docs/getting-started.md) walks through the whole
+Everywhere else just `#include "tessera.h"`. Tessera depends on nothing but Dear ImGui.
+[Getting started](docs/getting-started.md) walks through the whole
 setup, with compile commands for each platform.
 
 ## Usage
@@ -168,9 +191,9 @@ setup, with compile commands for each platform.
 
 ImGui::CreateContext();
 // ... init your platform + renderer backends ...
-ts::init();                                         // loads fonts, builds the Settings tab
+ts::shell::init();                                  // loads fonts, builds the Settings tab
 
-auto& aim = ts::tab("Aim", TS_ICON_CROSSHAIR);
+auto& aim = ts::shell::tab("Aim", TS_ICON_CROSSHAIR);
 auto& g   = aim.subtab("General").group("Targeting");
 
 auto enabled = g.toggle("enabled", "Enabled").keybind(ImGuiMod_Ctrl | ImGuiKey_F).color();
@@ -186,13 +209,13 @@ auto esp_on = esp.header_toggle("esp_enabled");     // a switch in the card head
 esp.preview(200.f, [](ImDrawList* dl, ImVec2 a, ImVec2 b) { /* draw a live preview */ });
 
 auto& speed = ts::overlay::graph("speed", "Speed", "u/s");
-ts::overlay::spectators([] { return std::vector<ts::Spectator>{{"kite", "Free cam"}}; });
+ts::overlay::spectators([] { return std::vector<ts::overlay::Spectator>{{"kite", "Free cam"}}; });
 ts::overlay::watermark_ping([] { return my_ping_ms(); });
 
 // every frame
 ImGui::NewFrame();
 speed.push(current_speed);
-ts::render();
+ts::shell::render();
 ImGui::Render();
 
 if (enabled.active())                               // on, not greyed out, and its key condition holds
@@ -204,21 +227,37 @@ Every handle has the same reads: `fov.value()`, `fov.set(…)`, and `fov.active(
 whether it's in effect right now (on, not greyed out by a header switch or `enabled_if`, and any
 bound key held or toggled on). Colours add `live()` and keybinds add `pressed()`. Builders
 return `ts::Ref<T>`, which also has chainable options: `tooltip`, `badge`, `visible_if`,
-`enabled_if(fn, reason)`, `on_change`, `bind(&my_var)`, `local()`, `hotkey(key, value)`, and for
-toggles `color()` / `keybind()`. From any file, look values up by path:
-`ts::get<float>("aim.general.fov")` (see the [guide](docs/getting-started.md#from-other-files)).
+`enabled_if(fn, reason)`, `on_change`, `bind(&my_var)`, `local()`, `hotkey(key, value)`, and the
+attachments `color()` / `keybind()`. From any file, look values up by path:
+`ts::settings::get<float>("aim.general.fov")` (see the [guide](docs/getting-started.md#from-other-files)).
 
-Other calls: `ts::notify(title, body, ts::Toast::Success)`, `ts::select("Aim")`,
-`ts::undo()` / `ts::redo()`, `ts::set_scale(1.25f)`, `ts::set_dark(false)`, `ts::set_accent(color)`,
-`ts::overlay::custom(id, name, draw_fn)`, `ts::config::save/load/export_clipboard/import_clipboard/reset`,
-`ts::theme::save/load/export_text/import_text/reset`, `Tab::badge("BETA")`.
+Other calls: `ts::shell::notify(title, body, ts::shell::Toast::Success)`, `ts::shell::select("Aim")`,
+`ts::settings::undo()` / `redo()`, `ts::shell::set_scale(1.25f)`, `ts::theme::set_dark(false)`,
+`ts::theme::set_accent(color)`, `ts::overlay::custom(id, name, draw_fn)`,
+`ts::config::save/load/export_clipboard/import_clipboard/reset`,
+`ts::theme::save/load/export_text/import_text/reset`, `Tab::badge("BETA")`. Long names read fine
+with an alias: `namespace tss = ts::shell;`.
 
-Custom controls and host UI use the toolkit (the demo's Toolkit tab is built only from it; see
-[Custom controls and overlays](docs/getting-started.md#9-custom-controls-and-overlays)):
+Components, overlays and host UI of your own are built like the built-ins (the demo's Toolkit tab
+has one of each; see [Components and overlays](docs/getting-started.md#9-components-and-overlays)):
 
 ```cpp
-// a row that saves, undoes and resets like a built-in item, with a control you draw
-g.control<std::string>("video_dir", "Video folder", "", [](ts::ControlCtx& c, std::string& v) {
+// a kind of row: Tessera gives it the label, tooltip, right-click menu, undo, configs and search
+struct Stars : ts::component::Component<int> {
+    bool draw(ts::component::Ctx& c, int& v) override { /* draw into c.control */ return changed; }
+    void clamp(int& v) const override { v = std::clamp(v, 0, 5); }
+};
+auto rating = g.add<Stars>("rating", "Rating", 3);
+
+// something on screen: Tessera places it, fades it and lists it in Settings > Overlays
+struct Compass : ts::overlay::Overlay {
+    ImVec2 draw(ts::overlay::Ctx& c) override { /* draw at c.pos */ return size; }
+    ts::overlay::Opts defaults() const override { return {.anchor = ts::overlay::Anchor::Top}; }
+};
+ts::overlay::add<Compass>("compass", "Compass");
+
+// a row drawn by a function: the quick form of a component
+g.control<std::string>("video_dir", "Video folder", "", [](ts::component::Ctx& c, std::string& v) {
     ImGui::SetCursorScreenPos(c.control.min);
     if (!ts::ui::button("Browse", {.icon = TS_ICON_FOLDER_OPEN})) return false;
     v = pick_folder();
@@ -234,7 +273,7 @@ if (ts::ui::begin_popover("subs", {.side = ts::ui::Side::Above, .align = 0.5f}))
 
 // a fixed, clickable overlay in the bottom-right corner, shown by the app
 auto& skip = ts::overlay::custom("skip", "Skip intro", draw_skip_button,
-    {.draggable = false, .listed = false, .interactive = true, .anchor = ts::Anchor::BottomRight});
+    {.draggable = false, .listed = false, .interactive = true, .anchor = ts::overlay::Anchor::BottomRight});
 skip.set_visible(in_intro);
 ```
 
@@ -251,54 +290,28 @@ aim.general.bone.options = Cabeça | Pescoço | Peito
 ui.search_placeholder = Pesquisar definições
 ```
 
-Your own text follows the language too. `ts::tr(key, fallback)` is resolved where you call it
-(call it every frame, e.g. for spectator details), and `ts::text(key, fallback, {args})` keeps a
-key with `{0}`-style arguments for things Tessera shows for you, like the profile line:
+Your own text follows the language too. `ts::i18n::tr(key, fallback)` is resolved where you call
+it (call it every frame, e.g. for spectator details), and `ts::i18n::text(key, fallback, {args})`
+keeps a key with `{0}`-style arguments for things Tessera shows for you, like the profile line:
 
 ```cpp
-ts::set_user("nova", ts::text("plan.lifetime", "Lifetime access"));
-ts::set_user("nova", ts::text("plan.expires", "Expires {0}", {ts::date(expiry)}));   // pt: plan.expires = Expira em {0}
+ts::shell::set_user("nova", ts::i18n::text("plan.lifetime", "Lifetime access"));
+ts::shell::set_user("nova", ts::i18n::text("plan.expires", "Expires {0}", {ts::i18n::date(expiry)}));   // pt: plan.expires = Expira em {0}
 ```
 
-`ts::date()` uses the language's `ui.date_format`. Graph titles and units translate by
-`settings.overlays.<id>` and `settings.overlays.<id>.unit`, badges by `<key>.badge`.
+`ts::i18n::date()` uses the language's `ui.date_format`. Overlay names and their own text translate
+by `settings.overlays.<id>` and `settings.overlays.<id>.<suffix>` (a graph's unit: `.unit`), badges
+by `<key>.badge`. Components and overlays of your own name their extra text in `strings()`.
 
 Keys are the ids you already use: tab `aim`, subtab `aim.general`, group title
 `aim.general.targeting.title`, setting `aim.general.fov` (plus `.tooltip` and `.options`), buttons
-and text `<group>.<slug of the English text>`, and `ui.*` for Tessera's own strings. JSON works
-too, with nested objects joined by dots (`"_"` is an object's own text); see `examples/lang`.
-`ts::export_language_template("en.lang")` (or `tessera_demo --export-lang en.lang`) writes every
+and text `<group>.<slug of the English text>`, and `ui.*` for Tessera's own strings; see
+`examples/lang`.
+`ts::i18n::export_template("en.lang")` (or `tessera_demo --export-lang en.lang`) writes every
 key with its English text. Files in `Options::language_dir` appear in Settings > Interface >
-Language; `ts::load_language(path)` loads one directly. Missing keys fall back to English, and a
+Language; `ts::i18n::load(path)` loads one directly. Missing keys fall back to English, and a
 translated `ui.*` string whose `%d` / `%s` placeholders differ from the English one is ignored, so a
 bad file can't crash the formatter.
-
-## JSON layouts
-
-```jsonc
-{ "tabs": [ { "name": "Misc", "icon": "layout-grid", "badge": "NEW", "subtabs": [ { "name": "General",
-  "groups": [ { "name": "Game", "toggle": { "id": "game_enabled", "default": true }, "items": [
-    { "type": "toggle", "id": "crosshair", "label": "Custom crosshair", "color": "#10B981",
-      "keybind": { "key": "Ctrl+C", "mode": "toggle" } },
-    { "type": "segmented", "id": "style", "label": "Crosshair", "options": ["Dot", "Cross"],
-      "enabled_if": "misc.general.crosshair", "reason": "Turn on Custom crosshair first" },
-    { "type": "slider", "id": "fov", "label": "FOV", "min": 60, "max": 120, "default": 90,
-      "hotkey": { "key": "V", "mode": "toggle", "value": 110 } },
-    { "type": "list", "id": "friends", "label": "Never target", "default": ["kite"] },
-    { "type": "button", "label": "Say hello", "icon": "message-circle", "action": "greet" } ] } ] } ] } ] }
-```
-
-```cpp
-ts::on_action("greet", [] { ts::notify("Hello"); });
-ts::load_layout_file("layout.json");
-auto fov = ts::get<int>("misc.general.fov");
-```
-
-Item types: `toggle checkbox slider range combo multi select segmented color keybind input list
-curve button text separator`. Common fields: `tooltip`, `badge`, `local`, `visible_if` /
-`enabled_if` (a toggle's path, `!` to negate) with `reason`. Icons use Lucide names. A curve's
-`default` is a list of points (`[[0, 0], [0.3, 0.6], [1, 1]]`) or a CSS cubic bezier
-(`[0.25, 0.1, 0.25, 1]`). See `examples/layout.json`.
 
 ## Config format
 
@@ -336,11 +349,11 @@ spaces). An untouched config is 3 characters; 13 changed values come to about 10
 
 ## Other backends
 
-Nothing in `src/` is backend-specific. Call `ts::init()` after creating the ImGui context
-(and before the first frame, so fonts are added to the atlas), and `ts::render()` between
+Nothing in `src/` is backend-specific. Call `ts::shell::init()` after creating the ImGui context
+(and before the first frame, so fonts are added to the atlas), and `ts::shell::render()` between
 `ImGui::NewFrame()` and `ImGui::Render()`. `examples/demo.cpp` is backend independent;
 the hosts above are each about 100 lines, and the integration is three calls:
-`ts::init()`, `ts::render()`, `ts::shutdown()`.
+`ts::shell::init()`, `ts::shell::render()`, `ts::shell::shutdown()`.
 
 The demo host also has a headless mode used for these screenshots:
 `tessera_demo --shot out.png --tab Visuals --light --click 666,251 --crop 600,200,300,200`
@@ -351,7 +364,7 @@ text boxes in cyan and the cap-height band in yellow (it should sit centred in i
 
 ## Alignment
 
-All text goes through `text_in(box, align)`, which centres the font's cap height (measured from
+All text goes through `ts::draw::text_in(box, text, opts)`, which centres the font's cap height (measured from
 the "H" glyph) in the box rather than the line box, and icons are centred on their ink bounds.
 Positions are snapped to *physical* pixels (ImGui's own snapping truncates to logical pixels,
 which on a 2x screen moves glyphs by up to a pixel). Rows are laid out by carving a `Box`
@@ -359,5 +372,5 @@ which on a 2x screen moves glyphs by up to a pixel). Rows are laid out by carvin
 
 ## Licences
 
-Tessera: MIT. Dear ImGui: MIT. nlohmann/json: MIT. Inter: SIL Open Font License 1.1.
+Tessera: MIT. Dear ImGui: MIT. Inter: SIL Open Font License 1.1.
 Lucide: ISC.

@@ -8,12 +8,12 @@ static int g_fail = 0;
 
 int main() {
     ImGui::CreateContext();
-    ts::Options o;
+    ts::shell::Options o;
     o.load_fonts = false;
     o.config_dir = "/tmp/tessera-test-configs";
-    ts::init(o);
+    ts::shell::init(o);
 
-    auto& g = ts::tab("Aim").subtab("General").group("Targeting");
+    auto& g = ts::shell::tab("Aim").subtab("General").group("Targeting");
     auto on = g.toggle("enabled", "Enabled").keybind(ImGuiKey_F).color(ImVec4(1, 0, 0, 1));
     auto fov = g.slider("fov", "FOV", 1.f, 180.f, 90.f, "%.0f");
     auto smooth = g.slider("smooth", "Smooth", 0.f, 1.f, 0.5f, "%.3f");
@@ -136,7 +136,7 @@ int main() {
 
     // group copy / paste: only that group's settings are touched
     {
-        auto& other = ts::tab("Aim").subtab("General").group("Other");
+        auto& other = ts::shell::tab("Aim").subtab("General").group("Other");
         auto lone = other.slider("lone", "Lone", 0, 10, 5);
         ts::raw(lone) = 9;
         ts::raw(fov) = 33.f;
@@ -180,8 +180,8 @@ int main() {
     }
 
     // bezier: endpoints and a linear curve
-    CHECK(std::fabs(ts::bezier(ImVec4(0.f, 0.f, 1.f, 1.f), 0.3f) - 0.3f) < 0.01f);
-    CHECK(ts::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 0.f) < 0.001f && ts::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 1.f) > 0.999f);
+    CHECK(std::fabs(ts::animation::bezier(ImVec4(0.f, 0.f, 1.f, 1.f), 0.3f) - 0.3f) < 0.01f);
+    CHECK(ts::animation::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 0.f) < 0.001f && ts::animation::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 1.f) > 0.999f);
 
     // point curves: smooth through every point, never past them
     {
@@ -206,9 +206,9 @@ int main() {
         CHECK(inside && smooth);
         ts::Curve ease = ts::Curve::from_bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f));
         CHECK(ease.points.size() == 5 && ease.eval(0.f) == 0.f && ease.eval(1.f) == 1.f);
-        CHECK(std::fabs(ease.eval(0.5f) - ts::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 0.5f)) < 0.03f);
+        CHECK(std::fabs(ease.eval(0.5f) - ts::animation::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 0.5f)) < 0.03f);
 
-        auto curve = ts::tab("Aim").subtab("General").group("Curves").curve("smooth_curve", "Curve");
+        auto curve = ts::shell::tab("Aim").subtab("General").group("Curves").curve("smooth_curve", "Curve");
         ts::raw(curve) = ts::Curve{{0.f, 0.1f}, {0.2f, 0.5f}, {0.45f, 0.45f}, {0.8f, 0.9f}, {1.f, 0.95f}};
         std::string t = ts::config::export_text();
         ts::config::reset();
@@ -231,12 +231,6 @@ int main() {
         for (int i = 0; i < 40; i++) many.points.push_back(ImVec2(i / 39.f, 0.5f));
         ts::normalize_curve(many);
         CHECK((int)many.points.size() == ts::Curve::kMaxPoints && many.points.back().x == 1.f);
-        // JSON: points or a bezier
-        CHECK(ts::load_layout(R"({ "tabs": [ { "name": "Aim", "subtabs": [ { "name": "General", "groups": [ { "name": "Curves", "items": [
-            { "type": "curve", "id": "json_points", "default": [[0, 0], [0.5, 0.8], [1, 1]] },
-            { "type": "curve", "id": "json_bezier", "default": [0.42, 0, 0.58, 1] } ] } ] } ] } ] })", &err));
-        CHECK(ts::get<ts::Curve>("aim.general.json_points").value().points.size() == 3);
-        CHECK(ts::get<ts::Curve>("aim.general.json_bezier").value().points.size() == 5);
         ts::config::reset();
     }
 
@@ -252,7 +246,7 @@ int main() {
     // multi-selects keep every bit, up to 60 options (a double would drop bits past 53)
     {
         std::vector<std::string> sixty(60, "x");
-        auto big = ts::tab("Aim").subtab("General").group("Big").multi("big", "Big", sixty);
+        auto big = ts::shell::tab("Aim").subtab("General").group("Big").multi("big", "Big", sixty);
         uint64_t want = (1ull << 59) | (1ull << 54) | 1ull;
         ts::raw(big) = want;
         int saved_count = count.value();
@@ -288,7 +282,7 @@ int main() {
 
     // a default outside the range on purpose (-1 = nothing chosen) survives loading any config
     {
-        auto pick = ts::tab("Aim").subtab("General").group("Pick").combo("pick", "Pick", {"A", "B"}, -1);
+        auto pick = ts::shell::tab("Aim").subtab("General").group("Pick").combo("pick", "Pick", {"A", "B"}, -1);
         ts::raw(fov) = 50.f;
         CHECK(ts::config::import_text(ts::config::export_text(), &err));
         CHECK(pick.value() == -1 && pick.setting()->is_default());
@@ -345,29 +339,6 @@ int main() {
         ts::config::reset();
     }
 
-    // a layout that fails halfway leaves nothing behind
-    {
-        ts::raw(fov) = 42.f;
-        size_t tabs = ts::ctx().tabs.size(), settings = ts::ctx().settings.size(), items = g.items_.size();
-        std::string lerr;
-        bool ok = ts::load_layout(R"({ "tabs": [
-            { "name": "Aim", "subtabs": [ { "name": "General", "groups": [ { "name": "Targeting", "items": [
-                { "type": "toggle", "id": "from_json", "label": "From JSON" },
-                { "type": "slider", "id": "fov", "label": "Reused", "min": 0, "max": 10, "default": 3 } ] } ] } ] },
-            { "name": "Broken", "groups": [ { "name": "G", "items": [
-                { "type": "slider", "id": "ok", "label": "Ok", "min": 0, "max": 5 },
-                { "type": "no_such_widget", "id": "bad" } ] } ] } ] })", &lerr);
-        CHECK(!ok && !lerr.empty());
-        CHECK(ts::ctx().tabs.size() == tabs);
-        CHECK(ts::ctx().settings.size() == settings);
-        CHECK(g.items_.size() == items);
-        CHECK(!ts::get<bool>("aim.general.from_json").valid());
-        CHECK(!ts::get<float>("broken.ok").valid() && !ts::get<int>("broken.ok").valid());
-        CHECK(fov.setting()->owner == fov.item());
-        CHECK(fov.value() == 42.f && fov.setting()->def.f == 90.f);   // a re-used id gets its value and default back
-        ts::config::reset();
-    }
-
     // files
     ts::raw(fov) = 7.f;
     CHECK(ts::config::save("test one"));
@@ -376,7 +347,7 @@ int main() {
     CHECK(fov.value() == 7.f);
     CHECK(ts::config::remove("test one"));
 
-    ts::shutdown();
+    ts::shell::shutdown();
     ImGui::DestroyContext();
     printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
     return g_fail ? 1 : 0;

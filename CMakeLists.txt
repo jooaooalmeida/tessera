@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(tessera VERSION 0.2.0 LANGUAGES C CXX)
+project(tessera VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,7 +14,6 @@ endif()
 
 option(TESSERA_BUILD_IMGUI    "Build the vendored Dear ImGui (turn off and provide an 'imgui' target to use your own)" ON)
 option(TESSERA_FREETYPE       "Rasterize fonts with FreeType (sharper, recommended)" ON)
-option(TESSERA_JSON           "JSON layouts (pulls in nlohmann/json)" ON)
 option(TESSERA_BUILD_EXAMPLES "Build the demo hosts (GLFW + Metal on macOS, Win32 + DX11 on Windows, GLFW + OpenGL 3 everywhere)" ${_top})
 option(TESSERA_EXAMPLE_SDL3   "Also build the SDL3 + OpenGL 3 demo (downloads SDL3)" OFF)
 option(TESSERA_BUILD_TESTS    "Build the config codec and smoke tests" ${_top})
@@ -48,26 +47,24 @@ if(NOT TARGET imgui)
 endif()
 
 # --- Tessera ----------------------------------------------------------------------------------
-add_library(tessera STATIC
-    src/core.cpp
-    src/toolkit.cpp
-    src/widgets.cpp
-    src/widgets_more.cpp
-    src/binds.cpp
-    src/history.cpp
-    src/config.cpp
-    src/overlay.cpp
-    src/i18n.cpp
-    src/layout_json.cpp)
+# sources by module; tools/amalgamate.py walks the same directories
+file(GLOB _ts_lib_sources CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/foundation/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/style/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/*.cpp)
+# Built-in components, overlays and the shell's UI are written like user code (ground rule 2): they
+# compile with the public headers only, so reaching for an internal doesn't build.
+file(GLOB _ts_component_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/components/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/overlays/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/shell/*.cpp)
+add_library(tessera_public_only OBJECT ${_ts_component_sources})
+target_include_directories(tessera_public_only PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(tessera_public_only PRIVATE imgui)
+add_library(tessera STATIC ${_ts_lib_sources} $<TARGET_OBJECTS:tessera_public_only>)
 target_include_directories(tessera
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/third_party ${IMGUI_DIR})
 target_link_libraries(tessera PUBLIC imgui)
-if(TESSERA_JSON)
-    target_compile_definitions(tessera PRIVATE TESSERA_JSON)
-endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(tessera PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_compile_options(tessera_public_only PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
 # --- Tests ------------------------------------------------------------------------------------
@@ -81,7 +78,7 @@ if(TESSERA_BUILD_TESTS)
     # the single header, regenerated from src/ on every build, and a headless smoke test using it
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_FOUND)
-        file(GLOB _ts_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/*.h ${CMAKE_CURRENT_SOURCE_DIR}/include/tessera/*.h)
+        file(GLOB_RECURSE _ts_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/*.h ${CMAKE_CURRENT_SOURCE_DIR}/include/tessera/*.h)
         add_custom_command(
             OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/single_include/tessera.h
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/amalgamate.py
@@ -89,13 +86,17 @@ if(TESSERA_BUILD_TESTS)
             COMMENT "Amalgamating single_include/tessera.h")
         add_custom_target(tessera_single_header DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/single_include/tessera.h)
     endif()
-    add_executable(tessera_smoke tests/smoke_test.cpp tests/toolkit_host.cpp)
+    add_executable(tessera_smoke tests/smoke_test.cpp tests/toolkit_host.cpp tests/component_test.cpp tests/overlay_test.cpp)
     target_link_libraries(tessera_smoke PRIVATE imgui)
     target_include_directories(tessera_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/single_include)
     if(TARGET tessera_single_header)
         add_dependencies(tessera_smoke tessera_single_header)
     endif()
     add_test(NAME smoke COMMAND tessera_smoke)
+    # every public declaration has a doc comment (the headers are the API reference)
+    if(Python3_FOUND)
+        add_test(NAME api_docs COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_api.py --strict)
+    endif()
 endif()
 
 # --- Demo hosts -------------------------------------------------------------------------------
@@ -107,8 +108,7 @@ function(tessera_demo name)
     target_link_libraries(${name} PRIVATE tessera)
     # the demo's assets beside the binary, so it runs outside the source tree
     add_custom_command(TARGET ${name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/examples/lang $<TARGET_FILE_DIR:${name}>/lang
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/examples/layout.json $<TARGET_FILE_DIR:${name}>/layout.json)
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/examples/lang $<TARGET_FILE_DIR:${name}>/lang)
 endfunction()
 
 if(TESSERA_BUILD_EXAMPLES)

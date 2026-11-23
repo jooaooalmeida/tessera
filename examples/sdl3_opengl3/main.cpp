@@ -33,10 +33,10 @@ int main(int, char**) {
     ImGui_ImplSDL3_InitForOpenGL(window, gl);
     ImGui_ImplOpenGL3_Init(glsl);
 
-    ts::Options opt;
+    ts::shell::Options opt;
     opt.language_dir = demo_asset("lang");
-    ts::init(opt);
-    demo_build(demo_asset("layout.json").c_str());
+    ts::shell::init(opt);
+    demo_build();
 
     bool running = true;
     while (running) {
@@ -50,7 +50,7 @@ int main(int, char**) {
         ImGui::NewFrame();
 
         demo_frame();
-        ts::render();
+        ts::shell::render();
 
         ImGui::Render();
         ImGuiIO& io = ImGui::GetIO();
@@ -61,7 +61,7 @@ int main(int, char**) {
         SDL_GL_SwapWindow(window);
     }
 
-    ts::shutdown();
+    ts::shell::shutdown();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();

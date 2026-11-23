@@ -1,5 +1,5 @@
-// Tessera demo menu. Backend independent: call demo_build() once after ts::init(), and
-// demo_frame() every frame before ts::render().
+// Tessera demo menu. Backend independent: call demo_build() once after ts::shell::init(), and
+// demo_frame() every frame before ts::shell::render().
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "demo.h"
 
@@ -19,14 +19,97 @@
 #endif
 
 namespace {
-ts::Graph* g_speed = nullptr;
+ts::overlay::Graph* g_speed = nullptr;
 ts::Ref<bool>* g_bhop = nullptr;
 float g_time = 0.f;
 
 // the Toolkit tab's player bar overlay and what it controls
-ts::Overlay* g_bar = nullptr;
-ts::Var<bool> g_bar_on;
 struct Player { bool playing = true, muted = false; float pos = 0.35f; int track = 1; } g_player;
+
+// A component of the app's own, built exactly like the built-in ones (ts::component::Component<T>):
+// five stars, hover previews, click sets (click the same star again to clear). Tessera gives it the
+// label, tooltip, right-click menu, value binds, undo and configs.
+class Stars : public ts::component::Component<int> {
+public:
+    float height(float) const override { return std::round(ts::style::dp(30.f)); }
+    bool draw(ts::component::Ctx& c, int& v) override {
+        using namespace ts;
+        const float s = style::dp(22);
+        Box b = c.control;
+        Box stars = b.take_right(5 * s);
+        int hovered = -1;
+        bool changed = false;
+        for (int i = 0; i < 5; i++) {
+            Box star = stars.take_left(s).left(s, s);
+            ImGui::SetCursorScreenPos(star.min);
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("##star", star.size())) { v = v == i + 1 ? 0 : i + 1; changed = true; }
+            if (ImGui::IsItemHovered()) hovered = i;
+            ImGui::PopID();
+        }
+        stars = Box(ImVec2(b.max.x - 5 * s, b.min.y), b.max);
+        for (int i = 0; i < 5; i++) {
+            Box star = stars.take_left(s).left(s, s);
+            bool on = hovered >= 0 ? i <= hovered : i < v;
+            ImGui::PushID(i);
+            float lit = animation::anim(ImGui::GetID("lit"), on ? 1.f : 0.f, 20.f);
+            ImGui::PopID();
+            draw::icon_in(star, TS_ICON_STAR, {.color = on ? style::colors().warning : style::colors().faint, .alpha = 0.5f + 0.5f * lit, .px = style::dp(16), .dl = c.dl});
+        }
+        return changed;
+    }
+    void clamp(int& v) const override { v = std::clamp(v, 0, 5); }                  // configs, paste and binds stay in range
+    std::string format(const int& v) const override { return std::to_string(v) + " / 5"; }   // the binds editor
+};
+
+// An overlay of the app's own, built exactly like the built-in ones (ts::overlay::Overlay): the player
+// bar, fixed to the top edge and interactive. It's listed: its toggle is in Settings > Overlays, with
+// its own option under it.
+class PlayerBar : public ts::overlay::Overlay {
+public:
+    ts::overlay::Opts defaults() const override {
+        return {.draggable = false, .interactive = true, .anchor = ts::overlay::Anchor::Top, .offset = {0, 20}, .visible = false, .order = 50};
+    }
+    void settings(ts::shell::Group& g) override { show_time_ = g.toggle("player_bar_time", "Show playback time", true); }
+    ImVec2 draw(ts::overlay::Ctx& c) override {
+        using namespace ts;
+        const style::Colors& t = style::colors();
+        bool show_time = !show_time_.valid() || show_time_.value();
+        const float pad = style::dp(8), btn = style::dp(32), gap = style::dp(6), seek_w = style::dp(220), time_w = show_time ? style::dp(92) : 0.f;
+        ImVec2 size(pad * 2 + btn * 3 + seek_w + time_w + gap * (show_time ? 4 : 3), btn + pad * 2);
+        Box bar = Box::at(c.pos, size);
+        draw::card(bar, 1.f, style::rounding(style::Shape::Card), c.dl);
+        Box row = bar.inset(pad, pad);
+        ImGui::SetCursorScreenPos(row.take_left(btn, gap).min);
+        if (ui::icon_button("##play", g_player.playing ? TS_ICON_PAUSE : TS_ICON_PLAY, {.flat = true, .tooltip = "Play / pause"})) g_player.playing = !g_player.playing;
+        Box seek = row.take_left(seek_w, gap);
+        ImGui::SetCursorScreenPos(ImVec2(seek.min.x, seek.center().y - style::dp(12)));
+        ImGui::SetNextItemWidth(seek.w());
+        ui::slider("##seek", &g_player.pos, 0.f, 1.f, "%.2f");
+        if (show_time) {
+            char time[48];
+            int sec = (int)(g_player.pos * 1440.f);
+            snprintf(time, sizeof time, "%d:%02d / 24:00", sec / 60, sec % 60);
+            draw::text_in(row.take_left(time_w, gap), time, {.color = t.muted, .size = style::TextSize::Small, .align = draw::Align::Center, .dl = c.dl});
+        }
+        ImGui::SetCursorScreenPos(row.take_left(btn, gap).min);
+        if (ui::icon_button("##subs", TS_ICON_CAPTIONS, {.lit = ui::popover_open("subs"), .flat = true, .tooltip = "Subtitles"})) ui::toggle_popover("subs");
+        if (ui::begin_popover("subs", {.width = 220, .align = 0.5f})) {
+            const char* names[] = {"Off", "English", "Portugu\xC3\xAAs"};
+            const char* codes[] = {nullptr, "en", "pt"};
+            ui::menu_header("Subtitles", "3 tracks");
+            for (int i = 0; i < 3; i++)
+                if (ui::menu_item(names[i], {.hint = codes[i], .checked = g_player.track == i})) g_player.track = i;
+            ui::end_popover();
+        }
+        ImGui::SetCursorScreenPos(row.take_left(btn).min);
+        if (ui::icon_button("##mute", g_player.muted ? TS_ICON_VOLUME_X : TS_ICON_VOLUME_2, {.lit = g_player.muted, .flat = true, .tooltip = "Mute"})) g_player.muted = !g_player.muted;
+        return size;
+    }
+
+private:
+    ts::Var<bool> show_time_;
+};
 
 // ESP settings the preview card reads
 struct Esp {
@@ -107,7 +190,7 @@ void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
         dl->AddRectFilledMultiColor(ImVec2(h0.x, top), h1, u32(ImVec4(0.30f, 0.86f, 0.45f, 1), alpha), u32(ImVec4(0.30f, 0.86f, 0.45f, 1), alpha),
                                     u32(ImVec4(0.95f, 0.75f, 0.25f, 1), alpha), u32(ImVec4(0.95f, 0.75f, 0.25f, 1), alpha));
     }
-    ImFont* f = ts::font_bold();
+    ImFont* f = ts::font::get(ts::style::Weight::Bold);
     float fs = 12.f * s;
     if (g_esp.names.active()) {
         const char* name = "nova";
@@ -116,8 +199,8 @@ void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     }
     char dist[32];
     snprintf(dist, sizeof dist, "%d m", std::min(42, g_esp.dist.value()));
-    ImVec2 ds = ts::font_body()->CalcTextSizeA(fs - 1.f, 1e9f, 0.f, dist);
-    dl->AddText(ts::font_body(), fs - 1.f, ImVec2(c.x - ds.x * 0.5f, p1.y + 4.f * s), u32(ImVec4(0.75f, 0.78f, 0.84f, 0.9f), alpha), dist);
+    ImVec2 ds = ts::font::get()->CalcTextSizeA(fs - 1.f, 1e9f, 0.f, dist);
+    dl->AddText(ts::font::get(), fs - 1.f, ImVec2(c.x - ds.x * 0.5f, p1.y + 4.f * s), u32(ImVec4(0.75f, 0.78f, 0.84f, 0.9f), alpha), dist);
 }
 } // namespace
 
@@ -156,12 +239,13 @@ std::string demo_asset(const char* rel) {
 #endif
 }
 
-void demo_build(const char* layout_path) {
+void demo_build() {
     using namespace ts;
+    using namespace ts::shell;
 
     // profile: the status is a translatable text, e.g. for a subscription that ends:
-    //   set_user("nova", text("demo.expires", "Expires {0}", {date(expiry_unix_time)}));
-    set_user("nova", text("demo.plan", "Lifetime access"));
+    //   set_user("nova", i18n::text("demo.expires", "Expires {0}", {i18n::date(expiry_unix_time)}));
+    set_user("nova", i18n::text("demo.plan", "Lifetime access"));
 
     // ---- Aim -----------------------------------------------------------------------------------
     auto& aim = tab("Aim", TS_ICON_CROSSHAIR);
@@ -254,19 +338,13 @@ void demo_build(const char* layout_path) {
         });
     }
 
-    // ---- Misc: built from JSON -------------------------------------------------------------------
-    on_action("greet", [] { notify("Hello from JSON", "This button was declared in layout.json", Toast::Success); });
-    on_action("copy_config", [] { config::export_clipboard(); });
-    std::string err;
-    if (layout_path && !load_layout_file(layout_path, &err)) notify("Layout failed to load", err, Toast::Error, 8.f);
-
-    // ---- Toolkit: built only from the public UI toolkit (ts::style, ts::draw, ts::ui, ----------
-    // Group::control, OverlayOpts). See docs/getting-started.md, "Custom controls and overlays".
+    // ---- Toolkit: built only from the public API, like the built-ins (ts::style, ts::draw, ts::ui, --
+    // Group::control, a component and an overlay of the app's own). See docs/getting-started.md.
     auto& kit = tab("Toolkit", TS_ICON_BLOCKS).badge("NEW");
     {
         auto& g = kit.group("Custom controls", 0);
         // a text value with a host-drawn control: saved with configs, undoable, resettable
-        g.control<std::string>("folder", "Video folder", "", [](ControlCtx& c, std::string& v) {
+        g.control<std::string>("folder", "Video folder", "", [](component::Ctx& c, std::string& v) {
             static const char* folders[] = {"~/Videos", "~/Movies/Series", "D:/Media/Anime"};
             static int next = 0;
             Box b = c.control;
@@ -280,10 +358,10 @@ void demo_build(const char* layout_path) {
             return changed;
         })
             .tooltip("A custom control: saved with configs, undoable, and reset from the right-click menu.")
-            .menu_item("Detect automatically", TS_ICON_WAND_SPARKLES, [] { get<std::string>("toolkit.folder").set("~/Videos"); });
+            .menu_item("Detect automatically", TS_ICON_WAND_SPARKLES, [] { settings::get<std::string>("toolkit.folder").set("~/Videos"); });
 
         // an option drawn with ts::draw and plain ImGui buttons, in the theme's colours
-        g.control<int>("marker", "Marker colour", 0, [](ControlCtx& c, int& v) {
+        g.control<int>("marker", "Marker colour", 0, [](component::Ctx& c, int& v) {
             const style::Colors& t = style::colors();
             const ImVec4 colors[] = {t.accent, t.info, t.success, t.warning, t.danger};
             const float d = style::dp(18), gap = style::dp(8);
@@ -295,8 +373,8 @@ void demo_build(const char* layout_path) {
                 ImGui::SetCursorScreenPos(dot.min);
                 ImGui::PushID(i);
                 if (ImGui::InvisibleButton("##dot", dot.size())) { v = i; changed = true; }
-                float hv = motion::anim(ImGui::GetItemID(), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
-                float sel = motion::anim(ImGui::GetID("sel"), v == i ? 1.f : 0.f, 16.f);
+                float hv = animation::anim(ImGui::GetItemID(), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
+                float sel = animation::anim(ImGui::GetID("sel"), v == i ? 1.f : 0.f, 16.f);
                 ImGui::PopID();
                 ImVec2 ctr = dot.center();
                 c.dl->AddCircleFilled(ctr, d * 0.5f - style::dp(2) * (1.f - hv), style::col(colors[i]));
@@ -306,7 +384,7 @@ void demo_build(const char* layout_path) {
         }, {.height = 30});
 
         // a float shown as a segmented control: custom bool / int / float controls take value binds
-        g.control<float>("speed", "Playback speed", 1.f, [](ControlCtx& c, float& v) {
+        g.control<float>("speed", "Playback speed", 1.f, [](component::Ctx& c, float& v) {
             static const float speeds[] = {0.5f, 1.f, 1.5f, 2.f};
             int sel = 1;
             for (int i = 0; i < 4; i++) if (std::fabs(v - speeds[i]) < 0.01f) sel = i;
@@ -316,15 +394,9 @@ void demo_build(const char* layout_path) {
             return true;
         }).tooltip("Right-click to bind keys to speeds, like any built-in slider.");
 
-        // shows the player bar overlay (the app decides when it's visible)
-        g_bar_on = g.control<bool>("player_bar", "Player bar overlay", false, [](ControlCtx& c, bool& v) {
-            ImGui::SetCursorScreenPos(ImVec2(c.control.max.x - style::dp(36), c.control.min.y));
-            return ui::toggle("##bar", &v);
-        }, {.height = 30}).tooltip("A fixed, interactive overlay anchored to the top edge. The app shows it; it isn't listed in Settings > Overlays.");
-
         auto& r = kit.group("Drawn with the toolkit", 1);
         // display-only content in the same row box
-        r.custom_row([](ControlCtx& c) {
+        r.custom_row([](component::Ctx& c) {
             const style::Colors& t = style::colors();
             Box b = c.row;
             c.dl->AddRectFilled(b.min, b.max, style::col(t.raised), style::rounding());
@@ -340,67 +412,13 @@ void demo_build(const char* layout_path) {
             draw::text_in(in, "Season 2  \xC2\xB7  47 min", {.color = t.muted, .size = style::TextSize::Small, .dl = c.dl});
         }, {.height = 64, .full_width = true});
 
-        // stars: hover previews, click sets, the right-click menu resets
-        r.control<int>("rating", "Rating", 3, [](ControlCtx& c, int& v) {
-            const float s = style::dp(22);
-            Box b = c.control;
-            Box stars = b.take_right(5 * s);
-            int hovered = -1;
-            bool changed = false;
-            for (int i = 0; i < 5; i++) {
-                Box star = stars.take_left(s).left(s, s);
-                ImGui::SetCursorScreenPos(star.min);
-                ImGui::PushID(i);
-                if (ImGui::InvisibleButton("##star", star.size())) { v = v == i + 1 ? 0 : i + 1; changed = true; }
-                if (ImGui::IsItemHovered()) hovered = i;
-                ImGui::PopID();
-            }
-            stars = Box(ImVec2(b.max.x - 5 * s, b.min.y), b.max);
-            for (int i = 0; i < 5; i++) {
-                Box star = stars.take_left(s).left(s, s);
-                bool on = hovered >= 0 ? i <= hovered : i < v;
-                ImGui::PushID(i);
-                float lit = motion::anim(ImGui::GetID("lit"), on ? 1.f : 0.f, 20.f);
-                ImGui::PopID();
-                draw::icon_in(star, TS_ICON_STAR, {.color = on ? style::colors().warning : style::colors().faint, .alpha = 0.5f + 0.5f * lit, .px = style::dp(16), .dl = c.dl});
-            }
-            return changed;
-        }, {.height = 30});
-        r.text("Every row in this card is drawn by the app with ts::draw and ts::ui, and still saves, undoes and resets like the built-in items.");
+        // a component of the app's own (Stars, above): a peer of the built-in components
+        r.add<Stars>("rating", "Rating", 3).tooltip("A component class of the app's own: hover previews, click sets, right-click resets or binds keys.");
+        r.text("Every row in this card is drawn by the app with ts::draw and ts::ui, and still saves, undoes and resets like the built-in rows. The player bar (Settings > Overlays) is an overlay of the app's own.");
     }
 
-    // the player bar: a fixed, interactive overlay anchored to the top edge, shown from the toggle above
-    g_bar = &overlay::custom("player_bar", "Player bar", [](ImDrawList* dl, ImVec2 pos, float) {
-        const style::Colors& t = style::colors();
-        const float pad = style::dp(8), btn = style::dp(32), gap = style::dp(6), seek_w = style::dp(220), time_w = style::dp(92);
-        ImVec2 size(pad * 2 + btn * 3 + seek_w + time_w + gap * 4, btn + pad * 2);
-        Box bar = Box::at(pos, size);
-        draw::card(bar, 1.f, style::rounding(style::Shape::Card), dl);
-        Box row = bar.inset(pad, pad);
-        ImGui::SetCursorScreenPos(row.take_left(btn, gap).min);
-        if (ui::icon_button("##play", g_player.playing ? TS_ICON_PAUSE : TS_ICON_PLAY, {.flat = true, .tooltip = "Play / pause"})) g_player.playing = !g_player.playing;
-        Box seek = row.take_left(seek_w, gap);
-        ImGui::SetCursorScreenPos(ImVec2(seek.min.x, seek.center().y - style::dp(12)));
-        ImGui::SetNextItemWidth(seek.w());
-        ui::slider("##seek", &g_player.pos, 0.f, 1.f, "%.2f");
-        char time[48];
-        int sec = (int)(g_player.pos * 1440.f);
-        snprintf(time, sizeof time, "%d:%02d / 24:00", sec / 60, sec % 60);
-        draw::text_in(row.take_left(time_w, gap), time, {.color = t.muted, .size = style::TextSize::Small, .align = draw::Align::Center, .dl = dl});
-        ImGui::SetCursorScreenPos(row.take_left(btn, gap).min);
-        if (ui::icon_button("##subs", TS_ICON_CAPTIONS, {.lit = ui::popover_open("subs"), .flat = true, .tooltip = "Subtitles"})) ui::toggle_popover("subs");
-        if (ui::begin_popover("subs", {.width = 220, .align = 0.5f})) {
-            const char* names[] = {"Off", "English", "Portugu\xC3\xAAs"};
-            const char* codes[] = {nullptr, "en", "pt"};
-            ui::menu_header("Subtitles", "3 tracks");
-            for (int i = 0; i < 3; i++)
-                if (ui::menu_item(names[i], {.hint = codes[i], .checked = g_player.track == i})) g_player.track = i;
-            ui::end_popover();
-        }
-        ImGui::SetCursorScreenPos(row.take_left(btn).min);
-        if (ui::icon_button("##mute", g_player.muted ? TS_ICON_VOLUME_X : TS_ICON_VOLUME_2, {.lit = g_player.muted, .flat = true, .tooltip = "Mute"})) g_player.muted = !g_player.muted;
-        return size;
-    }, {.draggable = false, .listed = false, .interactive = true, .anchor = Anchor::Top, .offset = {0, 20}, .visible = false});
+    // the player bar: an overlay of the app's own (PlayerBar, above), listed in Settings > Overlays
+    overlay::add<PlayerBar>("player_bar", "Player bar");
 
     // ---- Overlays --------------------------------------------------------------------------------
     g_speed = &overlay::graph("speed", "Speed", "u/s", 0.f, 0.f, 160);
@@ -409,9 +427,9 @@ void demo_build(const char* layout_path) {
     overlay::spectators([] {
         // people come and go every few seconds
         // tr() is resolved every frame, so these follow the language
-        const char* first = ts::tr("demo.first_person", "First person");
-        const ts::Spectator all[] = {{"marlow", first}, {"kite", ts::tr("demo.free_cam", "Free cam")}, {"juno_7", first}, {"oslo", ts::tr("demo.third_person", "Third person")}};
-        std::vector<ts::Spectator> now;
+        const char* first = ts::i18n::tr("demo.first_person", "First person");
+        const ts::overlay::Spectator all[] = {{"marlow", first}, {"kite", ts::i18n::tr("demo.free_cam", "Free cam")}, {"juno_7", first}, {"oslo", ts::i18n::tr("demo.third_person", "Third person")}};
+        std::vector<ts::overlay::Spectator> now;
         int phase = (int)(g_time / 3.f);
         for (int i = 0; i < 4; i++) if (((phase + i * 3) % 5) < 3) now.push_back(all[i]);
         return now;
@@ -428,10 +446,9 @@ void demo_frame() {
     acc += ImGui::GetIO().DeltaTime;
     while (acc > 1.f / 60.f) { acc -= 1.f / 60.f; g_speed->push(v); }
 
-    // the player bar shows while its toggle in the Toolkit tab is on; playback moves the seek bar
-    if (g_bar && g_bar_on.valid()) g_bar->set_visible(g_bar_on.value());
+    // playback moves the player bar's seek bar
     if (g_player.playing) {
-        ts::Var<float> speed = ts::get<float>("toolkit.speed");
+        ts::Var<float> speed = ts::settings::get<float>("toolkit.speed");
         g_player.pos += ImGui::GetIO().DeltaTime / 1440.f * (speed.valid() ? speed.value() : 1.f);
         if (g_player.pos > 1.f) g_player.pos = 0.f;
     }
