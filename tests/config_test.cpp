@@ -8,12 +8,12 @@ static int g_fail = 0;
 
 int main() {
     ImGui::CreateContext();
-    ts::Options o;
+    ts::shell::Options o;
     o.load_fonts = false;
     o.config_dir = "/tmp/tessera-test-configs";
-    ts::init(o);
+    ts::shell::init(o);
 
-    auto& g = ts::tab("Aim").subtab("General").group("Targeting");
+    auto& g = ts::shell::tab("Aim").subtab("General").group("Targeting");
     auto on = g.toggle("enabled", "Enabled").keybind(ImGuiKey_F).color(ImVec4(1, 0, 0, 1));
     auto fov = g.slider("fov", "FOV", 1.f, 180.f, 90.f, "%.0f");
     auto smooth = g.slider("smooth", "Smooth", 0.f, 1.f, 0.5f, "%.3f");
@@ -136,7 +136,7 @@ int main() {
 
     // group copy / paste: only that group's settings are touched
     {
-        auto& other = ts::tab("Aim").subtab("General").group("Other");
+        auto& other = ts::shell::tab("Aim").subtab("General").group("Other");
         auto lone = other.slider("lone", "Lone", 0, 10, 5);
         ts::raw(lone) = 9;
         ts::raw(fov) = 33.f;
@@ -180,8 +180,8 @@ int main() {
     }
 
     // bezier: endpoints and a linear curve
-    CHECK(std::fabs(ts::bezier(ImVec4(0.f, 0.f, 1.f, 1.f), 0.3f) - 0.3f) < 0.01f);
-    CHECK(ts::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 0.f) < 0.001f && ts::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 1.f) > 0.999f);
+    CHECK(std::fabs(ts::animation::bezier(ImVec4(0.f, 0.f, 1.f, 1.f), 0.3f) - 0.3f) < 0.01f);
+    CHECK(ts::animation::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 0.f) < 0.001f && ts::animation::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 1.f) > 0.999f);
 
     // point curves: smooth through every point, never past them
     {
@@ -206,9 +206,9 @@ int main() {
         CHECK(inside && smooth);
         ts::Curve ease = ts::Curve::from_bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f));
         CHECK(ease.points.size() == 5 && ease.eval(0.f) == 0.f && ease.eval(1.f) == 1.f);
-        CHECK(std::fabs(ease.eval(0.5f) - ts::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 0.5f)) < 0.03f);
+        CHECK(std::fabs(ease.eval(0.5f) - ts::animation::bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f), 0.5f)) < 0.03f);
 
-        auto curve = ts::tab("Aim").subtab("General").group("Curves").curve("smooth_curve", "Curve");
+        auto curve = ts::shell::tab("Aim").subtab("General").group("Curves").curve("smooth_curve", "Curve");
         ts::raw(curve) = ts::Curve{{0.f, 0.1f}, {0.2f, 0.5f}, {0.45f, 0.45f}, {0.8f, 0.9f}, {1.f, 0.95f}};
         std::string t = ts::config::export_text();
         ts::config::reset();
@@ -246,7 +246,7 @@ int main() {
     // multi-selects keep every bit, up to 60 options (a double would drop bits past 53)
     {
         std::vector<std::string> sixty(60, "x");
-        auto big = ts::tab("Aim").subtab("General").group("Big").multi("big", "Big", sixty);
+        auto big = ts::shell::tab("Aim").subtab("General").group("Big").multi("big", "Big", sixty);
         uint64_t want = (1ull << 59) | (1ull << 54) | 1ull;
         ts::raw(big) = want;
         int saved_count = count.value();
@@ -282,7 +282,7 @@ int main() {
 
     // a default outside the range on purpose (-1 = nothing chosen) survives loading any config
     {
-        auto pick = ts::tab("Aim").subtab("General").group("Pick").combo("pick", "Pick", {"A", "B"}, -1);
+        auto pick = ts::shell::tab("Aim").subtab("General").group("Pick").combo("pick", "Pick", {"A", "B"}, -1);
         ts::raw(fov) = 50.f;
         CHECK(ts::config::import_text(ts::config::export_text(), &err));
         CHECK(pick.value() == -1 && pick.setting()->is_default());
@@ -347,7 +347,7 @@ int main() {
     CHECK(fov.value() == 7.f);
     CHECK(ts::config::remove("test one"));
 
-    ts::shutdown();
+    ts::shell::shutdown();
     ImGui::DestroyContext();
     printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
     return g_fail ? 1 : 0;

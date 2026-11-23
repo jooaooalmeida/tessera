@@ -34,6 +34,24 @@ static std::vector<Page> pages() {
 static void select_page(const Page& p) { ts::select(((ts::Tab*)p.tab)->name(), p.sub); }
 static void ts_close() { ts::set_open(false); }
 static void ts_shutdown() { ts::shutdown(); }
+#else   // 3: module namespaces
+static void ts_render() { ts::shell::render(); }
+static void ts_init_for_diff() {
+    ts::shell::Options o;
+    o.config_dir = "/tmp/tessera-render-diff";
+    o.load_last_config = false;
+    ts::shell::init(o);
+}
+static void ts_pin_watermark() { ts::overlay::watermark_segments([] { return std::vector<std::string>{"nova", "60 fps", "12:00"}; }); }
+static std::vector<Page> pages() {
+    std::vector<Page> r;
+    for (auto& t : ts::ctx().tabs)
+        for (size_t i = 0; i < t->subs_.size(); i++) r.push_back({t->name() + " / " + t->subs_[i]->name(), t.get(), (int)i});
+    return r;
+}
+static void select_page(const Page& p) { ts::shell::select(((ts::shell::Tab*)p.tab)->name(), p.sub); }
+static void ts_close() { ts::shell::set_open(false); }
+static void ts_shutdown() { ts::shell::shutdown(); }
 #endif
 
 static uint64_t fnv(uint64_t h, const void* p, size_t n) {

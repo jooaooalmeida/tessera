@@ -12,14 +12,14 @@
 
 static bool near(float a, float b, float eps = 0.01f) { return std::fabs(a - b) <= eps; }
 
-void toolkit_host(const ts::Options& base) {
-    ts::Options o = base;
+void toolkit_host(const ts::shell::Options& base) {
+    ts::shell::Options o = base;
     o.config_dir = "/tmp/tessera-smoke-host";
     o.watermark = false;
     std::error_code ec;
     std::filesystem::remove_all(o.config_dir, ec);
-    ts::shutdown();
-    ts::init(o);
+    ts::shell::shutdown();
+    ts::shell::init(o);
     frame(3);
 
     // --- theme, metrics, motion, drawing and Box ------------------------------------------------
@@ -27,17 +27,17 @@ void toolkit_host(const ts::Options& base) {
         const ts::style::Colors& c = ts::style::colors();
         CHECK(c.text.w > 0.f && c.surface.w > 0.f && c.accent.w > 0.f);
         CHECK(ts::style::dark());
-        CHECK(near(ts::style::dp(10.f), 10.f * ts::scale()));
+        CHECK(near(ts::style::dp(10.f), 10.f * ts::shell::scale()));
         ts::style::Metrics m = ts::style::metrics();
         CHECK(near(m.row, ts::style::dp(30.f)) && m.field > m.row && m.slider > m.field);
-        CHECK(ts::style::font() && ts::style::font(ts::style::Weight::Bold));
+        CHECK(ts::font::get() && ts::font::get(ts::style::Weight::Bold));
         CHECK(ts::style::text_size(ts::style::TextSize::Small) < ts::style::text_size());
         CHECK(ts::style::rounding(ts::style::Shape::Card) > ts::style::rounding(ts::style::Shape::Small));
         // the theme follows light / dark
-        ts::set_dark(false);
+        ts::theme::set_dark(false);
         frame(60);
         CHECK(!ts::style::dark() && ts::style::colors().bg.x > 0.8f);
-        ts::set_dark(true);
+        ts::theme::set_dark(true);
         frame(60);
         CHECK(ts::style::colors().bg.x < 0.2f);
 
@@ -51,10 +51,10 @@ void toolkit_host(const ts::Options& base) {
         // motion: an eased value settles at its target
         static int key;
         float v = 0.f;
-        for (int i = 0; i < 120; i++) { frame(); v = ts::motion::anim(&key, 1.f); }
+        for (int i = 0; i < 120; i++) { frame(); v = ts::animation::anim(&key, 1.f); }
         CHECK(v == 1.f);
-        CHECK(ts::motion::ease_out(0.f) == 0.f && ts::motion::ease_out(1.f) == 1.f);
-        CHECK(!ts::motion::reduced() && ts::motion::distance(8.f) == 8.f);
+        CHECK(ts::animation::ease_out(0.f) == 0.f && ts::animation::ease_out(1.f) == 1.f);
+        CHECK(!ts::animation::reduced() && ts::animation::distance(8.f) == 8.f);
 
         // drawing into the host's own window
         int drawn = 0;
@@ -78,7 +78,7 @@ void toolkit_host(const ts::Options& base) {
 
     // --- popovers, menus and tooltips in a host window -----------------------------------------
     {
-        ts::set_open(false);
+        ts::shell::set_open(false);
         frame(30);
         struct Pop { const char* id; ImVec2 at; ImVec2 size; ts::ui::PopoverOpts opts; ImVec2 win_pos, win_size; bool drawn; };
         Pop pops[] = {
@@ -181,7 +181,7 @@ void toolkit_host(const ts::Options& base) {
         click(ImVec2(20.f, 20.f));   // a click elsewhere closes it
         frame(40);
 
-        // tooltips from a host window, before and after ts::render()
+        // tooltips from a host window, before and after ts::shell::render()
         int fg_vtx = 0;
         g_host_ui_after = [&] { fg_vtx = ImGui::GetForegroundDrawList()->VtxBuffer.Size; };
         g_host_ui = [&] {
@@ -204,7 +204,7 @@ void toolkit_host(const ts::Options& base) {
         CHECK(fg_vtx == idle_vtx);
         bool hovered_late = false;
         g_host_ui = nullptr;
-        g_host_ui_after = [&] {   // the host's window drawn after ts::render(): shown from the next frame
+        g_host_ui_after = [&] {   // the host's window drawn after ts::shell::render(): shown from the next frame
             ImGui::SetNextWindowPos(ImVec2(0, 0));
             ImGui::SetNextWindowSize(ImVec2(400, 300));
             ImGui::Begin("Host late", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
@@ -227,55 +227,55 @@ void toolkit_host(const ts::Options& base) {
     {
         ImGuiIO& io = ImGui::GetIO();
         g_host_ui = nullptr;
-        ts::set_open(false);
+        ts::shell::set_open(false);
         io.AddMousePosEvent(-100.f, -100.f);
         frame(120);
-        CHECK(!ts::needs_frame());          // idle: a power-saving host can stop rendering
-        CHECK(!ts::wants_mouse() && !ts::wants_keyboard());
+        CHECK(!ts::shell::needs_frame());          // idle: a power-saving host can stop rendering
+        CHECK(!ts::input::wants_mouse() && !ts::input::wants_keyboard());
 
         // after a 5 s idle stretch the host hands over a 5 s delta: Tessera steps at most 1/30 s,
         // so animations started now still animate instead of finishing in one frame
         static int key;
-        ts::motion::anim(&key, 0.f);
+        ts::animation::anim(&key, 0.f);
         frame(1, 5.f);
-        CHECK(near(ts::motion::dt(), 1.f / 30.f, 1e-4f));
-        float v = ts::motion::anim(&key, 1.f);
+        CHECK(near(ts::animation::dt(), 1.f / 30.f, 1e-4f));
+        float v = ts::animation::anim(&key, 1.f);
         CHECK(v > 0.05f && v < 0.6f);
-        CHECK(ts::needs_frame());           // that animation moved this frame
+        CHECK(ts::shell::needs_frame());           // that animation moved this frame
         frame(120);
-        CHECK(!ts::needs_frame());
+        CHECK(!ts::shell::needs_frame());
 
         // a toast keeps the host rendering until it's gone
-        ts::notify("Saved", "", ts::Toast::Success, 0.3f);
+        ts::shell::notify("Saved", "", ts::shell::Toast::Success, 0.3f);
         frame(1, 5.f);                      // the first frame after idle doesn't eat its lifetime
-        CHECK(ts::needs_frame());
+        CHECK(ts::shell::needs_frame());
         frame(5);
-        CHECK(ts::needs_frame());
+        CHECK(ts::shell::needs_frame());
         frame(120);
-        CHECK(!ts::needs_frame());
+        CHECK(!ts::shell::needs_frame());
 
         // opening the menu animates, then the menu sits still
-        ts::set_open(true);
+        ts::shell::set_open(true);
         frame();
-        CHECK(ts::needs_frame());
+        CHECK(ts::shell::needs_frame());
         frame(240);
-        CHECK(!ts::needs_frame());
+        CHECK(!ts::shell::needs_frame());
         // a theme change animates too
-        ts::set_dark(false);
+        ts::theme::set_dark(false);
         frame();
-        CHECK(ts::needs_frame());
+        CHECK(ts::shell::needs_frame());
         frame(240);
-        CHECK(!ts::needs_frame());
-        ts::set_dark(true);
+        CHECK(!ts::shell::needs_frame());
+        ts::theme::set_dark(true);
         frame(240);
 
         // the mouse over the menu belongs to the UI; over the empty screen it's the app's
         io.AddMousePosEvent(640.f, 400.f);
         frame(3);
-        CHECK(ts::wants_mouse());
-        ts::set_open(false);
+        CHECK(ts::input::wants_mouse());
+        ts::shell::set_open(false);
         frame(60);
-        CHECK(!ts::wants_mouse());
+        CHECK(!ts::input::wants_mouse());
 
         // a host control animating on hover keeps frames coming while it moves
         bool hovered = false;
@@ -286,14 +286,14 @@ void toolkit_host(const ts::Options& base) {
             ImGui::SetCursorScreenPos(ImVec2(20, 20));
             ImGui::InvisibleButton("##hover", ImVec2(100, 30));
             hovered = ImGui::IsItemHovered();
-            ts::motion::anim(ImGui::GetItemID(), hovered ? 1.f : 0.f, 18.f);
+            ts::animation::anim(ImGui::GetItemID(), hovered ? 1.f : 0.f, 18.f);
             ImGui::End();
         };
         io.AddMousePosEvent(50.f, 30.f);
         frame(2);
-        CHECK(hovered && ts::needs_frame() && ts::wants_mouse());
+        CHECK(hovered && ts::shell::needs_frame() && ts::input::wants_mouse());
         frame(120);
-        CHECK(!ts::needs_frame());
+        CHECK(!ts::shell::needs_frame());
         g_host_ui = nullptr;
         io.AddMousePosEvent(-100.f, -100.f);
         frame(30);
@@ -367,20 +367,20 @@ void toolkit_host(const ts::Options& base) {
         click(ImVec2(mx[Input].x - 20.f, mn[Input].y + 16.f));
         io.AddInputCharactersUTF8("xyz");
         frame(2);
-        CHECK(name == "abcxyz" && ts::wants_keyboard());
+        CHECK(name == "abcxyz" && ts::input::wants_keyboard());
         click(ImVec2(mn[Input].x + 5.f, mx[Button].y + 100.f));   // elsewhere: the field lets go
-        CHECK(!ts::wants_keyboard());
+        CHECK(!ts::input::wants_keyboard());
         // the key chip captures the next key
         click(ImVec2(mx[Key].x - 30.f, mn[Key].y + 16.f));
         frame(3);
-        CHECK(ts::wants_keyboard());
+        CHECK(ts::input::wants_keyboard());
         io.AddKeyEvent(ImGuiKey_F9, true); frame(); io.AddKeyEvent(ImGuiKey_F9, false); frame(2);
-        CHECK(key.key == ImGuiKey_F9 && !ts::wants_keyboard());
+        CHECK(key.key == ImGuiKey_F9 && !ts::input::wants_keyboard());
         // the colour swatch opens a picker (and nothing changes until the user edits)
         before = changes;
         click(ImVec2(mx[Color].x - 19.f, mn[Color].y + 16.f));
         frame(30);
-        CHECK(ts::wants_mouse() && changes == before && tint.x == 1.f);
+        CHECK(ts::input::wants_mouse() && changes == before && tint.x == 1.f);
         io.AddKeyEvent(ImGuiKey_Escape, true); frame(); io.AddKeyEvent(ImGuiKey_Escape, false); frame(30);
         g_host_ui = nullptr;
         io.AddMousePosEvent(-100.f, -100.f);
@@ -392,8 +392,8 @@ void toolkit_host(const ts::Options& base) {
         ts::Box ctl, label, row;
         bool disabled = false, dir_enabled = true;
         int draws = 0, detected = 0, rows_drawn = 0;
-        auto& g = ts::tab("Host", TS_ICON_PLAY).group("Player");
-        auto dir = g.control<std::string>("video_dir", "Video folder", "", [&](ts::ControlCtx& c, std::string& v) {
+        auto& g = ts::shell::tab("Host", TS_ICON_PLAY).group("Player");
+        auto dir = g.control<std::string>("video_dir", "Video folder", "", [&](ts::component::Ctx& c, std::string& v) {
             ctl = c.control; label = c.label; row = c.row; disabled = c.disabled; draws++;
             ts::Box b = c.control;
             ImGui::SetCursorScreenPos(b.take_right(ts::style::dp(84), ts::style::dp(6)).min);
@@ -406,14 +406,14 @@ void toolkit_host(const ts::Options& base) {
             .enabled_if([&] { return dir_enabled; }, "Turn on the library first")
             .menu_item("Detect automatically", TS_ICON_WAND_SPARKLES, [&] { detected++; });
         int crf_seen = -1;
-        auto crf = g.control<int>("crf", "Quality", 23, [&](ts::ControlCtx& c, int& v) {
+        auto crf = g.control<int>("crf", "Quality", 23, [&](ts::component::Ctx& c, int& v) {
             crf_seen = v;
             ImGui::SetNextItemWidth(c.control.w());
             return ts::ui::slider("##crf", &v, 0, 51);
         }, {.height = 30});
-        g.custom_row([&](ts::ControlCtx& c) { rows_drawn++; ts::draw::text_in(c.row, "Encoder: x264", {.color = ts::style::colors().faint}); }, {.height = 20, .full_width = true});
-        ts::set_open(true);
-        CHECK(ts::select("Host"));
+        g.custom_row([&](ts::component::Ctx& c) { rows_drawn++; ts::draw::text_in(c.row, "Encoder: x264", {.color = ts::style::colors().faint}); }, {.height = 20, .full_width = true});
+        ts::shell::set_open(true);
+        CHECK(ts::shell::select("Host"));
         frame(90);
         CHECK(draws > 0 && rows_drawn > 0 && crf_seen == 23);
         // the row is carved: label on the left, the control on the right
@@ -425,9 +425,9 @@ void toolkit_host(const ts::Options& base) {
         click(browse);
         frame(30);
         CHECK(dir.value() == "/videos/new");
-        CHECK(ts::config::dirty() && ts::can_undo());
-        CHECK(ts::undo() && dir.value().empty());
-        CHECK(ts::redo() && dir.value() == "/videos/new");
+        CHECK(ts::config::dirty() && ts::settings::can_undo());
+        CHECK(ts::settings::undo() && dir.value().empty());
+        CHECK(ts::settings::redo() && dir.value() == "/videos/new");
         // saved with the config, like any setting
         CHECK(ts::config::save("host"));
         frame(30);
@@ -468,11 +468,11 @@ void toolkit_host(const ts::Options& base) {
         frame(30);
 
         // search finds custom controls by label (and draws them in the results)
-        ts::set_search("video folder");
+        ts::shell::set_search("video folder");
         int before = draws;
         frame(30);
         CHECK(draws > before);
-        ts::set_search("");
+        ts::shell::set_search("");
         frame(30);
 
         // a custom int control's own slider edits the setting
@@ -480,8 +480,8 @@ void toolkit_host(const ts::Options& base) {
         crf.set(30);
         frame(5);
         CHECK(crf_seen == 30);
-        CHECK(ts::undo() && crf.value() == 23);
-        ts::set_open(false);
+        CHECK(ts::settings::undo() && crf.value() == 23);
+        ts::shell::set_open(false);
         frame(60);
     }
 
@@ -508,7 +508,7 @@ void toolkit_host(const ts::Options& base) {
                 ts::ui::end_popover();
             }
             return ImVec2(tracks_max.x - pos.x, std::max(b.y, tracks_max.y) - pos.y);
-        }, {.draggable = false, .listed = false, .interactive = true, .anchor = ts::Anchor::BottomRight, .offset = {24, 96}});
+        }, {.draggable = false, .listed = false, .interactive = true, .anchor = ts::overlay::Anchor::BottomRight, .offset = {24, 96}});
         int hud_draws = 0;
         ImVec2 hud_at;
         ts::overlay::custom("hud", "HUD", [&](ImDrawList* dl, ImVec2 pos, float) {   // click-through
@@ -516,8 +516,8 @@ void toolkit_host(const ts::Options& base) {
             hud_at = pos;
             ts::draw::card(ts::Box::at(pos, ImVec2(120, 40)), 1.f, -1.f, dl);
             return ImVec2(120, 40);
-        }, {.draggable = false, .listed = false, .anchor = ts::Anchor::TopLeft, .offset = {20, 20}});
-        ts::set_open(false);
+        }, {.draggable = false, .listed = false, .anchor = ts::overlay::Anchor::TopLeft, .offset = {20, 20}});
+        ts::shell::set_open(false);
         frame(60);
         CHECK(skip.visible() && !skip.opts.draggable && size.x == 0.f);
         size = ImVec2(tracks_max.x - at.x, tracks_max.y - at.y);
@@ -528,13 +528,13 @@ void toolkit_host(const ts::Options& base) {
         ImVec2 btn(at.x + 20.f, at.y + 10.f);
         io.AddMousePosEvent(btn.x, btn.y);
         frame(2);
-        CHECK(ts::wants_mouse());
+        CHECK(ts::input::wants_mouse());
         click(btn);
         CHECK(skips == 1);
         // the click-through HUD never takes the mouse
         io.AddMousePosEvent(hud_at.x + 30.f, hud_at.y + 20.f);
         frame(2);
-        CHECK(!ts::wants_mouse());
+        CHECK(!ts::input::wants_mouse());
 
         // a popover opened from the overlay, above its button and end-aligned with it
         click(ImVec2((tracks_min.x + tracks_max.x) * 0.5f, (tracks_min.y + tracks_max.y) * 0.5f));
@@ -554,7 +554,7 @@ void toolkit_host(const ts::Options& base) {
 
         // with the menu open a fixed overlay doesn't move when dragged, and its controls still work
         ImVec2 before = at;
-        ts::set_open(true);
+        ts::shell::set_open(true);
         frame(60);
         io.AddMousePosEvent(btn.x, btn.y); frame();
         io.AddMouseButtonEvent(0, true); frame();
@@ -571,7 +571,7 @@ void toolkit_host(const ts::Options& base) {
             tools_at = pos;
             if (ts::ui::icon_button("##pin", TS_ICON_PIN)) tool_clicks++;
             return ImGui::GetItemRectSize();
-        }, {.listed = false, .interactive = true, .anchor = ts::Anchor::TopRight, .offset = {20, 20}});
+        }, {.listed = false, .interactive = true, .anchor = ts::overlay::Anchor::TopRight, .offset = {20, 20}});
         frame(30);
         ImVec2 t0 = tools_at, grab(t0.x + 10.f, t0.y + 10.f);
         io.AddMousePosEvent(grab.x, grab.y); frame();
@@ -579,7 +579,7 @@ void toolkit_host(const ts::Options& base) {
         for (int i = 1; i <= 10; i++) { io.AddMousePosEvent(grab.x - 20.f * i, grab.y + 15.f * i); frame(); }
         io.AddMouseButtonEvent(0, false); frame(40);
         CHECK(near(tools_at.x, t0.x - 200.f, 2.f) && near(tools_at.y, t0.y + 150.f, 2.f) && tool_clicks == 0);
-        ts::set_open(false);
+        ts::shell::set_open(false);
         frame(60);
         click(ImVec2(tools_at.x + 10.f, tools_at.y + 10.f));   // menu closed: it's a button again
         CHECK(tool_clicks == 1);
@@ -602,8 +602,8 @@ void toolkit_host(const ts::Options& base) {
         CHECK(skip.visible());
     }
 
-    ts::shutdown();
+    ts::shell::shutdown();
     std::filesystem::remove_all(o.config_dir, ec);
-    ts::init(base);
+    ts::shell::init(base);
     frame(3);
 }

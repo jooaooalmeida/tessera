@@ -1,0 +1,215 @@
+#pragma once
+// Tessera core: the vocabulary types every module shares (values, handles to settings, boxes).
+// Everything else lives in a module namespace: ts::shell, ts::style, ts::ui, ts::component...
+#include "imgui.h"
+#include "icons.h"
+
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <initializer_list>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <vector>
+
+#define TESSERA_VERSION "0.2.0"   // becomes 0.3.0 when refactor/components merges
+// Bumped when the public API's shape changes (tools/render_diff builds against several levels).
+#define TESSERA_API_LEVEL 3
+
+namespace ts {
+
+// ---------------------------------------------------------------------------------------------
+// Values
+// ---------------------------------------------------------------------------------------------
+enum class BindMode : uint8_t { Hold = 0, Toggle = 1, Always = 2 };
+
+// A key plus optional modifiers that must be held with it (ImGuiMod_Ctrl | ImGuiMod_Shift | ...).
+// Build one from a chord: Keybind(ImGuiMod_Ctrl | ImGuiKey_P, BindMode::Toggle).
+struct Keybind {
+    ImGuiKey key = ImGuiKey_None;
+    BindMode mode = BindMode::Hold;
+    int mods = 0;
+    Keybind() = default;
+    Keybind(ImGuiKey k, BindMode m = BindMode::Hold, int md = 0) : key(k), mode(m), mods(md) {}
+    Keybind(ImGuiKeyChord chord, BindMode m) : key((ImGuiKey)(chord & ~ImGuiMod_Mask_)), mode(m), mods(chord & ImGuiMod_Mask_) {}
+    bool operator==(const Keybind& o) const { return key == o.key && mode == o.mode && mods == o.mods; }
+    bool operator!=(const Keybind& o) const { return !(*this == o); }
+};
+
+// A smoothing / easing curve: points from x = 0 to x = 1 (y in 0..1), joined by a smooth line that
+// passes through every point and never overshoots them (monotone cubic), so it stays a valid easing
+// however the points are placed. The first and last point sit at x = 0 and x = 1. Up to 16 points.
+//   float k = curve.eval(t);           // t in 0..1
+struct Curve {
+    static constexpr int kMaxPoints = 16;
+    std::vector<ImVec2> points;
+    Curve() : points{ImVec2(0, 0), ImVec2(1, 1)} {}
+    Curve(std::initializer_list<ImVec2> p) : points(p) {}
+    // Points along a CSS-style cubic bezier (x1, y1, x2, y2), e.g. ease = (0.25, 0.1, 0.25, 1).
+    static Curve from_bezier(ImVec4 cubic, int inner_points = 3);
+    float eval(float x) const;
+    bool operator==(const Curve& o) const {
+        if (points.size() != o.points.size()) return false;
+        for (size_t i = 0; i < points.size(); i++) if (points[i].x != o.points[i].x || points[i].y != o.points[i].y) return false;
+        return true;
+    }
+    bool operator!=(const Curve& o) const { return !(*this == o); }
+};
+
+enum class Kind : uint8_t { Bool, Int, Float, Color, Key, Mask, Text, Vec2, List, Curve };
+
+template <class T> struct kind_of;
+template <> struct kind_of<bool>        { static constexpr Kind value = Kind::Bool; };
+template <> struct kind_of<int>         { static constexpr Kind value = Kind::Int; };
+template <> struct kind_of<float>       { static constexpr Kind value = Kind::Float; };
+template <> struct kind_of<ImVec4>      { static constexpr Kind value = Kind::Color; };
+template <> struct kind_of<Keybind>     { static constexpr Kind value = Kind::Key; };
+template <> struct kind_of<uint64_t>    { static constexpr Kind value = Kind::Mask; };
+template <> struct kind_of<std::string> { static constexpr Kind value = Kind::Text; };
+template <> struct kind_of<ImVec2>      { static constexpr Kind value = Kind::Vec2; };
+template <> struct kind_of<std::vector<std::string>> { static constexpr Kind value = Kind::List; };
+template <> struct kind_of<Curve>       { static constexpr Kind value = Kind::Curve; };
+
+// Private types the handles point at.
+struct Setting;
+struct Item;
+namespace shell { class Group; }
+namespace component { struct Ctx; struct Opts; }
+
+namespace detail {
+void* value(Setting* s);
+void changed(Setting* s);
+Setting* lookup(std::string_view path, Kind kind);
+void bind(Setting* s, void* external);
+void set_local(Setting* s);
+void item_tooltip(Item* it, std::string_view text);
+void item_badge(Item* it, std::string_view text);
+void item_visible(Item* it, std::function<bool()> fn);
+void item_enabled(Item* it, std::function<bool()> fn, std::string_view reason);
+void item_on_change(Item* it, std::function<void()> fn);
+Setting* item_color(Item* it, ImVec4 def, bool alpha);
+Setting* item_keybind(Item* it, Keybind k);
+Setting* item_color_setting(Item* it);
+Setting* item_keybind_setting(Item* it);
+void item_hotkey(Item* it, Keybind k, const void* value);
+bool active(Setting* s);
+bool key_active(Setting* s);
+bool key_pressed(Setting* s);
+ImVec4 live_color(Setting* s, float along);
+Item* item_control(shell::Group* g, std::string_view id, std::string_view label, Kind kind, const void* def, std::function<bool(component::Ctx&, void*)> fn, const component::Opts& o);
+Setting* item_setting(Item* it);
+void item_menu(Item* it, std::string_view label, const char* icon, std::function<void()> fn);
+} // namespace detail
+
+// A stable handle to a value owned by Tessera (or bound to one of yours). Cheap to copy;
+// value() is a pointer read, so keep handles around instead of looking values up per frame.
+template <class T> class Var {
+public:
+    Var() = default;
+    explicit Var(Setting* s) : s_(s) {}
+    // The stored value. Change it with set(), so listeners hear about it.
+    const T& value() const { return *static_cast<const T*>(detail::value(s_)); }
+    void set(const T& v) { *static_cast<T*>(detail::value(s_)) = v; detail::changed(s_); }   // fires on_change, marks config dirty
+    bool valid() const { return s_ != nullptr; }
+    Setting* setting() const { return s_; }
+
+    // Whether the setting is in effect right now, i.e. the menu shows it as on and usable:
+    //  - not greyed out: its group's header switch is on and its enabled_if() / visible_if() hold
+    //  - toggles and checkboxes: also on and, if a key is bound, its condition holds
+    //  - keybinds: also the key condition holds (held / toggled on / always)
+    //  - a toggle's attached colour or key: the same as the toggle
+    // Use it to decide whether a feature runs; value() is the stored value, whatever the state.
+    bool active() const { return detail::active(s_); }
+    // Keybinds: the key went down this frame.
+    template <class U = T, std::enable_if_t<std::is_same<U, Keybind>::value, int> = 0>
+    bool pressed() const { return detail::key_pressed(s_); }
+    // Colours can be animated by the user (rainbow, pulse, two-colour gradient): the colour to draw
+    // with right now. `along` (0..1) picks a point on a gradient, e.g. the height of a bar.
+    template <class U = T, std::enable_if_t<std::is_same<U, ImVec4>::value, int> = 0>
+    ImVec4 live(float along = 0.f) const { return detail::live_color(s_, along); }
+    // Curves: y at x (0..1).
+    template <class U = T, std::enable_if_t<std::is_same<U, Curve>::value, int> = 0>
+    float eval(float x) const { return value().eval(x); }
+
+protected:
+    Setting* s_ = nullptr;
+};
+
+// What builders return: a Var plus chainable options for the widget that owns it.
+template <class T> class Ref : public Var<T> {
+public:
+    Ref(Item* it, Setting* s) : Var<T>(s), item_(it) {}
+
+    Ref& tooltip(std::string_view text) { detail::item_tooltip(item_, text); return *this; }
+    // Small pill after the label ("NEW", "BETA").
+    Ref& badge(std::string_view text) { detail::item_badge(item_, text); return *this; }
+    Ref& visible_if(std::function<bool()> fn) { detail::item_visible(item_, std::move(fn)); return *this; }
+    // Greyed out while fn() is false. reason is shown when the disabled row is hovered.
+    Ref& enabled_if(std::function<bool()> fn, std::string_view reason = {}) { detail::item_enabled(item_, std::move(fn), reason); return *this; }
+    Ref& on_change(std::function<void(const T&)> fn) {
+        Var<T> self(this->s_);
+        detail::item_on_change(item_, [self, fn] { fn(self.value()); });
+        return *this;
+    }
+    // Store the value in your own variable. Its current value becomes the default.
+    Ref& bind(T* external) { detail::bind(this->s_, external); return *this; }
+    // Keep this value out of shared configs (saved per machine, like theme or menu key).
+    Ref& local() { detail::set_local(this->s_); return *this; }
+    // A default value bind: while the key is held (or toggled on), the setting takes `value`.
+    // Users add their own from the right-click menu. Toggles, sliders, combos and segmented controls.
+    Ref& hotkey(ImGuiKeyChord key, const T& value, BindMode mode = BindMode::Hold) {
+        detail::item_hotkey(item_, Keybind(key, mode), &value); return *this;
+    }
+    // A row of your own in this setting's right-click menu, after Reset / Copy / Paste
+    // ("Pick file...", "Detect automatically"). icon: TS_ICON_*.
+    Ref& menu_item(std::string_view label, const char* icon, std::function<void()> fn) { detail::item_menu(item_, label, icon, std::move(fn)); return *this; }
+    Ref& menu_item(std::string_view label, std::function<void()> fn) { return menu_item(label, nullptr, std::move(fn)); }
+
+    // --- toggles / checkboxes only ---
+    // Attach a colour swatch to the row (stored as "<path>.color").
+    Ref& color(ImVec4 def = ImVec4(0.063f, 0.725f, 0.506f, 1.f), bool alpha = true) {
+        static_assert(std::is_same<T, bool>::value, "color() attaches to toggles");
+        detail::item_color(item_, def, alpha); return *this;
+    }
+    // Attach a keybind to the row (stored as "<path>.key"). active() then also checks the key.
+    Ref& keybind(ImGuiKeyChord key = ImGuiKey_None, BindMode mode = BindMode::Hold) {
+        static_assert(std::is_same<T, bool>::value, "keybind() attaches to toggles");
+        detail::item_keybind(item_, Keybind(key, mode)); return *this;
+    }
+    Var<ImVec4> color_var() const { return Var<ImVec4>(detail::item_color_setting(item_)); }
+    Var<Keybind> keybind_var() const { return Var<Keybind>(detail::item_keybind_setting(item_)); }
+
+    Item* item() const { return item_; }
+
+private:
+    Item* item_;
+};
+
+// A rectangle you carve pieces off: rows are built as "take the control from the right, the label
+// gets the rest" instead of hand-computed offsets. Coordinates are screen pixels.
+struct Box {
+    ImVec2 min, max;
+    Box() = default;
+    Box(ImVec2 a, ImVec2 b) : min(a), max(b) {}
+    static Box at(ImVec2 p, ImVec2 size) { return Box(p, ImVec2(p.x + size.x, p.y + size.y)); }
+    float w() const { return max.x - min.x; }
+    float h() const { return max.y - min.y; }
+    ImVec2 size() const { return ImVec2(w(), h()); }
+    ImVec2 center() const { return ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f); }
+    bool empty() const { return max.x <= min.x || max.y <= min.y; }
+    bool contains(ImVec2 p) const { return p.x >= min.x && p.y >= min.y && p.x < max.x && p.y < max.y; }
+    Box inset(float x, float y) const { return Box(ImVec2(min.x + x, min.y + y), ImVec2(max.x - x, max.y - y)); }
+    // cut a piece off one side; the box keeps the rest (minus the gap)
+    Box take_left(float width, float gap = 0.f) { Box r(min, ImVec2(min.x + width, max.y)); min.x += width + gap; return r; }
+    Box take_right(float width, float gap = 0.f) { Box r(ImVec2(max.x - width, min.y), max); max.x -= width + gap; return r; }
+    Box take_top(float height, float gap = 0.f) { Box r(min, ImVec2(max.x, min.y + height)); min.y += height + gap; return r; }
+    Box take_bottom(float height, float gap = 0.f) { Box r(ImVec2(min.x, max.y - height), max); max.y -= height + gap; return r; }
+    // a box of the given size centred vertically at the right / left edge
+    Box right(float width, float height) const { float y = std::round(min.y + (h() - height) * 0.5f); return Box(ImVec2(max.x - width, y), ImVec2(max.x, y + height)); }
+    Box left(float width, float height) const { float y = std::round(min.y + (h() - height) * 0.5f); return Box(ImVec2(min.x, y), ImVec2(min.x + width, y + height)); }
+};
+
+
+} // namespace ts

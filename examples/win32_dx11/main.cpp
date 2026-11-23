@@ -104,9 +104,9 @@ int main(int, char**) {
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_device, g_context);
 
-    ts::Options opt;
+    ts::shell::Options opt;
     opt.language_dir = demo_asset("lang");
-    ts::init(opt);
+    ts::shell::init(opt);
     demo_build();
 
     bool done = false, presented = true;
@@ -141,7 +141,7 @@ int main(int, char**) {
         ImGui::NewFrame();
 
         demo_frame();
-        ts::render();
+        ts::shell::render();
 
         ImGui::Render();
         const float clear[4] = {0.09f, 0.11f, 0.15f, 1.f};
@@ -152,7 +152,7 @@ int main(int, char**) {
         presented = true;
     }
 
-    ts::shutdown();
+    ts::shell::shutdown();
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

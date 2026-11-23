@@ -4,7 +4,7 @@
 // "\n" for a line break) or a JSON object whose nested objects join with dots ("_" is the
 // object's own text). Settings are
 // keyed by their path, so the same ids you use in code ("aim.general.fov") translate them.
-// Built-in strings use "ui.*" keys; export_language_template() writes every key in use.
+// Built-in strings use "ui.*" keys; i18n::export_template() writes every key in use.
 #include "internal.h"
 
 #include <algorithm>
@@ -217,20 +217,20 @@ const char* ui_text(const char* key) {
 bool mac_keys() { return ImGui::GetIO().ConfigMacOSXBehaviors; }
 const char* shortcut_mod() { return mac_keys() ? ui_text("ui.key_cmd") : ui_text("ui.key_ctrl"); }
 
-const char* tr(const char* key, const char* fallback) {
+const char* i18n::tr(const char* key, const char* fallback) {
     Context& c = ctx();
     if (c.app_strings.find(key) == c.app_strings.end()) c.app_strings[key] = fallback ? fallback : "";
     auto t = c.lang.find(key);
     return t != c.lang.end() ? t->second.c_str() : fallback;
 }
 
-Text text(std::string_view key, std::string_view fallback, std::vector<std::string> args) {
+Text i18n::text(std::string_view key, std::string_view fallback, std::vector<std::string> args) {
     Text t{std::string(key), std::string(fallback), std::move(args)};
     if (has_ctx()) ctx().app_strings.emplace(t.key, t.fallback);
     return t;
 }
 
-std::string Text::str() const {
+std::string i18n::Text::str() const {
     std::string pattern = key.empty() ? fallback : tr(key.c_str(), fallback.c_str());
     std::string out;
     for (size_t i = 0; i < pattern.size(); i++) {
@@ -243,7 +243,7 @@ std::string Text::str() const {
     return out;
 }
 
-std::string date(int64_t unix_seconds) {
+std::string i18n::date(int64_t unix_seconds) {
     std::time_t t = (std::time_t)unix_seconds;
     std::tm tmv = *std::localtime(&t);
     char b[64];
@@ -359,7 +359,7 @@ static bool parse_lines(std::string_view text, std::unordered_map<std::string, s
     return true;
 }
 
-bool load_language_text(std::string_view text, std::string* error) {
+bool i18n::load_text(std::string_view text, std::string* error) {
     Context& c = ctx();
     std::unordered_map<std::string, std::string> m;
     if (!parse_lines(text, m, error)) return false;
@@ -377,15 +377,15 @@ bool load_language_text(std::string_view text, std::string* error) {
     return true;
 }
 
-bool load_language(const char* path, std::string* error) {
+bool i18n::load(const char* path, std::string* error) {
     std::ifstream f(path, std::ios::binary);
     if (!f) { if (error) *error = std::string("can't open ") + path; return false; }
     std::stringstream ss;
     ss << f.rdbuf();
-    return load_language_text(ss.str(), error);
+    return i18n::load_text(ss.str(), error);
 }
 
-void reset_language() {
+void i18n::reset() {
     Context& c = ctx();
     c.lang.clear();
     c.lang_gen++;
@@ -412,7 +412,7 @@ std::string language_display_name(const std::string& path) {
     return file.substr(0, file.find('.'));
 }
 
-bool export_language_template(const char* path) {
+bool i18n::export_template(const char* path) {
     Context& c = ctx();
     std::ofstream f(path, std::ios::binary);
     if (!f) return false;

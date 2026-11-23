@@ -8,7 +8,7 @@
 
 extern int g_fail;
 extern ImVec2 g_display;
-// the host's own ImGui code, run every frame before / after ts::render()
+// the host's own ImGui code, run every frame before / after ts::shell::render()
 extern std::function<void()> g_host_ui;
 extern std::function<void()> g_host_ui_after;
 
@@ -17,6 +17,6 @@ void frame(int n = 1, float dt = 1.f / 60.f);
 // move the mouse to p, press and release a button (three frames)
 void click(ImVec2 p, int button = 0);
 // a host that uses only the public UI toolkit
-void toolkit_host(const ts::Options& o);
+void toolkit_host(const ts::shell::Options& o);
 
 #define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); g_fail++; } } while (0)

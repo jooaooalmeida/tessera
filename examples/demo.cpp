@@ -1,5 +1,5 @@
-// Tessera demo menu. Backend independent: call demo_build() once after ts::init(), and
-// demo_frame() every frame before ts::render().
+// Tessera demo menu. Backend independent: call demo_build() once after ts::shell::init(), and
+// demo_frame() every frame before ts::shell::render().
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "demo.h"
 
@@ -19,12 +19,12 @@
 #endif
 
 namespace {
-ts::Graph* g_speed = nullptr;
+ts::overlay::Graph* g_speed = nullptr;
 ts::Ref<bool>* g_bhop = nullptr;
 float g_time = 0.f;
 
 // the Toolkit tab's player bar overlay and what it controls
-ts::Overlay* g_bar = nullptr;
+ts::overlay::Overlay* g_bar = nullptr;
 ts::Var<bool> g_bar_on;
 struct Player { bool playing = true, muted = false; float pos = 0.35f; int track = 1; } g_player;
 
@@ -107,7 +107,7 @@ void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
         dl->AddRectFilledMultiColor(ImVec2(h0.x, top), h1, u32(ImVec4(0.30f, 0.86f, 0.45f, 1), alpha), u32(ImVec4(0.30f, 0.86f, 0.45f, 1), alpha),
                                     u32(ImVec4(0.95f, 0.75f, 0.25f, 1), alpha), u32(ImVec4(0.95f, 0.75f, 0.25f, 1), alpha));
     }
-    ImFont* f = ts::font_bold();
+    ImFont* f = ts::font::get(ts::style::Weight::Bold);
     float fs = 12.f * s;
     if (g_esp.names.active()) {
         const char* name = "nova";
@@ -116,8 +116,8 @@ void draw_esp_preview(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     }
     char dist[32];
     snprintf(dist, sizeof dist, "%d m", std::min(42, g_esp.dist.value()));
-    ImVec2 ds = ts::font_body()->CalcTextSizeA(fs - 1.f, 1e9f, 0.f, dist);
-    dl->AddText(ts::font_body(), fs - 1.f, ImVec2(c.x - ds.x * 0.5f, p1.y + 4.f * s), u32(ImVec4(0.75f, 0.78f, 0.84f, 0.9f), alpha), dist);
+    ImVec2 ds = ts::font::get()->CalcTextSizeA(fs - 1.f, 1e9f, 0.f, dist);
+    dl->AddText(ts::font::get(), fs - 1.f, ImVec2(c.x - ds.x * 0.5f, p1.y + 4.f * s), u32(ImVec4(0.75f, 0.78f, 0.84f, 0.9f), alpha), dist);
 }
 } // namespace
 
@@ -158,10 +158,11 @@ std::string demo_asset(const char* rel) {
 
 void demo_build() {
     using namespace ts;
+    using namespace ts::shell;
 
     // profile: the status is a translatable text, e.g. for a subscription that ends:
-    //   set_user("nova", text("demo.expires", "Expires {0}", {date(expiry_unix_time)}));
-    set_user("nova", text("demo.plan", "Lifetime access"));
+    //   set_user("nova", i18n::text("demo.expires", "Expires {0}", {i18n::date(expiry_unix_time)}));
+    set_user("nova", i18n::text("demo.plan", "Lifetime access"));
 
     // ---- Aim -----------------------------------------------------------------------------------
     auto& aim = tab("Aim", TS_ICON_CROSSHAIR);
@@ -255,12 +256,12 @@ void demo_build() {
     }
 
     // ---- Toolkit: built only from the public UI toolkit (ts::style, ts::draw, ts::ui, ----------
-    // Group::control, OverlayOpts). See docs/getting-started.md, "Custom controls and overlays".
+    // Group::control, overlay::Opts). See docs/getting-started.md, "Custom controls and overlays".
     auto& kit = tab("Toolkit", TS_ICON_BLOCKS).badge("NEW");
     {
         auto& g = kit.group("Custom controls", 0);
         // a text value with a host-drawn control: saved with configs, undoable, resettable
-        g.control<std::string>("folder", "Video folder", "", [](ControlCtx& c, std::string& v) {
+        g.control<std::string>("folder", "Video folder", "", [](component::Ctx& c, std::string& v) {
             static const char* folders[] = {"~/Videos", "~/Movies/Series", "D:/Media/Anime"};
             static int next = 0;
             Box b = c.control;
@@ -274,10 +275,10 @@ void demo_build() {
             return changed;
         })
             .tooltip("A custom control: saved with configs, undoable, and reset from the right-click menu.")
-            .menu_item("Detect automatically", TS_ICON_WAND_SPARKLES, [] { get<std::string>("toolkit.folder").set("~/Videos"); });
+            .menu_item("Detect automatically", TS_ICON_WAND_SPARKLES, [] { settings::get<std::string>("toolkit.folder").set("~/Videos"); });
 
         // an option drawn with ts::draw and plain ImGui buttons, in the theme's colours
-        g.control<int>("marker", "Marker colour", 0, [](ControlCtx& c, int& v) {
+        g.control<int>("marker", "Marker colour", 0, [](component::Ctx& c, int& v) {
             const style::Colors& t = style::colors();
             const ImVec4 colors[] = {t.accent, t.info, t.success, t.warning, t.danger};
             const float d = style::dp(18), gap = style::dp(8);
@@ -289,8 +290,8 @@ void demo_build() {
                 ImGui::SetCursorScreenPos(dot.min);
                 ImGui::PushID(i);
                 if (ImGui::InvisibleButton("##dot", dot.size())) { v = i; changed = true; }
-                float hv = motion::anim(ImGui::GetItemID(), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
-                float sel = motion::anim(ImGui::GetID("sel"), v == i ? 1.f : 0.f, 16.f);
+                float hv = animation::anim(ImGui::GetItemID(), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
+                float sel = animation::anim(ImGui::GetID("sel"), v == i ? 1.f : 0.f, 16.f);
                 ImGui::PopID();
                 ImVec2 ctr = dot.center();
                 c.dl->AddCircleFilled(ctr, d * 0.5f - style::dp(2) * (1.f - hv), style::col(colors[i]));
@@ -300,7 +301,7 @@ void demo_build() {
         }, {.height = 30});
 
         // a float shown as a segmented control: custom bool / int / float controls take value binds
-        g.control<float>("speed", "Playback speed", 1.f, [](ControlCtx& c, float& v) {
+        g.control<float>("speed", "Playback speed", 1.f, [](component::Ctx& c, float& v) {
             static const float speeds[] = {0.5f, 1.f, 1.5f, 2.f};
             int sel = 1;
             for (int i = 0; i < 4; i++) if (std::fabs(v - speeds[i]) < 0.01f) sel = i;
@@ -311,14 +312,14 @@ void demo_build() {
         }).tooltip("Right-click to bind keys to speeds, like any built-in slider.");
 
         // shows the player bar overlay (the app decides when it's visible)
-        g_bar_on = g.control<bool>("player_bar", "Player bar overlay", false, [](ControlCtx& c, bool& v) {
+        g_bar_on = g.control<bool>("player_bar", "Player bar overlay", false, [](component::Ctx& c, bool& v) {
             ImGui::SetCursorScreenPos(ImVec2(c.control.max.x - style::dp(36), c.control.min.y));
             return ui::toggle("##bar", &v);
         }, {.height = 30}).tooltip("A fixed, interactive overlay anchored to the top edge. The app shows it; it isn't listed in Settings > Overlays.");
 
         auto& r = kit.group("Drawn with the toolkit", 1);
         // display-only content in the same row box
-        r.custom_row([](ControlCtx& c) {
+        r.custom_row([](component::Ctx& c) {
             const style::Colors& t = style::colors();
             Box b = c.row;
             c.dl->AddRectFilled(b.min, b.max, style::col(t.raised), style::rounding());
@@ -335,7 +336,7 @@ void demo_build() {
         }, {.height = 64, .full_width = true});
 
         // stars: hover previews, click sets, the right-click menu resets
-        r.control<int>("rating", "Rating", 3, [](ControlCtx& c, int& v) {
+        r.control<int>("rating", "Rating", 3, [](component::Ctx& c, int& v) {
             const float s = style::dp(22);
             Box b = c.control;
             Box stars = b.take_right(5 * s);
@@ -354,7 +355,7 @@ void demo_build() {
                 Box star = stars.take_left(s).left(s, s);
                 bool on = hovered >= 0 ? i <= hovered : i < v;
                 ImGui::PushID(i);
-                float lit = motion::anim(ImGui::GetID("lit"), on ? 1.f : 0.f, 20.f);
+                float lit = animation::anim(ImGui::GetID("lit"), on ? 1.f : 0.f, 20.f);
                 ImGui::PopID();
                 draw::icon_in(star, TS_ICON_STAR, {.color = on ? style::colors().warning : style::colors().faint, .alpha = 0.5f + 0.5f * lit, .px = style::dp(16), .dl = c.dl});
             }
@@ -394,7 +395,7 @@ void demo_build() {
         ImGui::SetCursorScreenPos(row.take_left(btn).min);
         if (ui::icon_button("##mute", g_player.muted ? TS_ICON_VOLUME_X : TS_ICON_VOLUME_2, {.lit = g_player.muted, .flat = true, .tooltip = "Mute"})) g_player.muted = !g_player.muted;
         return size;
-    }, {.draggable = false, .listed = false, .interactive = true, .anchor = Anchor::Top, .offset = {0, 20}, .visible = false});
+    }, {.draggable = false, .listed = false, .interactive = true, .anchor = overlay::Anchor::Top, .offset = {0, 20}, .visible = false});
 
     // ---- Overlays --------------------------------------------------------------------------------
     g_speed = &overlay::graph("speed", "Speed", "u/s", 0.f, 0.f, 160);
@@ -403,9 +404,9 @@ void demo_build() {
     overlay::spectators([] {
         // people come and go every few seconds
         // tr() is resolved every frame, so these follow the language
-        const char* first = ts::tr("demo.first_person", "First person");
-        const ts::Spectator all[] = {{"marlow", first}, {"kite", ts::tr("demo.free_cam", "Free cam")}, {"juno_7", first}, {"oslo", ts::tr("demo.third_person", "Third person")}};
-        std::vector<ts::Spectator> now;
+        const char* first = ts::i18n::tr("demo.first_person", "First person");
+        const ts::overlay::Spectator all[] = {{"marlow", first}, {"kite", ts::i18n::tr("demo.free_cam", "Free cam")}, {"juno_7", first}, {"oslo", ts::i18n::tr("demo.third_person", "Third person")}};
+        std::vector<ts::overlay::Spectator> now;
         int phase = (int)(g_time / 3.f);
         for (int i = 0; i < 4; i++) if (((phase + i * 3) % 5) < 3) now.push_back(all[i]);
         return now;
@@ -425,7 +426,7 @@ void demo_frame() {
     // the player bar shows while its toggle in the Toolkit tab is on; playback moves the seek bar
     if (g_bar && g_bar_on.valid()) g_bar->set_visible(g_bar_on.value());
     if (g_player.playing) {
-        ts::Var<float> speed = ts::get<float>("toolkit.speed");
+        ts::Var<float> speed = ts::settings::get<float>("toolkit.speed");
         g_player.pos += ImGui::GetIO().DeltaTime / 1440.f * (speed.valid() ? speed.value() : 1.f);
         if (g_player.pos > 1.f) g_player.pos = 0.f;
     }

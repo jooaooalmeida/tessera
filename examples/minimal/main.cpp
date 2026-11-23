@@ -45,13 +45,13 @@ int main() {
     ImGui_ImplOpenGL3_Init(glsl);
 
     // Tessera: set up once, after the ImGui context and backends, before the first frame
-    ts::Options opt;
+    ts::shell::Options opt;
     opt.title = "My App";
     opt.menu_key = ImGuiKey_Insert;                     // shows / hides the menu
-    ts::init(opt);
+    ts::shell::init(opt);
 
     // Tessera: build the menu. Keep the handles: reading one is a pointer read.
-    auto& scene = ts::tab("Scene", TS_ICON_SHAPES);
+    auto& scene = ts::shell::tab("Scene", TS_ICON_SHAPES);
     auto& look = scene.group("Circle");
     auto show = look.toggle("show", "Show circle", true).color(ImVec4(0.06f, 0.73f, 0.51f, 1.f));
     auto radius = look.slider("radius", "Radius", 10.f, 300.f, 120.f, "%.0f px");
@@ -63,10 +63,10 @@ int main() {
     auto spin = motion.toggle("spin", "Spin", true).keybind(ImGuiKey_S, ts::BindMode::Toggle)
                     .tooltip("Turns with S as well. Right-click any setting for more.");
     auto speed = motion.slider("speed", "Speed", 0.f, 5.f, 1.f, "%.1f");
-    motion.button("Say hello", [] { ts::notify("Hello", "Buttons run any code you give them.", ts::Toast::Success); });
+    motion.button("Say hello", [] { ts::shell::notify("Hello", "Buttons run any code you give them.", ts::shell::Toast::Success); });
 
     // Tessera: an overlay widget that stays on screen even when the menu is closed
-    ts::Graph& fps = ts::overlay::graph("fps", "Frame rate", "fps");
+    ts::overlay::Graph& fps = ts::overlay::graph("fps", "Frame rate", "fps");
 
     float angle = 0.f;
     while (!glfwWindowShouldClose(window)) {
@@ -94,7 +94,7 @@ int main() {
         // Clicks and keys that land on the menu shouldn't also reach your app
         if (!io.WantCaptureMouse && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { /* your click handling */ }
 
-        ts::render();                                   // Tessera: every frame, between NewFrame and Render
+        ts::shell::render();                                   // Tessera: every frame, between NewFrame and Render
 
         ImGui::Render();
         int w, h;
@@ -106,7 +106,7 @@ int main() {
         glfwSwapBuffers(window);
     }
 
-    ts::shutdown();                                     // Tessera: before destroying the ImGui context
+    ts::shell::shutdown();                                     // Tessera: before destroying the ImGui context
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();

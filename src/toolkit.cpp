@@ -14,7 +14,7 @@ static ImDrawList* dl_or(ImDrawList* dl) { return dl ? dl : ImGui::GetWindowDraw
 // ---------------------------------------------------------------------------------------------
 // Host integration
 // ---------------------------------------------------------------------------------------------
-bool needs_frame() {
+bool shell::needs_frame() {
     Context& c = ctx();
     if (c.first_frame || c.busy_frame >= c.render_frame) return true;   // something moved in the last frame
     if (!c.toasts.empty() || c.capture_id || c.flash_t > 0.f) return true;
@@ -26,13 +26,18 @@ bool needs_frame() {
     }
     return false;
 }
-bool wants_mouse() {
+bool input::wants_mouse() {
     Context& c = ctx();
     if (ImGui::GetIO().WantCaptureMouse || c.toast_hovered || c.overlay_hovered || c.dragging) return true;
     for (auto& kv : c.popups) if (kv.second.open) return true;   // a click outside an open popover only closes it
     return false;
 }
-bool wants_keyboard() { return ImGui::GetIO().WantTextInput || ctx().capture_id != nullptr; }
+std::string input::key_name(const Keybind& k) {
+    char b[64];
+    key_label(k, b, sizeof b);
+    return b;
+}
+bool input::wants_keyboard() { return ImGui::GetIO().WantTextInput || ctx().capture_id != nullptr; }
 
 // ---------------------------------------------------------------------------------------------
 // style
@@ -60,7 +65,6 @@ float text_size(TextSize s) {
     }
     return fs;
 }
-ImFont* font(Weight w) { return w == Weight::Bold ? ctx().bold : ctx().body; }
 float rounding(Shape s) {
     switch (s) {
     case Shape::Small: return 6_dp;
@@ -76,7 +80,7 @@ Metrics metrics() { return Metrics{30_dp, 32_dp, 44_dp, 34_dp, 6_dp, 14_dp}; }
 // ---------------------------------------------------------------------------------------------
 // motion
 // ---------------------------------------------------------------------------------------------
-namespace motion {
+namespace animation {
 float anim(ImGuiID id, float target, float speed) { return ts::anim(id, target, speed); }
 float anim(const void* key, float target, float speed) { return ts::anim(ImHashData(&key, sizeof key, 0x70A4u), target, speed); }
 float anim(const char* str_id, float target, float speed) { return ts::anim(str_id, target, speed); }
@@ -86,14 +90,14 @@ float distance(float px) { return motion_px(px); }
 bool reduced() { return reduced_motion(); }
 float dt() { return ctx().dt; }
 double time() { return ctx().time; }
-} // namespace motion
+} // namespace animation
 
 // ---------------------------------------------------------------------------------------------
 // draw
 // ---------------------------------------------------------------------------------------------
 namespace draw {
 static ImVec4 text_color(const ImVec4& c) { return c.w < 0.f ? ctx().theme.text : c; }
-static ImFont* text_font(const TextOpts& o) { return style::font(o.weight); }
+static ImFont* text_font(const TextOpts& o) { return font::get(o.weight); }
 static float text_px(const TextOpts& o) { return o.px > 0.f ? o.px : style::text_size(o.size); }
 
 void text_in(const Box& b, const char* s, const TextOpts& o) {
@@ -111,7 +115,7 @@ void text(ImVec2 p, const char* s, const TextOpts& o, float wrap) {
 ImVec2 text_size(const char* s, const TextOpts& o, float wrap) {
     return text_font(o)->CalcTextSizeA(text_px(o), FLT_MAX, wrap, s);
 }
-float cap_height(style::TextSize s, style::Weight w) { return ts::cap_height(style::font(w), style::text_size(s)); }
+float cap_height(style::TextSize s, style::Weight w) { return ts::cap_height(font::get(w), style::text_size(s)); }
 
 void icon_at(ImVec2 center, const char* icon, const IconOpts& o) {
     icon_centered(dl_or(o.dl), center, o.px > 0.f ? o.px : ctx().fs, col(text_color(o.color), o.alpha), icon);

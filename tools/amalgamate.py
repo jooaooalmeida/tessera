@@ -23,11 +23,21 @@ def read(p):
 def strip_pragma(text):
     return re.sub(r"^#pragma once\s*\n", "", text, flags=re.M)
 
-version = re.search(r'#define TESSERA_VERSION "([^"]+)"', read(os.path.join(inc, "tessera.h"))).group(1)
+version = re.search(r'#define TESSERA_VERSION "([^"]+)"', read(os.path.join(inc, "core.h"))).group(1)
 
-# --- public part: tessera.h with icons.h inlined ---------------------------------------------
-public = strip_pragma(read(os.path.join(inc, "tessera.h")))
-public = public.replace('#include "icons.h"', strip_pragma(read(os.path.join(inc, "icons.h"))).strip())
+# --- public part: tessera.h with every module header it includes inlined, once each ---------
+def expand(name, seen):
+    if name in seen:
+        return ""
+    seen.add(name)
+    text = strip_pragma(read(os.path.join(inc, name)))
+    def repl(m):   # Tessera's own headers only; imgui.h stays an include
+        if not os.path.exists(os.path.join(inc, m.group(1))):
+            return m.group(0)
+        return expand(m.group(1), seen).strip()
+    return re.sub(r'^#include "([a-z0-9_]+\.h)"[^\n]*$', repl, text, flags=re.M)
+
+public = expand("tessera.h", set())
 
 # --- implementation --------------------------------------------------------------------------
 def inline_fonts(text):

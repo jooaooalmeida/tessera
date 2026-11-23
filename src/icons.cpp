@@ -21,7 +21,7 @@ std::string utf8(unsigned int cp) {
 }
 } // namespace
 
-std::string icon(std::string_view name) {
+std::string font::icon(std::string_view name) {
     auto it = std::lower_bound(std::begin(kIcons), std::end(kIcons), name, [](const IconName& a, std::string_view b) { return std::string_view(a.name) < b; });
     if (it == std::end(kIcons) || std::string_view(it->name) != name) return {};
     return utf8(it->cp);

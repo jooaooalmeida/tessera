@@ -14,6 +14,28 @@
 
 namespace ts {
 
+// The implementation refers to these often; the public API keeps them in their modules.
+using shell::Group;
+using shell::Subtab;
+using shell::Tab;
+using shell::Options;
+using shell::KeybindListMode;
+using shell::Toast;
+using shell::notify;
+using shell::tab;
+using settings::undo;
+using settings::redo;
+using animation::bezier;
+using overlay::Overlay;
+using overlay::Graph;
+using overlay::Spectator;
+using overlay::Anchor;
+using OverlayOpts = overlay::Opts;
+using i18n::Text;
+using i18n::tr;
+using ControlCtx = component::Ctx;
+using ControlOpts = component::Opts;
+
 // Tessera's own access to a handle's value: readable and writable, without firing on_change
 // (the public API only offers value() and set()).
 template <class T> T& raw(const Var<T>& v) { return *static_cast<T*>(detail::value(v.setting())); }

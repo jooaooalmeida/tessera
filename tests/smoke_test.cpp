@@ -42,9 +42,9 @@ static const bool g_crash_trace = (SetUnhandledExceptionFilter(crash_trace), tru
 int g_fail = 0;
 ImVec2 g_display(1280, 800);
 
-// the host's own ImGui code for the next frames (runs before ts::render(), like a host's windows)
+// the host's own ImGui code for the next frames (runs before ts::shell::render(), like a host's windows)
 std::function<void()> g_host_ui;
-std::function<void()> g_host_ui_after;   // after ts::render()
+std::function<void()> g_host_ui_after;   // after ts::shell::render()
 
 void frame(int n, float dt) {
     for (int i = 0; i < n; i++) {
@@ -53,7 +53,7 @@ void frame(int n, float dt) {
         io.DeltaTime = dt;
         ImGui::NewFrame();
         if (g_host_ui) g_host_ui();
-        ts::render();
+        ts::shell::render();
         if (g_host_ui_after) g_host_ui_after();
         ImGui::Render();
         // pretend to be a renderer: accept texture uploads
@@ -80,47 +80,47 @@ int main() {
     io.ConfigMacOSXBehaviors = false;   // same modifier mapping on every platform
     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
 
-    ts::Options o;
+    ts::shell::Options o;
     o.config_dir = "/tmp/tessera-smoke";
-    ts::init(o);
-    auto& g = ts::tab("Aim", TS_ICON_CROSSHAIR).subtab("General").group("Targeting");
+    ts::shell::init(o);
+    auto& g = ts::shell::tab("Aim", TS_ICON_CROSSHAIR).subtab("General").group("Targeting");
     auto on = g.toggle("enabled", "Enabled", true).keybind(ImGuiMod_Ctrl | ImGuiKey_K, ts::BindMode::Toggle).color();
     auto fov = g.slider("fov", "Field of view", 1.f, 180.f, 90.f, "%.0f").hotkey(ImGuiKey_LeftAlt, 10.f);
     auto style = g.segmented("style", "Style", {"2D", "Corners", "3D"}, 1);
     auto curve = g.curve("curve", "Curve");
     auto names = g.list("names", "Names", {"a"});
     g.preview(120.f, [](ImDrawList* dl, ImVec2 a, ImVec2 b) { dl->AddRect(a, b, IM_COL32_WHITE); });
-    auto& h = ts::tab("Aim").subtab("General").group("Header");
+    auto& h = ts::shell::tab("Aim").subtab("General").group("Header");
     auto master = h.header_toggle("master", true);
     auto inner = h.slider("inner", "Inner", 0, 10, 3);
-    ts::overlay::spectators([] { return std::vector<ts::Spectator>{{"kite", "Free cam"}}; });
+    ts::overlay::spectators([] { return std::vector<ts::overlay::Spectator>{{"kite", "Free cam"}}; });
     ts::overlay::watermark_ping([] { return 30.f; });
     frame(30);
 
     // undo / redo: one change = one step
     fov.set(42.f);
     frame(2);
-    CHECK(ts::can_undo());
-    CHECK(ts::undo() && fov.value() == 90.f);
+    CHECK(ts::settings::can_undo());
+    CHECK(ts::settings::undo() && fov.value() == 90.f);
     CHECK(ts::ctx().toasts.front().body == "Field of view: 42  \xE2\x86\x92  90");   // what changed, from -> to
-    CHECK(ts::redo() && fov.value() == 42.f);
+    CHECK(ts::settings::redo() && fov.value() == 42.f);
     CHECK(ts::ctx().toasts.front().body == "Field of view: 90  \xE2\x86\x92  42");
     {   // key widgets show the chord
         auto panic = g.keybind("panic", "Panic");
         frame(2);
         panic.set(ts::Keybind(ImGuiMod_Ctrl | ImGuiKey_K, ts::BindMode::Hold));
         frame(2);
-        CHECK(ts::undo() && panic.value().key == ImGuiKey_None);
+        CHECK(ts::settings::undo() && panic.value().key == ImGuiKey_None);
         CHECK(ts::ctx().toasts.front().body == "Panic: Ctrl+K  \xE2\x86\x92  None");
     }
     on.set(false);
     frame(2);
-    CHECK(ts::undo() && on.value() == true);
+    CHECK(ts::settings::undo() && on.value() == true);
     CHECK(ts::ctx().toasts.front().body == "Enabled: Off  \xE2\x86\x92  On");
     // several settings changed in one go (like a config load) undo together
     ts::raw(style) = 2; ts::raw(inner) = 7; ts::raw(names).push_back("b");
     frame(2);
-    CHECK(ts::undo() && style.value() == 1 && inner.value() == 3 && names.value().size() == 1);
+    CHECK(ts::settings::undo() && style.value() == 1 && inner.value() == 3 && names.value().size() == 1);
     CHECK(fov.value() == 42.f);
 
     // value binds: holding Alt shows 10 but configs and undo keep the real value
@@ -131,7 +131,7 @@ int main() {
     io.AddKeyEvent(ImGuiKey_LeftAlt, false); io.AddKeyEvent(ImGuiMod_Alt, false);
     frame(2);
     CHECK(fov.value() == 42.f);
-    CHECK(ts::undo() && fov.value() == 90.f);   // the bind didn't leave history steps behind
+    CHECK(ts::settings::undo() && fov.value() == 90.f);   // the bind didn't leave history steps behind
 
     // an edit made while a bind holds its value is kept when the key is released
     fov.set(42.f);
@@ -194,16 +194,16 @@ int main() {
     frame(2);
 
     // search: results and keyboard selection
-    ts::set_search("field");
+    ts::shell::set_search("field");
     frame(3);
     CHECK(ts::ctx().search_count == 1);
-    ts::set_search("");
+    ts::shell::set_search("");
     // search ignores case for accented letters too
     auto accent_item = g.toggle("acao", "A\xC3\xA7\xC3\xA3o r\xC3\xA1pida");
-    ts::set_search("A\xC3\x87\xC3\x83O R\xC3\x81PIDA");
+    ts::shell::set_search("A\xC3\x87\xC3\x83O R\xC3\x81PIDA");
     frame(3);
     CHECK(ts::ctx().search_count == 1);
-    ts::set_search("");
+    ts::shell::set_search("");
     (void)accent_item;
 
     // animated colour
@@ -215,7 +215,7 @@ int main() {
     CHECK(a.x != b.x || a.y != b.y || a.z != b.z);   // rainbow moves
 
     // active() is the same on every handle; attached colour and key follow their toggle
-    auto on_by_path = ts::get<bool>("aim.general.enabled");
+    auto on_by_path = ts::settings::get<bool>("aim.general.enabled");
     CHECK(on_by_path.valid() && on_by_path.active() == on.active());
     CHECK(on.color_var().active() == on.active() && on.keybind_var().active() == on.active());
     // enabled_if greys a row out, and a greyed-out row is not in effect
@@ -224,38 +224,38 @@ int main() {
     style.set(2);
     CHECK(gated.active());
     style.set(1);
-    CHECK(ts::get<float>("aim.general.fov").active());   // a slider in a usable row is in effect
+    CHECK(ts::settings::get<float>("aim.general.fov").active());   // a slider in a usable row is in effect
 
     // scale: everything lays out again at 150%, and back
-    ts::set_scale(1.5f);
+    ts::shell::set_scale(1.5f);
     frame(5);
-    CHECK(ts::scale() == 1.5f);
-    ts::set_scale(1.f);
+    CHECK(ts::shell::scale() == 1.5f);
+    ts::shell::set_scale(1.f);
     frame(5);
 
     // open every built-in page once (draw paths for all widgets)
     for (auto& t : ts::ctx().tabs)
-        for (size_t i = 0; i < t->subs_.size(); i++) { ts::select(t->name(), (int)i); frame(3); }
+        for (size_t i = 0; i < t->subs_.size(); i++) { ts::shell::select(t->name(), (int)i); frame(3); }
 
     // right-click a row opens its menu; a group menu via the header
-    ts::select("Aim");
+    ts::shell::select("Aim");
     frame(10);
     click(ImVec2(640, 400), 1);
     frame(10);
 
     // languages: the template round-trips, and a translation renames things
     std::filesystem::create_directories("/tmp/tessera-smoke");
-    CHECK(ts::export_language_template("/tmp/tessera-smoke/en.lang"));
-    CHECK(ts::load_language_text("aim = Mira\naim.general.fov = Campo de visão\nui.results = %d resultados\n"));
+    CHECK(ts::i18n::export_template("/tmp/tessera-smoke/en.lang"));
+    CHECK(ts::i18n::load_text("aim = Mira\naim.general.fov = Campo de visão\nui.results = %d resultados\n"));
     frame(2);
     CHECK(ts::ctx().tabs[0]->label_ == "Mira");
     CHECK(fov.item()->label == "Campo de visão");
-    CHECK(!ts::load_language_text("ui.results = %s broken\n") || strcmp(ts::ui_text("ui.results"), "%d results") == 0);   // placeholder mismatch is ignored
-    ts::reset_language();
+    CHECK(!ts::i18n::load_text("ui.results = %s broken\n") || strcmp(ts::ui_text("ui.results"), "%d results") == 0);   // placeholder mismatch is ignored
+    ts::i18n::reset();
     CHECK(fov.item()->label == "Field of view");
     // list rows that finished leaving are dropped (nothing piles up over a session)
     {
-        ts::select("Aim");
+        ts::shell::select("Aim");
         frame(5);
         for (int i = 0; i < 20; i++) { ts::raw(names).push_back("n" + std::to_string(i)); frame(); ts::raw(names).pop_back(); frame(); }
         frame(90);
@@ -265,16 +265,16 @@ int main() {
     // the curve editor: undo sees point edits
     curve.set(ts::Curve{{0.f, 0.f}, {0.5f, 0.7f}, {1.f, 1.f}});
     frame(2);
-    CHECK(ts::undo() && curve.value().points.size() == 5);
+    CHECK(ts::settings::undo() && curve.value().points.size() == 5);
 
     // reduced motion and high contrast don't break anything
-    ts::get<bool>("settings.interface.reduced_motion").set(true);
-    ts::get<bool>("settings.interface.high_contrast").set(true);
+    ts::settings::get<bool>("settings.interface.reduced_motion").set(true);
+    ts::settings::get<bool>("settings.interface.high_contrast").set(true);
     frame(10);
 
     // the menu's size is a share of the screen: it keeps its proportions at another resolution
     {
-        ts::set_open(true);
+        ts::shell::set_open(true);
         ts::raw(ts::ctx().menu_size) = ImVec2(6000.f, 7000.f);   // 60% x 70%
         frame(30);
         ImGuiWindow* mw = ImGui::FindWindowByName("##tessera");
@@ -314,7 +314,7 @@ int main() {
 
     // a toast's hover animation entry goes away with the toast
     {
-        ts::notify("Bye", "", ts::Toast::Info, 0.05f);
+        ts::shell::notify("Bye", "", ts::shell::Toast::Info, 0.05f);
         ImGuiID id = ImHashStr("tessera_toast") ^ ts::ctx().toast_counter;
         frame(2);
         CHECK(ts::ctx().anims.count(id) == 1);
@@ -329,38 +329,38 @@ int main() {
         ImGui::SetCurrentContext(other);
         ImGui::GetIO().Fonts->AddFontDefault();
         int other_fonts = ImGui::GetIO().Fonts->Fonts.Size;
-        ts::shutdown();
+        ts::shell::shutdown();
         CHECK(ImGui::GetIO().Fonts->Fonts.Size == other_fonts);
         ImGui::DestroyContext(other);
         ImGui::SetCurrentContext(mine);
-        ts::init(o);
+        ts::shell::init(o);
         frame(3);
     }
 
     // shutdown + init starts clean: no doubled fonts, no strings from the old context
     {
-        CHECK(ts::load_language_text("ui.search_placeholder = Procurar\n"));
+        CHECK(ts::i18n::load_text("ui.search_placeholder = Procurar\n"));
         frame(2);
         CHECK(strcmp(ts::ui_text("ui.search_placeholder"), "Procurar") == 0);
         int fonts = ImGui::GetIO().Fonts->Fonts.Size;
         // a saved interface scale and menu size come back as they were (no rescaling at startup)
-        ts::set_scale(1.5f);
+        ts::shell::set_scale(1.5f);
         frame(5);
         ts::raw(ts::ctx().menu_size) = ImVec2(5000.f, 6000.f);
         ts::ctx().menu_size.set(ImVec2(5000.f, 6000.f));
         frame(30);   // the per-machine file saves itself
-        ts::shutdown();
-        ts::init(o);
+        ts::shell::shutdown();
+        ts::shell::init(o);
         frame(3);
-        CHECK(ts::scale() == 1.5f);
+        CHECK(ts::shell::scale() == 1.5f);
         CHECK(ts::raw(ts::ctx().menu_size).x == 5000.f && ts::raw(ts::ctx().menu_size).y == 6000.f);
-        ts::set_scale(1.f);
+        ts::shell::set_scale(1.f);
         ts::ctx().menu_size.set(ImVec2(-1, -1));
         frame(30);
         CHECK(ImGui::GetIO().Fonts->Fonts.Size == fonts);
-        CHECK(ts::load_language_text("ui.search_placeholder = Suchen\n"));   // same language counter as before
+        CHECK(ts::i18n::load_text("ui.search_placeholder = Suchen\n"));   // same language counter as before
         CHECK(strcmp(ts::ui_text("ui.search_placeholder"), "Suchen") == 0);
-        ts::tab("Again").group("G").toggle("x", "X");
+        ts::shell::tab("Again").group("G").toggle("x", "X");
         frame(10);
     }
 
@@ -368,16 +368,16 @@ int main() {
     {
         auto overlays_sub = [] {
             for (auto& s : ts::ctx().settings_tab->subs_) if (s->slug_ == "overlays") return s.get();
-            return (ts::Subtab*)nullptr;
+            return (ts::shell::Subtab*)nullptr;
         };
         std::error_code ec;
         std::filesystem::remove_all("/tmp/tessera-smoke-ov", ec);
-        ts::Options q = o;
+        ts::shell::Options q = o;
         q.config_dir = "/tmp/tessera-smoke-ov";
         q.watermark = false;
-        ts::shutdown();
-        ts::init(q);
-        auto vol = ts::tab("App").group("Audio").slider("vol", "Volume", 0, 100, 50);
+        ts::shell::shutdown();
+        ts::shell::init(q);
+        auto vol = ts::shell::tab("App").group("Audio").slider("vol", "Volume", 0, 100, 50);
         frame(3);
         CHECK(!overlays_sub());
         CHECK(ts::ctx().overlays.empty());
@@ -391,34 +391,34 @@ int main() {
         frame(2);
         CHECK(overlays_sub() && ts::ctx().keybinds_registered);
         CHECK(ts::ctx().overlays.size() == 1);
-        ts::get<bool>("overlays.keybinds.enabled").set(true);
-        ts::get<ImVec2>("overlays.keybinds.anchor").set(ImVec2(1234, 5678));
+        ts::settings::get<bool>("overlays.keybinds.enabled").set(true);
+        ts::settings::get<ImVec2>("overlays.keybinds.anchor").set(ImVec2(1234, 5678));
         CHECK(ts::config::save("ov"));
         frame(30);   // the per-machine file saves itself
 
         // next start: the bind only comes with the config, so the list is registered late and
         // still gets its saved state (config) and position (per-machine)
-        ts::shutdown();
-        ts::init(q);
-        auto vol2 = ts::tab("App").group("Audio").slider("vol", "Volume", 0, 100, 50);
+        ts::shell::shutdown();
+        ts::shell::init(q);
+        auto vol2 = ts::shell::tab("App").group("Audio").slider("vol", "Volume", 0, 100, 50);
         (void)vol2;
         frame(3);
         CHECK(ts::ctx().keybinds_registered && overlays_sub());
-        CHECK(ts::raw(ts::get<bool>("overlays.keybinds.enabled")) == true);
-        ImVec2 at = ts::raw(ts::get<ImVec2>("overlays.keybinds.anchor"));
+        CHECK(ts::raw(ts::settings::get<bool>("overlays.keybinds.enabled")) == true);
+        ImVec2 at = ts::raw(ts::settings::get<ImVec2>("overlays.keybinds.anchor"));
         CHECK(at.x == 1234 && at.y == 5678);
         frame(3);
         CHECK(!ts::ctx().config_dirty);
 
         // forced off: never registered. A custom overlay of the app's own brings the subtab back
-        q.keybind_list = ts::KeybindListMode::Never;
-        ts::shutdown();
-        ts::init(q);
-        ts::tab("App").group("Keys").keybind("panic", "Panic", ImGuiKey_F6);
+        q.keybind_list = ts::shell::KeybindListMode::Never;
+        ts::shell::shutdown();
+        ts::shell::init(q);
+        ts::shell::tab("App").group("Keys").keybind("panic", "Panic", ImGuiKey_F6);
         frame(3);
         CHECK(!ts::ctx().keybinds_registered && !overlays_sub());
         // a host-controlled overlay isn't listed: still no subtab, and its visibility is never saved
-        ts::OverlayOpts host_opts;
+        ts::overlay::Opts host_opts;
         host_opts.listed = false;
         auto& hosted = ts::overlay::custom("bar", "Bar", [](ImDrawList*, ImVec2, float) { return ImVec2(10, 10); }, host_opts);
         frame(2);
@@ -430,14 +430,14 @@ int main() {
         CHECK(!ts::ctx().by_path["overlays.bar.enabled"]->history);       // not undoable
         ts::overlay::custom("mine", "Mine", [](ImDrawList*, ImVec2, float) { return ImVec2(10, 10); });
         frame(2);
-        ts::Subtab* sub = overlays_sub();
+        ts::shell::Subtab* sub = overlays_sub();
         CHECK(sub && !sub->groups_.empty() && sub->groups_[0]->items_.size() == 1 && sub->groups_[0]->items_[0]->id == "mine");
 
         // the default host: watermark first, the keybind list right after it, then the app's own
-        ts::shutdown();
-        ts::init(o);
+        ts::shell::shutdown();
+        ts::shell::init(o);
         ts::overlay::custom("mine", "Mine", [](ImDrawList*, ImVec2, float) { return ImVec2(10, 10); });
-        ts::tab("App").group("Keys").keybind("panic", "Panic", ImGuiKey_F6);
+        ts::shell::tab("App").group("Keys").keybind("panic", "Panic", ImGuiKey_F6);
         frame(3);
         sub = overlays_sub();
         CHECK(sub);
@@ -452,7 +452,7 @@ int main() {
     // a host built only from the public UI toolkit (tests/toolkit_host.cpp sees just the public header)
     toolkit_host(o);
 
-    ts::shutdown();
+    ts::shell::shutdown();
     ImGui::DestroyContext();
     printf(g_fail ? "%d FAILED\n" : "smoke: all passed\n", g_fail);
     return g_fail ? 1 : 0;

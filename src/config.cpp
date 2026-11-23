@@ -898,10 +898,10 @@ static std::vector<std::string> language_files(std::vector<std::string>* names) 
 static void apply_language_setting() {
     Context& c = ctx();
     const std::string& v = raw(c.language);
-    if (v.empty()) { reset_language(); return; }
+    if (v.empty()) { i18n::reset(); return; }
     std::string err;
     std::string path = (fs::path(c.opt.language_dir) / v).string();
-    if (!load_language(path.c_str(), &err)) notify(ui_text("ui.language_failed"), err, Toast::Error, 5.f);
+    if (!i18n::load(path.c_str(), &err)) notify(ui_text("ui.language_failed"), err, Toast::Error, 5.f);
     else if (!c.first_frame && ImGui::GetFrameCount() > 1) notify(language_display_name(path), ui_text("ui.language_loaded"), Toast::Success, 2.f);
 }
 

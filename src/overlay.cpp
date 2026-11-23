@@ -682,7 +682,7 @@ void overlays_frame() {
 // ---------------------------------------------------------------------------------------------
 // Notifications
 // ---------------------------------------------------------------------------------------------
-void notify(std::string_view title, std::string_view body, Toast type, float seconds) {
+void shell::notify(std::string_view title, std::string_view body, Toast type, float seconds) {
     Context& c = ctx();
     ToastItem t;
     t.title = std::string(title);

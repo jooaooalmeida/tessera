@@ -115,9 +115,9 @@ static bool step(std::vector<HistoryEntry>& from, std::vector<HistoryEntry>& to,
     return true;
 }
 
-bool undo() { return step(ctx().undo, ctx().redo, true); }
-bool redo() { return step(ctx().redo, ctx().undo, false); }
-bool can_undo() { return !ctx().undo.empty(); }
-bool can_redo() { return !ctx().redo.empty(); }
+bool settings::undo() { return step(ctx().undo, ctx().redo, true); }
+bool settings::redo() { return step(ctx().redo, ctx().undo, false); }
+bool settings::can_undo() { return !ctx().undo.empty(); }
+bool settings::can_redo() { return !ctx().redo.empty(); }
 
 } // namespace ts

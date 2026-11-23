@@ -46,9 +46,9 @@ int main() {
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl);
 
-    ts::Options opt;                                   // 1. after the ImGui context and backends
+    ts::shell::Options opt;                                   // 1. after the ImGui context and backends
     opt.language_dir = demo_asset("lang");
-    ts::init(opt);
+    ts::shell::init(opt);
     demo_build();
 
     while (!glfwWindowShouldClose(window)) {
@@ -58,7 +58,7 @@ int main() {
         ImGui::NewFrame();
 
         demo_frame();
-        ts::render();                                  // 2. every frame, between NewFrame and Render
+        ts::shell::render();                                  // 2. every frame, between NewFrame and Render
 
         ImGui::Render();
         int w, h;
@@ -70,7 +70,7 @@ int main() {
         glfwSwapBuffers(window);
     }
 
-    ts::shutdown();                                    // 3. before destroying the ImGui context
+    ts::shell::shutdown();                                    // 3. before destroying the ImGui context
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
