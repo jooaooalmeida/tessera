@@ -189,13 +189,11 @@ Ref<std::string> shell::Group::input(std::string_view id, std::string_view label
     return add<component::Input>(id, label, std::move(def), std::move(hint));
 }
 Ref<std::vector<std::string>> shell::Group::list(std::string_view id, std::string_view label, std::vector<std::string> def, std::string hint) {
-    auto r = make_ref<std::vector<std::string>>(detail::state(this), IT_List, id, label, def);
-    r.row()->hint = std::move(hint);
-    return r;
+    return add<component::List>(id, label, std::move(def), std::move(hint));
 }
 Ref<Curve> shell::Group::curve(std::string_view id, std::string_view label, Curve def) {
     normalize_curve(def);
-    return make_ref<Curve>(detail::state(this), IT_Curve, id, label, def);
+    return add<component::CurveEditor>(id, label, std::move(def));
 }
 Ref<Curve> shell::Group::curve(std::string_view id, std::string_view label, ImVec4 bezier_def) {
     return curve(id, label, Curve::from_bezier(bezier_def));
@@ -205,10 +203,9 @@ Ref<bool> shell::Group::header_toggle(std::string_view id, bool def) {
     g->header_ = make_setting(g->path(id), Kind::Bool);
     g->header_->cur.b = g->header_->def.b = def;
     // an invisible item owns it, so search, undo labels and translations see a name
-    Row* it = g->new_row(IT_Header, id, g->label_);
-    it->s = g->header_;
+    Row* it = add_row_for(g, id, g->label_, std::make_unique<component::Toggle>(), g->header_);
     it->visible = [] { return false; };
-    g->header_->owner = it;
+    it->header = true;
     return Ref<bool>(it, g->header_);
 }
 shell::Group& shell::Group::button(std::string_view label, std::function<void()> fn, const char* icon, bool primary) {

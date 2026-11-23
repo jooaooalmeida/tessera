@@ -374,6 +374,7 @@ public:
     bool draw(Ctx& c, std::vector<std::string>& value) override;
 
 private:
+    friend struct detail::RowAccess;
     std::string hint_;               // add field hint
     detail::ListState state_;        // row animations, drag and the add field
 };

@@ -39,6 +39,7 @@ struct Row {
     std::function<bool()> visible, enabled;
     ImGuiID uid = 0;
     std::unique_ptr<component::Base> comp;   // IT_Component: what the row is
+    bool header = false;        // owns its group's header switch: hidden, the card header draws it
 
     // runtime
     detail::SliderState slider_state;   // sliders (until phase 3 moves them into components)
@@ -67,6 +68,7 @@ struct Row {
 // Tessera's side of component::Base: the private link from a component to its row.
 struct RowAccess {
     static void attach(component::Base& c, Row* r) { c.row_ = r; }
+    static size_t list_entries(const component::List& l) { return l.state_.rows.size(); }   // tests
 };
 } // namespace detail
 

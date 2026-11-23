@@ -270,7 +270,7 @@ int main() {
         frame(5);
         for (int i = 0; i < 20; i++) { ts::raw(names).push_back("n" + std::to_string(i)); frame(); ts::raw(names).pop_back(); frame(); }
         frame(90);
-        CHECK(names.row()->list_rows.size() == names.value().size());
+        CHECK(ts::detail::RowAccess::list_entries(*static_cast<ts::component::List*>(names.row()->comp.get())) == names.value().size());
     }
 
     // the curve editor: undo sees point edits

@@ -731,8 +731,6 @@ void color_button(Row& it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 
 float item_height(Row& it, float width) {
     if (it.comp) return it.comp->height(width);
     switch (it.type) {
-    case IT_Curve: return 20_dp + 6_dp + 132_dp;
-    case IT_List: return list_height(it);
     default: return K_ROW;
     }
 }
@@ -1115,7 +1113,6 @@ void clamp_value(Setting* s, Value& v) {
         return;
     }
     switch (it->type) {
-    case IT_Curve: normalize_curve(v.cv); break;
     default: break;
     }
 }
@@ -1178,7 +1175,6 @@ bool item_modified(Row& it) {
 
 static float label_center_y(Row& it, float w) {
     switch (it.type) {
-    case IT_Curve: case IT_List: return 10_dp;
     default: return -1.f;
     }
 }
@@ -1268,8 +1264,6 @@ void draw_item(Row& it, float w) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     if (it.comp) draw_component(it, w);
     else switch (it.type) {
-    case IT_Curve: draw_curve(it, w); break;
-    case IT_List: draw_list(it, w); break;
     default: break;
     }
     if (disabled) ImGui::EndDisabled();
