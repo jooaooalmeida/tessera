@@ -56,6 +56,8 @@ features from the same public layers users get:
 |---|---|
 | `include/tessera/` | public headers (the API reference) |
 | `src/` | the implementation; `src/internal.h` is private |
+| `src/components/`, `src/overlays/`, `src/shell/` | built-in components, overlays and the shell's UI: public headers only (`tessera_public_only`) |
+| `src/runtime/` | the machinery the public API sits on: init and the frame loop, the menu window, the layout tree, the overlay host, toasts |
 | `single_include/tessera.h` | generated one-file distribution (`tools/amalgamate.py`) |
 | `examples/` | the demo menu and one host per backend |
 | `tests/` | `config_test.cpp` (codec), `smoke_test.cpp` (headless frames), `toolkit_host.cpp` (public-only host) |

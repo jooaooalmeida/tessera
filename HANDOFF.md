@@ -4,7 +4,7 @@ The state of the work in progress, so a new session can pick it up without the h
 one. **Update this file at the end of every task** (see CONTRIBUTING.md, rule 11). Keep it short:
 what's done, what's next, and anything a newcomer would trip over.
 
-Last updated: 2026-11-23, after phase 5.
+Last updated: 2026-11-23, after phase 6.
 
 ## Current work: the component library refactor
 
@@ -29,8 +29,8 @@ Last updated: 2026-11-23, after phase 5.
 | 3: port the remaining components | done | `1ce6efc` (options / strings hooks, sliders), `de4032d` (combo, multi, select, segmented, file combo), `69fefd3` (colour, keybind, input), `2a287e8` (list, curve, header switch), `cdab384` (ItemType, switches, per-type fields removed), `256b6e7` (components built from public headers only) |
 | 4: attachments | done | `e822d58` (attachments on any row, `attachment_line()`, slider tests) |
 | 5: Overlay API | done | `a0d3086` (Overlay API, built-ins ported, host in `src/shell/`, overlay test) |
-| 6: shell on public layers | **next** | |
-| 7: reference, docs, demo | to do | |
+| 6: shell on public layers | done | `431e02f` (runtime moved to `src/runtime/`), `5a4ae7e` (shell UI from public headers only) |
+| 7: reference, docs, demo | **next** | |
 | 8: agent skill (with the skill-creator skill) | to do | |
 
 ## Where things are now
@@ -39,8 +39,10 @@ Last updated: 2026-11-23, after phase 5.
   `ts::settings`, `ts::component`, `ts::overlay`, `ts::style`, `ts::animation`, `ts::draw`,
   `ts::font`, `ts::ui`, `ts::input`, `ts::i18n`, `ts::config`, `ts::theme`). `ts::` itself holds the
   vocabulary types (`Var`, `Ref`, `Keybind`, `Curve`, `Box`...). `tessera.h` includes everything.
-- **Sources:** `src/foundation/`, `src/style/`, `src/ui/`, `src/components/`, `src/overlays/`, `src/shell/`.
-  `src/components/` and `src/overlays/` build from public headers only. The private
+- **Sources:** `src/foundation/`, `src/style/`, `src/ui/`, `src/components/`, `src/overlays/`,
+  `src/runtime/`, `src/shell/`. `src/components/`, `src/overlays/` and `src/shell/` build from public
+  headers only (`tessera_public_only`); `src/runtime/` is the private machinery (init, frame loop,
+  menu window, layout tree, overlay host, toasts, building the Settings tab). The private
   header `src/internal.h` includes `src/internal/*.h`; it has using-declarations so the implementation
   can say `Group`, `notify`, `Overlay` unqualified.
 - **Context:** `struct Context` derives from per-module state structs (`SettingsState`, `UiState`...)
@@ -90,6 +92,14 @@ Last updated: 2026-11-23, after phase 5.
   (`Context::overlay_rows`). Every overlay fades through the style alpha; `overlay::custom`'s
   function always gets alpha 1. Toasts stay a shell feature (`src/shell/toasts.cpp`): decided in
   phase 5, revisit only if a host needs to move them.
+- **The shell's UI** (`src/shell/`: sidebar, top bar, content and search results, scope menus,
+  Settings page widgets) draws through the public navigation model in `shell.h` (`shell::tabs()`,
+  `current_tab()`, `open()`, `search()`, `Tab` / `Subtab` / `Group` accessors, `RowView` for rows,
+  scope ops `modified()` / `reset()` / `copy()` / `paste()`). Its own state (search selection,
+  slides, the revealed row, the Settings pages' lists) is `shell_ui::State` in `src/shell/shell_ui.h`,
+  reset by `shutdown()` through `shell_ui_reset()`. The runtime calls the shell's entry points
+  (`draw_sidebar`, `draw_topbar`, `draw_content`, `scope_menu_frame`, the Settings widgets) through
+  declarations in `src/internal/api.h`. Menus use `ts::ui` popovers and context menus.
 - **Tessera's side of a component** (`Base`'s methods, `Rescan::due`) is in
   `src/ui/component_base.cpp`. Per-row state: `detail::ListState` / `Rescan` in the component;
   slider editors and colour pickers live in the `ts::ui` controls' `UiControlState` (context, by id).
@@ -105,9 +115,9 @@ Last updated: 2026-11-23, after phase 5.
   configs, clamping, value binds, the right-click menu and search.
 - **Modified dot:** it shows only when label + 9 design px fits in the room the label was given
   (before, each row type had its own cut-off). Render-diff doesn't cover it (default values show no dot).
-- **List add field at fractional scales:** the list's add field goes through `ui::input` with
-  `SetNextItemWidth`, which ImGui truncates to whole pixels, so at non-integer interface scales it can
-  be up to 1 px narrower than before phase 3 (render-diff runs at 100%).
+- **Popups moved to `ts::ui`:** the group, scope and subtab menus are `ts::ui` popovers / context
+  menus since phase 6, so their placement differs slightly from before (render-diff doesn't open
+  popups). A failed scope paste is now always a warning toast.
 - **Commits per component:** phase 3 grouped related components per commit (sliders, choices,
   colour / key / input, list / curve / header) instead of one commit each.
 - **Docs are stale on purpose:** README.md and docs/getting-started.md still show the pre-namespace
@@ -115,18 +125,20 @@ Last updated: 2026-11-23, after phase 5.
 - `TESSERA_VERSION` stays "0.2.0" until the merge, because the sidebar draws it and render-diff would
   flag every page. `TESSERA_API_LEVEL` is 3.
 
-## Next step (phase 6: the shell on public layers)
+## Next step (phase 7: reference, docs, demo)
 
-From the plan: the sidebar, top bar, search and the Settings pages (configs, theme editor,
-interface, overlays) are built from public modules and components only; scope menus use `ui::`
-menus. Done when `src/shell/` builds in `tessera_public_only` and render-diff is identical.
-
-This is the biggest step left: `src/shell/` is ~2,000 lines that read `ctx()` everywhere (layout
-tree state, search, popups, config lists, theme, drag state). Expect to add public calls (and to
-keep some genuinely private state behind a small internal surface the shell may use). Two files
-in `src/shell/` are Tessera's machinery rather than "shell UI" and may need to stay internal or
-move: `overlay_host.cpp` (the overlay host) and `toasts.cpp`; decide where the line is and record
-it in the plan. Go page by page, render-diff after each.
+From the plan:
+- `docs/reference/`: one page per module, generated from the header comments by
+  `tools/check_api.py --emit` (add the option). Get `check_api.py` to 0 undocumented declarations
+  first (66 now; mostly `ts::detail` declarations in `core.h`, `shell::Options` fields, a few
+  builders): `detail` items may be excluded by the tool rather than documented.
+- Rewrite `docs/getting-started.md` and the README around the three layers and the namespaces
+  (they still show the pre-namespace API: `ts::init`, `ts::tab`...).
+- Demo: the Toolkit tab shows a user component and a user overlay built exactly like the built-ins.
+  The player bar becomes a **listed** overlay (its toggle in Settings > Overlays) instead of a toggle
+  in the Toolkit tab. That changes demo pages on purpose: render-diff will report them.
+- Merge `refactor/components` into `main` and bump `TESSERA_VERSION` to 0.3.0 (the sidebar draws
+  it, so every page differs then: expected). Merging is the user's call: ask first.
 
 ## Verifying a change
 

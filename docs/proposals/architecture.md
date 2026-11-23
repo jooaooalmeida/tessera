@@ -305,6 +305,9 @@ Each phase ends with its *done when* conditions true on `refactor/components`.
 - Sidebar, top bar, search, the Settings pages (configs, theme editor, interface, overlays) are
   built from public modules and components only. Scope menus use `ui::` menus.
 - *Done when:* `src/shell/` builds in `tessera_public_only` and render-diff is identical.
+- *As built:* the machinery the public API sits on (init and the frame loop, the menu window, the
+  layout tree's implementation, the overlay host, toasts, search helpers) moved to `src/runtime/`,
+  which is private by nature; `src/shell/` is the shell's UI and builds from public headers only.
 
 ### Phase 7: reference, docs, demo
 - `docs/reference/`: one page per module, generated from header comments by `tools/check_api.py --emit`.
