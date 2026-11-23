@@ -74,10 +74,10 @@ public:
 
 private:
     friend struct detail::StringsAccess;
-    Strings() = default;
+    Strings() = default;   // made by Tessera (detail::StringsAccess)
     std::string key_;   // the row's translation key
-    std::function<void(const std::string& key, const std::string& source, std::string& shown)> text_;
-    std::function<void(const std::string& key, const std::vector<std::string>& source, std::vector<std::string>& shown)> list_;
+    std::function<void(const std::string& key, const std::string& source, std::string& shown)> text_;   // what text() does
+    std::function<void(const std::string& key, const std::vector<std::string>& source, std::vector<std::string>& shown)> list_;   // what list() does
 };
 
 // The part of a component Tessera stores and calls without knowing its value type. Derive from

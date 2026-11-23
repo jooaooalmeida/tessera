@@ -205,8 +205,7 @@ static bool has_word(const std::string& hay_lower, const std::string& w) { retur
 
 static bool item_matches(Row& it, Group& g, Subtab& sub, Tab& tab, const std::vector<std::string>& words) {
     std::string hay = lower_utf8(it.label + " " + it.label_src + " " + it.id + " " + it.tooltip + " " + g.label_ + " " + sub.label_ + " " + tab.label_);
-    for (auto& o : it.options) hay += " " + lower_utf8(o);
-    if (it.comp) hay += " " + lower_utf8(it.comp->search_text());
+    hay += " " + lower_utf8(it.comp->search_text());
     for (auto& w : words) if (!has_word(hay, w)) return false;
     return true;
 }

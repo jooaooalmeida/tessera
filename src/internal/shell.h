@@ -12,7 +12,7 @@ struct GroupState final : shell::Group {
     float height_ = 0.f;
     Setting* header_ = nullptr;
     std::vector<std::unique_ptr<Row>> items_;
-    Row* new_row(int type, std::string_view id, std::string_view label);
+    Row* new_row(std::string_view id, std::string_view label);
     std::string path(std::string_view id) const;
     std::string key() const;   // translation key of the group itself
 };

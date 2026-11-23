@@ -11,16 +11,11 @@
 namespace ts {
 
 
-bool bindable(Row& it) {
-    if (it.comp) return it.s && it.comp->bindable_erased();
-    switch (it.type) {
-    default: return false;
-    }
-}
+bool bindable(Row& it) { return it.s && it.comp->bindable_erased(); }
 
-static int option_count(Row& it) { return it.comp ? it.comp->options() : 0; }
+static int option_count(Row& it) { return it.comp->options(); }
 static bool has_options(Row& it) { return option_count(it) > 0; }
-static bool is_bool(Row& it) { return it.comp && it.s && it.s->kind == Kind::Bool; }
+static bool is_bool(Row& it) { return it.s && it.s->kind == Kind::Bool; }
 
 std::string vb_serialize(const std::vector<ValueBind>& binds) {
     std::string r;
@@ -147,29 +142,16 @@ void value_binds_frame() {
 }
 
 std::string format_value(Row& it, const Value& v) {
-    if (it.comp && it.s && v.kind == it.s->kind) {   // the component's own text, if it has one
+    if (it.s && v.kind == it.s->kind) {   // the component's own text, if it has one
         std::string own = it.comp->format_erased(const_cast<Value&>(v).ptr());
         if (!own.empty()) return own;
     }
     char b[64];
     switch (v.kind) {
     case Kind::Bool: return v.b ? ui_text("ui.on") : ui_text("ui.off");
-    case Kind::Int:
-        if (has_options(it)) return v.i >= 0 && v.i < (int)it.options.size() ? it.options[v.i] : "-";
-        snprintf(b, sizeof b, it.fmt.empty() ? "%d" : it.fmt.c_str(), v.i);
-        return b;
-    case Kind::Float: snprintf(b, sizeof b, it.fmt.empty() ? "%.2f" : it.fmt.c_str(), v.f); return b;
-    case Kind::Vec2: {
-        char lo[24], hi[24];
-        snprintf(lo, sizeof lo, it.fmt.empty() ? "%.0f" : it.fmt.c_str(), v.v.x);
-        snprintf(hi, sizeof hi, it.fmt.empty() ? "%.0f" : it.fmt.c_str(), v.v.y);
-        return std::string(lo) + " - " + hi;
-    }
-    case Kind::Mask: {
-        std::string r;
-        for (size_t i = 0; i < it.options.size(); i++) if (v.m & (1ull << i)) r += (r.empty() ? "" : ", ") + it.options[i];
-        return r.empty() ? ui_text("ui.none") : r;
-    }
+    case Kind::Int: snprintf(b, sizeof b, "%d", v.i); return b;
+    case Kind::Float: snprintf(b, sizeof b, "%.2f", v.f); return b;
+    case Kind::Vec2: snprintf(b, sizeof b, "%.0f - %.0f", v.v.x, v.v.y); return b;
     default: return value_to_text(v);
     }
 }

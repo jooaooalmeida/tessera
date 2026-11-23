@@ -77,10 +77,9 @@ std::string Group::path(std::string_view id) const {
 
 std::string Group::key() const { return path(slug_); }
 
-Row* Group::new_row(int type, std::string_view id, std::string_view label) {
+Row* Group::new_row(std::string_view id, std::string_view label) {
     items_.emplace_back(new Row());
     Row* it = items_.back().get();
-    it->type = (ItemType)type;
     it->id = std::string(id);
     it->label = it->label_src = std::string(label);
     it->group = this;
@@ -94,16 +93,6 @@ static void add_value_binds(Row* it) {
     it->s->vb = make_setting(it->s->path + ".vb", Kind::Text);
     it->s->vb->owner = it;
     it->s->vb->role = "key binds";
-}
-
-template <class T> static Ref<T> make_ref(Group* g, int type, std::string_view id, std::string_view label, const T& def) {
-    Row* it = g->new_row(type, id, label);
-    it->s = make_setting(g->path(id), kind_of<T>::value);
-    *(T*)it->s->ptr() = def;
-    it->s->def = it->s->cur;
-    it->s->owner = it;
-    add_value_binds(it);
-    return Ref<T>(it, it->s);
 }
 
 // a typed value, copied in by kind (Group::control's default)
@@ -125,7 +114,7 @@ static void assign_value(Kind kind, void* dst, const void* src) {
 namespace detail {
 Row* add_row(shell::Group* public_group, std::string_view id, std::string_view label, Kind kind, const void* def, std::unique_ptr<component::Base> comp) {
     GroupState* g = state(public_group);
-    Row* it = g->new_row(IT_Component, id, label);
+    Row* it = g->new_row(id, label);
     RowAccess::attach(*comp, it);
     it->comp = std::move(comp);
     if (def) {

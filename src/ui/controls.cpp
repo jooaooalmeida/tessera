@@ -728,12 +728,7 @@ void color_button(Row& it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 
 // ---------------------------------------------------------------------------------------------
 // Items
 // ---------------------------------------------------------------------------------------------
-float item_height(Row& it, float width) {
-    if (it.comp) return it.comp->height(width);
-    switch (it.type) {
-    default: return K_ROW;
-    }
-}
+float item_height(Row& it, float width) { return it.comp->height(width); }
 
 // Switch or checkbox row. reserved: pixels kept free left of the switch for attachments the
 // caller drew first (a toggle's colour swatch).
@@ -1106,15 +1101,10 @@ bool input_core(const RowSpec& r, std::string* sp, const char* hint, float w) {
 void clamp_value(Setting* s, Value& v) {
     Row* it = s ? s->owner : nullptr;
     if (!it || it->s != s || v.kind != s->kind) return;   // companions (colour, key, binds) have no range
-    if (it->comp) {   // values that aren't numbers fall back to the default, the rest to the component
-        if (v.kind == Kind::Float && !std::isfinite(v.f)) v.f = s->def.f;
-        if (v.kind == Kind::Vec2 && (!std::isfinite(v.v.x) || !std::isfinite(v.v.y))) v.v = s->def.v;
-        it->comp->clamp_erased(v.ptr());
-        return;
-    }
-    switch (it->type) {
-    default: break;
-    }
+    // values that aren't numbers fall back to the default, the rest go through the component
+    if (v.kind == Kind::Float && !std::isfinite(v.f)) v.f = s->def.f;
+    if (v.kind == Kind::Vec2 && (!std::isfinite(v.v.x) || !std::isfinite(v.v.y))) v.v = s->def.v;
+    it->comp->clamp_erased(v.ptr());
 }
 
 void sanitize(Setting* s) {
@@ -1171,12 +1161,6 @@ static void draw_component(Row& it, float w) {
 bool item_modified(Row& it) {
     auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
     return mod(it.s) || mod(it.color) || mod(it.bind);
-}
-
-static float label_center_y(Row& it, float w) {
-    switch (it.type) {
-    default: return -1.f;
-    }
 }
 
 static void item_context(Row& it, ImVec2 p, float w, float h) {
@@ -1262,10 +1246,7 @@ void draw_item(Row& it, float w) {
     bool group_off = it.group && it.group->header_ && !*(bool*)it.group->header_->ptr();
     if (disabled) ImGui::BeginDisabled();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    if (it.comp) draw_component(it, w);
-    else switch (it.type) {
-    default: break;
-    }
+    draw_component(it, w);
     if (disabled) ImGui::EndDisabled();
     float h = item_height(it, w);
     // disabled rows explain themselves on hover
@@ -1274,15 +1255,14 @@ void draw_item(Row& it, float w) {
         if (why) tip(true, &it.reason, why, true);   // clicking a disabled row does nothing, so the reason stays up
     }
     // a small accent dot right after the label marks values that differ from their defaults
-    // (components: after the label wherever it was drawn this frame)
-    bool comp_label = it.comp && it.label_frame == ImGui::GetFrameCount();
-    float ly = it.comp ? (comp_label ? it.label_at.y - p.y + it.label_h * 0.5f : -1.f) : label_center_y(it, w);
-    if (ly >= 0.f && !it.label.empty()) {
+    // (wherever the label was drawn this frame)
+    if (it.label_frame == ImGui::GetFrameCount() && !it.label.empty()) {
+        float ly = it.label_at.y - p.y + it.label_h * 0.5f;
         float m = anim(ImGui::GetID("mod"), item_modified(it) ? 1.f : 0.f, 16.f);
         if (m > 0.01f) {
-            float lx = (comp_label ? it.label_at.x - p.x : 0.f) + text_w(c.body, c.fs, it.label.c_str()) + label_tail(it);
+            float lx = it.label_at.x - p.x + text_w(c.body, c.fs, it.label.c_str()) + label_tail(it);
             // stays clear of the control on the right: inside the label's room
-            float cap = comp_label ? it.label_end - p.x : w * 0.5f;
+            float cap = it.label_end - p.x;
             if (lx + 9_dp <= cap)   // when the label is clipped there's no free spot for it
                 ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + lx + 9_dp, p.y + ly), 2.5_dp * ease_out(m), col(T().accent, m * (disabled || group_off ? 0.4f : 0.9f)));
         }

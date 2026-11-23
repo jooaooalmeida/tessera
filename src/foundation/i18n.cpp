@@ -342,11 +342,7 @@ void apply_language() {
                     it->label = lookup(key, it->label_src);
                     it->tooltip = lookup(key + ".tooltip", it->tooltip_src);
                     if (!it->badge_src.empty()) it->badge = lookup(key + ".badge", it->badge_src);
-                    if (!it->options_src.empty()) {
-                        std::vector<std::string> parts = split_list(lookup(key + ".options", ""));
-                        it->options = parts.size() == it->options_src.size() ? parts : it->options_src;
-                    }
-                    if (it->comp) {
+                    {
                         component::Strings s = detail::StringsAccess::make(key,
                             [](const std::string& k, const std::string& src, std::string& shown) { shown = lookup(k, src); },
                             [](const std::string& k, const std::vector<std::string>& src, std::vector<std::string>& shown) {
@@ -478,8 +474,7 @@ bool i18n::export_template(const char* path) {
                     line(key, it->label_src);
                     if (!it->tooltip_src.empty()) line(key + ".tooltip", it->tooltip_src);
                     if (!it->badge_src.empty()) line(key + ".badge", it->badge_src);
-                    if (!it->options_src.empty()) line(key + ".options", join_list(it->options_src));
-                    if (it->comp) {
+                    {
                         component::Strings s = detail::StringsAccess::make(key,
                             [&](const std::string& k, const std::string& src, std::string&) { if (!src.empty()) line(k, src); },
                             [&](const std::string& k, const std::vector<std::string>& src, std::vector<std::string>&) { if (!src.empty()) line(k, join_list(src)); });
