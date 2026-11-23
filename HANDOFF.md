@@ -4,7 +4,7 @@ The state of the work in progress, so a new session can pick it up without the h
 one. **Update this file at the end of every task** (see CONTRIBUTING.md, rule 11). Keep it short:
 what's done, what's next, and anything a newcomer would trip over.
 
-Last updated: 2026-11-23, partway through phase 3 (every row is a component; public-only not done).
+Last updated: 2026-11-23, after phase 3.
 
 ## Current work: the component library refactor
 
@@ -26,8 +26,8 @@ Last updated: 2026-11-23, partway through phase 3 (every row is a component; pub
 | 0: tools, ground rules, drop JSON | done | `48a0ffa` (CONTRIBUTING, render-diff, clang check, API doc check), `059d5c3` (JSON layouts and JSON translations removed, nlohmann gone) |
 | 1: modules and namespaces | done | `8bf386a` (public module headers and namespaces), `c8e3f83` (sources by module, internal headers split, context grouped) |
 | 2: row core and Component API | done | `40525cb` (Row, Component API, display rows / toggle / Lambda ported, public component test), the commit after it (Group / Subtab / Tab state out of `shell.h`, this HANDOFF) |
-| 3: port the remaining components | **in progress** | `1ce6efc` (options / strings hooks, sliders), `de4032d` (combo, multi, select, segmented, file combo), `69fefd3` (colour, keybind, input), `2a287e8` (list, curve, header switch), `cdab384` (ItemType, switches, per-type fields removed). Left: public-only components |
-| 4: attachments | to do | |
+| 3: port the remaining components | done | `1ce6efc` (options / strings hooks, sliders), `de4032d` (combo, multi, select, segmented, file combo), `69fefd3` (colour, keybind, input), `2a287e8` (list, curve, header switch), `cdab384` (ItemType, switches, per-type fields removed), `256b6e7` (components built from public headers only) |
+| 4: attachments | **next** | |
 | 5: Overlay API | to do | |
 | 6: shell on public layers | to do | |
 | 7: reference, docs, demo | to do | |
@@ -61,14 +61,21 @@ Last updated: 2026-11-23, partway through phase 3 (every row is a component; pub
   (`Slider`, `IntSlider`, `Range`), combo (`Combo`, `Multi`, `FileCombo`), select, segmented,
   color, keybind (`KeybindRow`: `Keybind` is the value type), input, list, curve (`CurveEditor`:
   `Curve` is the value type), text, separator, button, preview, custom; `Group::control` /
-  `custom_row` are `component::Lambda<T>`. Per-row state lives in the component, in small structs in
-  `ts::detail` (`SliderState`, `ColorState`, `ListState`, `Rescan`). `ts::ui` controls keep theirs in
-  `UiControlState` (context, by id).
-- **Still private:** the components include `internal.h`. Most call shared cores in `src/ui/`
-  (`toggle_core`, `slider_core`, `combo_core`, `segmented_core`, `input_core`, `key_row_core`,
-  `color_button`) that `ts::ui` uses too; list, curve and select draw with internal helpers (`T()`,
-  `col`, `mix`, `text_in`, `anim`, `_dp`...). The toggle and colour rows reach into the row for the
-  attached colour.
+  `custom_row` are `component::Lambda<T>`.
+- **Public only:** `src/components/` builds in the `tessera_public_only` CMake object library with
+  just `include/` and ImGui on its include path, and `tools/clang_check.sh` checks it the same way.
+  Each file includes `tessera/tessera.h` (the amalgamator strips that line). Most components draw
+  through the `ts::ui` control of the same name: `next_control_is_row(c)` makes the next `ts::ui`
+  control span the row (its exact width) and take the row's label and decorations. The cores
+  (`toggle_core`, `slider_core`...) stay in `src/ui/` as `ts::ui`'s implementation. Select, list
+  and curve draw themselves with `ts::draw` / `ts::style` / `ts::animation`.
+- **Tessera's side of a component** (`Base`'s methods, `Rescan::due`) is in
+  `src/ui/component_base.cpp`. Per-row state: `detail::ListState` / `Rescan` in the component;
+  slider editors and colour pickers live in the `ts::ui` controls' `UiControlState` (context, by id).
+- **Public additions in phase 3:** `ts::style::mix` / `with_alpha` / `literals::operator""_dp`
+  (the implementation uses the same literal), `ts::draw::polyline` / `stroke` / `scale_vertices`,
+  `ts::animation::ease_toward`, `ts::i18n::builtin`, `Curve::normalize`, `ui::toggle` /
+  `ui::checkbox` reserve, `ui::color` / `ui::keybind` on a setting `Var`, `ui::input(..., on_enter)`.
 - **Layout tree:** `shell::Group` / `Subtab` / `Tab` are now method-only; their state is
   `detail::GroupState` / `SubtabState` / `TabState` (`src/internal/shell.h`). Inside `src/`, the names
   `Group`, `Subtab`, `Tab` are aliases of the state types.
@@ -76,6 +83,9 @@ Last updated: 2026-11-23, partway through phase 3 (every row is a component; pub
   configs, clamping, value binds, the right-click menu and search.
 - **Modified dot:** it shows only when label + 9 design px fits in the room the label was given
   (before, each row type had its own cut-off). Render-diff doesn't cover it (default values show no dot).
+- **List add field at fractional scales:** the list's add field goes through `ui::input` with
+  `SetNextItemWidth`, which ImGui truncates to whole pixels, so at non-integer interface scales it can
+  be up to 1 px narrower than before phase 3 (render-diff runs at 100%).
 - **Commits per component:** phase 3 grouped related components per commit (sliders, choices,
   colour / key / input, list / curve / header) instead of one commit each.
 - **Docs are stale on purpose:** README.md and docs/getting-started.md still show the pre-namespace
@@ -83,24 +93,19 @@ Last updated: 2026-11-23, partway through phase 3 (every row is a component; pub
 - `TESSERA_VERSION` stays "0.2.0" until the merge, because the sidebar draws it and render-diff would
   flag every page. `TESSERA_API_LEVEL` is 3.
 
-## Next step: finish phase 3 (public-only components)
+## Next step (phase 4: attachments)
 
-Done when `src/components/` compiles without `src/internal/` on its include path (add a
-`tessera_public_only` CMake object library for it) and render-diff stays identical. Suggested order:
+From the plan: the toggle's colour swatch and key slot become attachments any component can use;
+paths (`<path>.color`, `<path>.key`), configs and `active()` semantics stay. Done when the existing
+smoke checks on attached colours and keys pass unchanged and a test attaches a colour to a slider.
 
-1. **Fill the public API gaps** the components need, each as a documented call in its module:
-   colour mixing (`mix`, `with_alpha` -> `ts::style`), `polyline` / `stroke_rect` / `scale_verts`
-   (-> `ts::draw`), `ease_toward` / `reduced` (-> `ts::animation`), built-in UI strings by key
-   (`ui_text` -> `ts::i18n`), key capture (-> `ts::input`), `Curve::normalize`, the files epoch for
-   `Rescan` (-> `ts::config`), and a field's text baseline (`text_top_for`, `push_text_colors`).
-2. **Move each core into its component file**, written against public calls, and make the `ts::ui`
-   twin call it (the plan: "`ui::slider` is the slider component's draw used on a plain value").
-   The cores take a `RowSpec` for the label; replace it with a small public description (label
-   text, tooltip, and the component when it's a group row, so `draw_label` adds the decorations).
-3. **Toggle and colour** need the attached colour / key, which is phase 4's attachment API. Do phase
-   4 first, or at least its public surface, then make those two public-only.
-4. Simple ones first: text, separator, preview, button, custom, select, then input, combo,
-   segmented, slider, keybind, list, curve, colour, toggle.
+- `Ref::color()` / `Ref::keybind()` `static_assert` on bool today; lift that.
+- **Replace `Base::draw_attachments()`**: it's a phase-3 stopgap (the toggle calls it to draw the
+  swatch before its switch). Phase 4 should make attachments a real mechanism: a component says where
+  attachments go (or Tessera places them) and Tessera draws them. Then remove the helper, or keep it
+  only if it turns out to be that mechanism's public entry point.
+- The attachment state still lives on the row (`Row::color`, `bind`, `color_alpha`, `color_state`,
+  `swatch_min/max`, `ctx_color`); the right-click menu targets the swatch through them.
 
 ## Verifying a change
 
