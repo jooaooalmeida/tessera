@@ -4,7 +4,7 @@ The state of the work in progress, so a new session can pick it up without the h
 one. **Update this file at the end of every task** (see CONTRIBUTING.md, rule 11). Keep it short:
 what's done, what's next, and anything a newcomer would trip over.
 
-Last updated: 2026-11-23, after phase 3.
+Last updated: 2026-11-23, after phase 4.
 
 ## Current work: the component library refactor
 
@@ -27,8 +27,8 @@ Last updated: 2026-11-23, after phase 3.
 | 1: modules and namespaces | done | `8bf386a` (public module headers and namespaces), `c8e3f83` (sources by module, internal headers split, context grouped) |
 | 2: row core and Component API | done | `40525cb` (Row, Component API, display rows / toggle / Lambda ported, public component test), the commit after it (Group / Subtab / Tab state out of `shell.h`, this HANDOFF) |
 | 3: port the remaining components | done | `1ce6efc` (options / strings hooks, sliders), `de4032d` (combo, multi, select, segmented, file combo), `69fefd3` (colour, keybind, input), `2a287e8` (list, curve, header switch), `cdab384` (ItemType, switches, per-type fields removed), `256b6e7` (components built from public headers only) |
-| 4: attachments | **next** | |
-| 5: Overlay API | to do | |
+| 4: attachments | done | `e822d58` (attachments on any row, `attachment_line()`, slider tests) |
+| 5: Overlay API | **next** | |
 | 6: shell on public layers | to do | |
 | 7: reference, docs, demo | to do | |
 | 8: agent skill (with the skill-creator skill) | to do | |
@@ -69,6 +69,15 @@ Last updated: 2026-11-23, after phase 3.
   control span the row (its exact width) and take the row's label and decorations. The cores
   (`toggle_core`, `slider_core`...) stay in `src/ui/` as `ts::ui`'s implementation. Select, list
   and curve draw themselves with `ts::draw` / `ts::style` / `ts::animation`.
+- **Attachments:** `Ref::color()` / `Ref::keybind()` work on any row. A component's
+  `attachment_line(c)` says where they sit (default: end of the label column, or left of
+  `control_width()` on the first field-high line for `Layout::Full`); `draw_component()` draws the
+  colour swatch there before the component and sets `Ctx::attachments`; `next_control_is_row(c)`
+  carries it to the `ts::ui` control as `RowSpec::label_reserve`, so labels (and a toggle's click
+  area) stay clear. Toggle: before the switch. Sliders: label line, before the value. An attached
+  key gates `active()` for every value type. The attached key isn't drawn on the row (as before):
+  it's edited from the right-click menu's Key binds and shown by the binds icon. Attachment state
+  still lives on `Row` (`color`, `bind`, `color_alpha`, `color_state`, `swatch_min/max`, `ctx_color`).
 - **Tessera's side of a component** (`Base`'s methods, `Rescan::due`) is in
   `src/ui/component_base.cpp`. Per-row state: `detail::ListState` / `Rescan` in the component;
   slider editors and colour pickers live in the `ts::ui` controls' `UiControlState` (context, by id).
@@ -76,6 +85,7 @@ Last updated: 2026-11-23, after phase 3.
   (the implementation uses the same literal), `ts::draw::polyline` / `stroke` / `scale_vertices`,
   `ts::animation::ease_toward`, `ts::i18n::builtin`, `Curve::normalize`, `ui::toggle` /
   `ui::checkbox` reserve, `ui::color` / `ui::keybind` on a setting `Var`, `ui::input(..., on_enter)`.
+  Phase 4 added `Base::attachment_line()` and `Ctx::attachments`.
 - **Layout tree:** `shell::Group` / `Subtab` / `Tab` are now method-only; their state is
   `detail::GroupState` / `SubtabState` / `TabState` (`src/internal/shell.h`). Inside `src/`, the names
   `Group`, `Subtab`, `Tab` are aliases of the state types.
@@ -93,19 +103,19 @@ Last updated: 2026-11-23, after phase 3.
 - `TESSERA_VERSION` stays "0.2.0" until the merge, because the sidebar draws it and render-diff would
   flag every page. `TESSERA_API_LEVEL` is 3.
 
-## Next step (phase 4: attachments)
+## Next step (phase 5: the Overlay API)
 
-From the plan: the toggle's colour swatch and key slot become attachments any component can use;
-paths (`<path>.color`, `<path>.key`), configs and `active()` semantics stay. Done when the existing
-smoke checks on attached colours and keys pass unchanged and a test attaches a colour to a slider.
-
-- `Ref::color()` / `Ref::keybind()` `static_assert` on bool today; lift that.
-- **Replace `Base::draw_attachments()`**: it's a phase-3 stopgap (the toggle calls it to draw the
-  swatch before its switch). Phase 4 should make attachments a real mechanism: a component says where
-  attachments go (or Tessera places them) and Tessera draws them. Then remove the helper, or keep it
-  only if it turns out to be that mechanism's public entry point.
-- The attachment state still lives on the row (`Row::color`, `bind`, `color_alpha`, `color_state`,
-  `swatch_min/max`, `ctx_color`); the right-click menu targets the swatch through them.
+From the plan: public registration (`overlay::add<O>(id, name, opts, args...)`), `overlay::Ctx`,
+per-overlay settings (`settings()`, listed under its toggle in Settings > Overlays), `strings()`
+for translatable text, typed `find<O>()`, `live()` for `needs_frame()`. Port the watermark, keybind
+list, spectators and graph to it (one file each in `src/overlays/`; `overlays.cpp` is 769 lines
+today). Order and placement come from data (`Opts::order`, defaults), which removes the keybind
+list's rotation in `register_keybind_list()` and the `dynamic_cast`s (e.g. `Graph` in
+`i18n.cpp`'s template and language code). `Overlay::size_` / `shown_` / `alpha_` become private
+state of the overlay host. Decide whether toasts become a built-in overlay.
+Done when no `dynamic_cast` remains in overlay code, render-diff is identical, and a public test
+builds a user overlay with its own Settings rows. Overlays should get the same treatment as
+components: built-ins compile from public headers only (extend `tessera_public_only`).
 
 ## Verifying a change
 
