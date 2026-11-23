@@ -1,6 +1,7 @@
 # Contributing to Tessera
 
-Read this before changing anything, whether you are a person or an agent. The direction and the
+Read this before changing anything, whether you are a person or an agent. If you are picking up
+work in progress, read [`HANDOFF.md`](HANDOFF.md) next. The direction and the
 reasons behind these rules are in [`docs/proposals/architecture.md`](docs/proposals/architecture.md).
 
 ## What Tessera is
@@ -44,6 +45,10 @@ features from the same public layers users get:
    public header). Tests that need internals are kept few.
 10. **Commits:** one logical step per commit, SSH-signed, with a message that says what changed and
     why. No attribution lines.
+11. **Keep [`HANDOFF.md`](HANDOFF.md) current.** After every task (each commit or group of commits
+    that finishes a step), update it: the state of the work, the next step, and any gotcha you hit.
+    A new session should be able to continue from HANDOFF.md and the plan alone, without the old
+    conversation. Commit it with the work it describes.
 
 ## Layout of the repository
 
