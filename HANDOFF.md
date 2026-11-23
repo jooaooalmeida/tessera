@@ -4,7 +4,7 @@ The state of the work in progress, so a new session can pick it up without the h
 one. **Update this file at the end of every task** (see CONTRIBUTING.md, rule 11). Keep it short:
 what's done, what's next, and anything a newcomer would trip over.
 
-Last updated: 2026-11-23, after phase 4.
+Last updated: 2026-11-23, after phase 5.
 
 ## Current work: the component library refactor
 
@@ -28,8 +28,8 @@ Last updated: 2026-11-23, after phase 4.
 | 2: row core and Component API | done | `40525cb` (Row, Component API, display rows / toggle / Lambda ported, public component test), the commit after it (Group / Subtab / Tab state out of `shell.h`, this HANDOFF) |
 | 3: port the remaining components | done | `1ce6efc` (options / strings hooks, sliders), `de4032d` (combo, multi, select, segmented, file combo), `69fefd3` (colour, keybind, input), `2a287e8` (list, curve, header switch), `cdab384` (ItemType, switches, per-type fields removed), `256b6e7` (components built from public headers only) |
 | 4: attachments | done | `e822d58` (attachments on any row, `attachment_line()`, slider tests) |
-| 5: Overlay API | **next** | |
-| 6: shell on public layers | to do | |
+| 5: Overlay API | done | `a0d3086` (Overlay API, built-ins ported, host in `src/shell/`, overlay test) |
+| 6: shell on public layers | **next** | |
 | 7: reference, docs, demo | to do | |
 | 8: agent skill (with the skill-creator skill) | to do | |
 
@@ -39,7 +39,8 @@ Last updated: 2026-11-23, after phase 4.
   `ts::settings`, `ts::component`, `ts::overlay`, `ts::style`, `ts::animation`, `ts::draw`,
   `ts::font`, `ts::ui`, `ts::input`, `ts::i18n`, `ts::config`, `ts::theme`). `ts::` itself holds the
   vocabulary types (`Var`, `Ref`, `Keybind`, `Curve`, `Box`...). `tessera.h` includes everything.
-- **Sources:** `src/foundation/`, `src/style/`, `src/ui/`, `src/components/`, `src/overlays/`, `src/shell/`. The private
+- **Sources:** `src/foundation/`, `src/style/`, `src/ui/`, `src/components/`, `src/overlays/`, `src/shell/`.
+  `src/components/` and `src/overlays/` build from public headers only. The private
   header `src/internal.h` includes `src/internal/*.h`; it has using-declarations so the implementation
   can say `Group`, `notify`, `Overlay` unqualified.
 - **Context:** `struct Context` derives from per-module state structs (`SettingsState`, `UiState`...)
@@ -78,6 +79,17 @@ Last updated: 2026-11-23, after phase 4.
   key gates `active()` for every value type. The attached key isn't drawn on the row (as before):
   it's edited from the right-click menu's Key binds and shown by the binds icon. Attachment state
   still lives on `Row` (`color`, `bind`, `color_alpha`, `color_state`, `swatch_min/max`, `ctx_color`).
+- **Overlays:** `include/tessera/overlay.h`: `overlay::Overlay` with `draw(Ctx&)`, `defaults()`,
+  `default_pos()`, `settings(Group&)` (rows under its toggle, shown while it's on), `strings()`
+  (keys `settings.overlays.<id>.<suffix>`), `live()`; `overlay::add<O>(id, name, [opts,] args...)`
+  and typed `overlay::find<O>(id)` (per-class tag `detail::overlay_type<O>()`, no RTTI). Built-ins
+  in `src/overlays/` (watermark, keybind list, spectators, graph, `Lambda` for `overlay::custom`,
+  list helpers `ListRows` / `list_header`, short forms in `overlay.cpp`). The host is
+  `src/shell/overlay_host.cpp`: per-overlay state in `detail::OverlaySlot` (reached through
+  `detail::OverlayAccess`), `Opts::order` sorts drawing and the Settings rows
+  (`Context::overlay_rows`). Every overlay fades through the style alpha; `overlay::custom`'s
+  function always gets alpha 1. Toasts stay a shell feature (`src/shell/toasts.cpp`): decided in
+  phase 5, revisit only if a host needs to move them.
 - **Tessera's side of a component** (`Base`'s methods, `Rescan::due`) is in
   `src/ui/component_base.cpp`. Per-row state: `detail::ListState` / `Rescan` in the component;
   slider editors and colour pickers live in the `ts::ui` controls' `UiControlState` (context, by id).
@@ -103,19 +115,18 @@ Last updated: 2026-11-23, after phase 4.
 - `TESSERA_VERSION` stays "0.2.0" until the merge, because the sidebar draws it and render-diff would
   flag every page. `TESSERA_API_LEVEL` is 3.
 
-## Next step (phase 5: the Overlay API)
+## Next step (phase 6: the shell on public layers)
 
-From the plan: public registration (`overlay::add<O>(id, name, opts, args...)`), `overlay::Ctx`,
-per-overlay settings (`settings()`, listed under its toggle in Settings > Overlays), `strings()`
-for translatable text, typed `find<O>()`, `live()` for `needs_frame()`. Port the watermark, keybind
-list, spectators and graph to it (one file each in `src/overlays/`; `overlays.cpp` is 769 lines
-today). Order and placement come from data (`Opts::order`, defaults), which removes the keybind
-list's rotation in `register_keybind_list()` and the `dynamic_cast`s (e.g. `Graph` in
-`i18n.cpp`'s template and language code). `Overlay::size_` / `shown_` / `alpha_` become private
-state of the overlay host. Decide whether toasts become a built-in overlay.
-Done when no `dynamic_cast` remains in overlay code, render-diff is identical, and a public test
-builds a user overlay with its own Settings rows. Overlays should get the same treatment as
-components: built-ins compile from public headers only (extend `tessera_public_only`).
+From the plan: the sidebar, top bar, search and the Settings pages (configs, theme editor,
+interface, overlays) are built from public modules and components only; scope menus use `ui::`
+menus. Done when `src/shell/` builds in `tessera_public_only` and render-diff is identical.
+
+This is the biggest step left: `src/shell/` is ~2,000 lines that read `ctx()` everywhere (layout
+tree state, search, popups, config lists, theme, drag state). Expect to add public calls (and to
+keep some genuinely private state behind a small internal surface the shell may use). Two files
+in `src/shell/` are Tessera's machinery rather than "shell UI" and may need to stay internal or
+move: `overlay_host.cpp` (the overlay host) and `toasts.cpp`; decide where the line is and record
+it in the plan. Go page by page, render-diff after each.
 
 ## Verifying a change
 
@@ -125,7 +136,7 @@ cmake --build build --config Release           # must be warning-free
 sh tools/clang_check.sh                        # must print "clean"
 cd build && ctest -C Release                   # config + smoke tests
 python tools/render_diff/render_diff.py HEAD   # every demo page "same" unless the change means to alter it
-python tools/check_api.py                      # undocumented public declarations (83 now; phase 7 gets it to 0)
+python tools/check_api.py                      # undocumented public declarations (66 now; phase 7 gets it to 0)
 ```
 
 ## Gotchas
