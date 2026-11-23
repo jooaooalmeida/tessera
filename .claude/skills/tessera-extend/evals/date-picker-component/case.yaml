@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: date-picker-component
+expected_outcome: |
+  A new component (Component<int> or <std::string>) in its own file in src/components/, declared with doc comments in component.h, built from public headers only, with clamp/format, a public test registered in the smoke target, and the full verification (build, clang check, ctest incl. api_docs, render-diff with only intended pages changed).

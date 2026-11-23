@@ -19,3 +19,7 @@ shots/
 *.swp
 *~
 .DS_Store
+
+# Claude Code: local worktrees and settings (the project skill in .claude/skills is tracked)
+.claude/worktrees/
+.claude/settings.local.json
