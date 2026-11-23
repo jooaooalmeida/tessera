@@ -3159,7 +3159,7 @@ public:
     // refresh fills the option names and the value stored for each. It runs when the row comes
     // back into view, when the app regains focus and when the list is opened, never on a timer.
     using Refresh = std::function<void(std::vector<std::string>& names, std::vector<std::string>& values)>;
-    explicit FileCombo(Refresh refresh) : refresh_(std::move(refresh)) {}
+    explicit FileCombo(Refresh refresh);
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, std::string& value) override;
     std::string search_text() const override;    // the option names
@@ -4555,8 +4555,6 @@ struct ColorEdit {
 int color_button_core(ColorEdit& e, detail::ColorState& cs, const void* id, ImVec2 a, ImVec2 size);
 // more widgets (widgets_more.cpp)
 int segment_control(const char* id, const char* const* labels, int n, int sel, ImVec2 pos, ImVec2 size, float font_size);
-void draw_segmented(Row& it, float w);
-float segmented_height(Row& it, float w);
 void draw_curve(Row& it, float w);
 void draw_list(Row& it, float w);
 float list_height(Row& it);
@@ -6377,13 +6375,13 @@ namespace ts {
 bool bindable(Row& it) {
     if (it.comp) return it.s && it.comp->bindable_erased();
     switch (it.type) {
-    case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Combo: case IT_Multi:
-    case IT_Select: case IT_Segmented: case IT_Color: return true;
+    case IT_Color: return true;
     default: return false;
     }
 }
 
-static bool has_options(Row& it) { return it.type == IT_Combo || it.type == IT_Select || it.type == IT_Segmented; }
+static int option_count(Row& it) { return it.comp ? it.comp->options() : 0; }
+static bool has_options(Row& it) { return option_count(it) > 0; }
 static bool is_bool(Row& it) { return it.comp && it.s && it.s->kind == Kind::Bool; }
 
 std::string vb_serialize(const std::vector<ValueBind>& binds) {
@@ -6486,7 +6484,7 @@ void value_binds_frame() {
                 if (pressed && s.owner) {   // a real change: next option / flip
                     Value v = s.stored();
                     if (s.kind == Kind::Bool) v.b = !v.b;
-                    else if (s.kind == Kind::Int && !s.owner->options.empty()) v.i = (v.i + 1) % (int)s.owner->options.size();
+                    else if (s.kind == Kind::Int && option_count(*s.owner) > 0) v.i = (v.i + 1) % option_count(*s.owner);
                     store_value(&s, v);
                     fire_changed(&s);
                 }
@@ -6663,7 +6661,7 @@ void value_binds_popup(Row& it) {
             if (ImGui::InvisibleButton("##val", ImVec2(vw, rh))) {
                 Value cur = s->stored();
                 if (s->kind == Kind::Bool) b.value.b = !b.value.b;
-                else if (has_options(it)) b.value.i = (b.value.i + 1) % std::max(1, (int)it.options.size());
+                else if (has_options(it)) b.value.i = (b.value.i + 1) % std::max(1, option_count(it));
                 else b.value = cur;
                 changed = true;
             }
@@ -10512,10 +10510,7 @@ void color_button(Row& it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 
 float item_height(Row& it, float width) {
     if (it.comp) return it.comp->height(width);
     switch (it.type) {
-    case IT_SliderF: case IT_SliderI: case IT_Range: return K_SLIDER;
-    case IT_Combo: case IT_Multi: case IT_Color: case IT_Key: case IT_Input: case IT_ComboText: return K_FIELD;
-    case IT_Select: return 24_dp + std::min((int)it.options.size(), it.rows) * 30_dp + 8_dp;
-    case IT_Segmented: return segmented_height(it, width);
+    case IT_Color: case IT_Key: case IT_Input: return K_FIELD;
     case IT_Curve: return 20_dp + 6_dp + 132_dp;
     case IT_List: return list_height(it);
     default: return K_ROW;
@@ -10743,12 +10738,6 @@ bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const
     return changed;
 }
 
-static void draw_slider(Row& it, float w) {
-    int kind = it.type == IT_SliderI ? SliderInt : it.type == IT_Range ? SliderRange : SliderFloat;
-    float mn = kind == SliderInt ? (float)it.imin : it.fmin, mx = kind == SliderInt ? (float)it.imax : it.fmax;
-    if (slider_core(item_row(it), kind, it.s->ptr(), mn, mx, it.fmt.c_str(), it.slider_state, w, false)) fire_changed(it.s);
-}
-
 static std::string multi_summary(const std::vector<std::string>& options, uint64_t m) {
     std::string r;
     int n = 0;
@@ -10840,61 +10829,6 @@ bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<st
     return changed;
 }
 
-static void draw_combo(Row& it, float w) {
-    Context& c = ctx();
-    bool opened = false;
-    if (it.type == IT_ComboText) {   // a string value picked from a refreshed list (files): edited as an index
-        if (it.refresh && it.rescan.due(c.files_epoch)) it.refresh(it.options, it.values);
-        std::string& sv = *(std::string*)it.s->ptr();
-        int cur = -1;
-        for (size_t i = 0; i < it.values.size(); i++) if (it.values[i] == sv) cur = (int)i;
-        if (combo_core(item_row(it), &cur, nullptr, it.options, w, false, &opened) && cur >= 0 && cur < (int)it.values.size()) {
-            sv = it.values[cur];
-            fire_changed(it.s);
-        }
-    } else if (it.type == IT_Multi) {
-        if (combo_core(item_row(it), nullptr, (uint64_t*)it.s->ptr(), it.options, w, false, &opened)) fire_changed(it.s);
-    } else {
-        if (combo_core(item_row(it), (int*)it.s->ptr(), nullptr, it.options, w, false, &opened)) fire_changed(it.s);
-    }
-    if (opened) it.rescan.epoch = -1;
-}
-
-static void draw_select(Row& it, float w) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    label_text(dl, it, p, 20_dp, 0.f, w);
-    int rows = std::min((int)it.options.size(), it.rows);
-    const float step = 30_dp, rh = 28_dp;
-    ImVec2 la(p.x, p.y + 24_dp), lb(p.x + w, la.y + rows * step + 8_dp);
-    dl->AddRectFilled(la, lb, col(T().raised), 8_dp);
-    dl->AddRect(la, lb, col(T().border), 8_dp);
-    ImGui::SetCursorScreenPos(la + ImVec2(4_dp, 4_dp));
-    bool scroll = (int)it.options.size() > rows;
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2_dp));
-    ImGui::BeginChild("##sel", ImVec2(w - 8_dp, rows * step), 0, ImGuiWindowFlags_NoBackground);
-    ImDrawList* cdl = ImGui::GetWindowDrawList();
-    int& v = *(int*)it.s->ptr();
-    float rw = w - 8_dp - (scroll ? 10_dp : 0.f);
-    for (size_t i = 0; i < it.options.size(); i++) {
-        ImGui::PushID((int)i);
-        ImVec2 ra = ImGui::GetCursorScreenPos();
-        if (ImGui::InvisibleButton("##r", ImVec2(rw, rh))) { v = (int)i; fire_changed(it.s); }
-        float rhv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
-        float rs = anim(ImGui::GetID("s"), v == (int)i ? 1.f : 0.f, 18.f);
-        if (rs > 0.f) cdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().accent, 0.14f * rs), 6_dp);
-        if (rhv > 0.f && rs < 1.f) cdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().hover, rhv * 0.6f * (1.f - rs)), 6_dp);
-        if (rs > 0.f) cdl->AddRectFilled(ra + ImVec2(0, 8_dp), ra + ImVec2(3_dp, 20_dp), col(T().accent, rs), 2_dp);
-        text_in(cdl, c.body, c.fs - 0.5_dp, Box(ra + ImVec2(12_dp, 0.f), ra + ImVec2(rw - 8_dp, rh)), col(mix(mix(T().muted, T().text, 0.6f + 0.4f * rhv), T().accent_text, rs)), it.options[i].c_str());
-        ImGui::PopID();
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, item_height(it, w)));
-}
-
 static void draw_color_row(Row& it, float w) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -10981,26 +10915,7 @@ void clamp_value(Setting* s, Value& v) {
         it->comp->clamp_erased(v.ptr());
         return;
     }
-    auto opt_count = [&] { return (int)it->options.size(); };
     switch (it->type) {
-    case IT_SliderF: {
-        float lo = std::min(it->fmin, it->fmax), hi = std::max(it->fmin, it->fmax);
-        v.f = std::isfinite(v.f) ? clampf(v.f, lo, hi) : s->def.f;
-        break;
-    }
-    case IT_SliderI: v.i = std::max(std::min(it->imin, it->imax), std::min(v.i, std::max(it->imin, it->imax))); break;
-    case IT_Range: {
-        float lo = std::min(it->fmin, it->fmax), hi = std::max(it->fmin, it->fmax);
-        if (!std::isfinite(v.v.x) || !std::isfinite(v.v.y)) { v.v = s->def.v; break; }
-        v.v.x = clampf(v.v.x, lo, hi);
-        v.v.y = clampf(v.v.y, lo, hi);
-        if (v.v.x > v.v.y) std::swap(v.v.x, v.v.y);
-        break;
-    }
-    case IT_Combo: case IT_Select: case IT_Segmented:
-        if (opt_count() > 0) v.i = std::max(0, std::min(v.i, opt_count() - 1));
-        break;
-    case IT_Multi: if (opt_count() < 64) v.m &= (1ull << opt_count()) - 1ull; break;
     case IT_Curve: normalize_curve(v.cv); break;
     case IT_Color:
         v.c = ImVec4(saturate(v.c.x), saturate(v.c.y), saturate(v.c.z), saturate(v.c.w));
@@ -11067,9 +10982,8 @@ bool item_modified(Row& it) {
 
 static float label_center_y(Row& it, float w) {
     switch (it.type) {
-    case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Select: case IT_Curve: case IT_List: return 10_dp;
-    case IT_Combo: case IT_Multi: case IT_Color: case IT_Key: case IT_Input: case IT_ComboText: return K_FIELD * 0.5f;
-    case IT_Segmented: return segmented_height(it, w) > K_FIELD + 1.f ? 10_dp : K_FIELD * 0.5f;
+    case IT_Curve: case IT_List: return 10_dp;
+    case IT_Color: case IT_Key: case IT_Input: return K_FIELD * 0.5f;
     default: return -1.f;
     }
 }
@@ -11159,13 +11073,9 @@ void draw_item(Row& it, float w) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     if (it.comp) draw_component(it, w);
     else switch (it.type) {
-    case IT_SliderF: case IT_SliderI: case IT_Range: draw_slider(it, w); break;
-    case IT_Combo: case IT_Multi: case IT_ComboText: draw_combo(it, w); break;
-    case IT_Select: draw_select(it, w); break;
     case IT_Color: draw_color_row(it, w); break;
     case IT_Key: draw_key_row(it, w); break;
     case IT_Input: draw_input(it, w); break;
-    case IT_Segmented: draw_segmented(it, w); break;
     case IT_Curve: draw_curve(it, w); break;
     case IT_List: draw_list(it, w); break;
     default: break;
@@ -11298,19 +11208,6 @@ bool segmented_core(const RowSpec& r, int* vp, const std::vector<std::string>& o
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, segmented_core_height(r, options, w)));
     return changed;
-}
-
-static RowSpec seg_row(Row& it) {
-    RowSpec r;
-    r.label = it.label.c_str();
-    r.tooltip = it.tooltip.c_str();
-    r.key = &it;
-    r.item = &it;
-    return r;
-}
-float segmented_height(Row& it, float w) { return segmented_core_height(seg_row(it), it.options, w); }
-void draw_segmented(Row& it, float w) {
-    if (segmented_core(seg_row(it), (int*)it.s->ptr(), it.options, w)) fire_changed(it.s);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -12054,6 +11951,59 @@ void Button::draw(Ctx& c) {
 
 } // namespace component
 } // namespace ts
+// ---- components/combo.cpp ----------------------------------------------------------------------
+// component::Combo, Multi and FileCombo: a field that opens a list of options.
+
+#include <algorithm>
+
+namespace ts {
+namespace component {
+
+static std::string joined(const std::vector<std::string>& names) {
+    std::string r;
+    for (auto& n : names) r += (r.empty() ? "" : " ") + n;
+    return r;
+}
+
+bool Combo::draw(Ctx& c, int& value) { return combo_core(item_row(*row()), &value, nullptr, shown_, c.row.w(), false); }
+void Combo::clamp(int& value) const {
+    if (!source_.empty()) value = std::max(0, std::min(value, (int)source_.size() - 1));
+}
+std::string Combo::format(const int& value) const { return value >= 0 && value < (int)shown_.size() ? shown_[(size_t)value] : "-"; }
+std::string Combo::search_text() const { return joined(shown_); }
+
+bool Multi::draw(Ctx& c, uint64_t& value) { return combo_core(item_row(*row()), nullptr, &value, shown_, c.row.w(), false); }
+void Multi::clamp(uint64_t& value) const {
+    if (source_.size() < 64) value &= (1ull << source_.size()) - 1ull;
+}
+std::string Multi::format(const uint64_t& value) const {
+    std::string r;
+    for (size_t i = 0; i < shown_.size(); i++) if (value & (1ull << i)) r += (r.empty() ? "" : ", ") + shown_[i];
+    return r.empty() ? ui_text("ui.none") : r;
+}
+std::string Multi::search_text() const { return joined(shown_); }
+
+// A string value picked from a refreshed list: edited as an index into it.
+FileCombo::FileCombo(Refresh refresh) : refresh_(std::move(refresh)) {
+    if (refresh_) refresh_(names_, values_);
+}
+bool FileCombo::draw(Ctx& c, std::string& value) {
+    if (refresh_ && rescan_.due(ctx().files_epoch)) refresh_(names_, values_);
+    int cur = -1;
+    for (size_t i = 0; i < values_.size(); i++) if (values_[i] == value) cur = (int)i;
+    bool opened = false;
+    bool changed = false;
+    if (combo_core(item_row(*row()), &cur, nullptr, names_, c.row.w(), false, &opened) && cur >= 0 && cur < (int)values_.size()) {
+        value = values_[(size_t)cur];
+        changed = true;
+    }
+    if (opened) rescan_.epoch = -1;   // rescan when the list opens
+    return changed;
+}
+std::string FileCombo::search_text() const { return joined(names_); }
+
+} // namespace component
+} // namespace ts
 // ---- components/component.cpp ------------------------------------------------------------------
 // Tessera components: what every component gets from its row (component::Base).
 
@@ -12140,6 +12090,89 @@ void Preview::draw(Ctx& c) {
     if (draw_) draw_(dl, p, b);
     dl->PopClipRect();
     dl->AddRect(p, b, style::col(t.border), r);
+}
+
+} // namespace component
+} // namespace ts
+// ---- components/segmented.cpp ------------------------------------------------------------------
+// component::Segmented: options in a pill with a sliding highlight.
+
+#include <algorithm>
+
+namespace ts {
+namespace component {
+
+float Segmented::height(float width) const { return segmented_core_height(item_row(*row()), shown_, width); }
+bool Segmented::draw(Ctx& c, int& value) { return segmented_core(item_row(*row()), &value, shown_, c.row.w()); }
+void Segmented::clamp(int& value) const {
+    if (!source_.empty()) value = std::max(0, std::min(value, (int)source_.size() - 1));
+}
+std::string Segmented::format(const int& value) const { return value >= 0 && value < (int)shown_.size() ? shown_[(size_t)value] : "-"; }
+std::string Segmented::search_text() const {
+    std::string r;
+    for (auto& n : shown_) r += (r.empty() ? "" : " ") + n;
+    return r;
+}
+
+} // namespace component
+} // namespace ts
+// ---- components/select.cpp ---------------------------------------------------------------------
+// component::Select: an always-visible list of options.
+
+#include <algorithm>
+
+namespace ts {
+namespace component {
+
+float Select::height(float width) const {
+    (void)width;
+    return 24_dp + std::min((int)shown_.size(), rows_) * 30_dp + 8_dp;
+}
+
+bool Select::draw(Ctx& c, int& v) {
+    Context& cx = ctx();
+    Row& it = *row();
+    ImDrawList* dl = c.dl;
+    ImVec2 p = c.row.min;
+    float w = c.row.w();
+    label_text(dl, it, p, 20_dp, 0.f, w);
+    int rows = std::min((int)shown_.size(), rows_);
+    const float step = 30_dp, rh = 28_dp;
+    ImVec2 la(p.x, p.y + 24_dp), lb(p.x + w, la.y + rows * step + 8_dp);
+    dl->AddRectFilled(la, lb, col(T().raised), 8_dp);
+    dl->AddRect(la, lb, col(T().border), 8_dp);
+    ImGui::SetCursorScreenPos(la + ImVec2(4_dp, 4_dp));
+    bool scroll = (int)shown_.size() > rows;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2_dp));
+    ImGui::BeginChild("##sel", ImVec2(w - 8_dp, rows * step), 0, ImGuiWindowFlags_NoBackground);
+    ImDrawList* cdl = ImGui::GetWindowDrawList();
+    bool changed = false;
+    float rw = w - 8_dp - (scroll ? 10_dp : 0.f);
+    for (size_t i = 0; i < shown_.size(); i++) {
+        ImGui::PushID((int)i);
+        ImVec2 ra = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##r", ImVec2(rw, rh))) { v = (int)i; changed = true; }
+        float rhv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
+        float rs = anim(ImGui::GetID("s"), v == (int)i ? 1.f : 0.f, 18.f);
+        if (rs > 0.f) cdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().accent, 0.14f * rs), 6_dp);
+        if (rhv > 0.f && rs < 1.f) cdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().hover, rhv * 0.6f * (1.f - rs)), 6_dp);
+        if (rs > 0.f) cdl->AddRectFilled(ra + ImVec2(0, 8_dp), ra + ImVec2(3_dp, 20_dp), col(T().accent, rs), 2_dp);
+        text_in(cdl, cx.body, cx.fs - 0.5_dp, Box(ra + ImVec2(12_dp, 0.f), ra + ImVec2(rw - 8_dp, rh)), col(mix(mix(T().muted, T().text, 0.6f + 0.4f * rhv), T().accent_text, rs)), shown_[i].c_str());
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    return changed;
+}
+
+void Select::clamp(int& value) const {
+    if (!source_.empty()) value = std::max(0, std::min(value, (int)source_.size() - 1));
+}
+std::string Select::format(const int& value) const { return value >= 0 && value < (int)shown_.size() ? shown_[(size_t)value] : "-"; }
+std::string Select::search_text() const {
+    std::string r;
+    for (auto& n : shown_) r += (r.empty() ? "" : " ") + n;
+    return r;
 }
 
 } // namespace component
@@ -24294,28 +24327,18 @@ Ref<int> shell::Group::slider(std::string_view id, std::string_view label, int m
 Ref<ImVec2> shell::Group::range(std::string_view id, std::string_view label, float mn, float mx, float lo, float hi, const char* fmt) {
     return add<component::Range>(id, label, ImVec2(lo, hi), mn, mx, fmt);
 }
-static void set_options(Row* it, std::vector<std::string> o) { it->options = o; it->options_src = std::move(o); }
 Ref<int> shell::Group::combo(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {
-    auto r = make_ref<int>(detail::state(this), IT_Combo, id, label, def);
-    set_options(r.row(), std::move(o));
-    return r;
+    return add<component::Combo>(id, label, def, std::move(o));
 }
 Ref<uint64_t> shell::Group::multi(std::string_view id, std::string_view label, std::vector<std::string> o, uint64_t def) {
     IM_ASSERT(o.size() <= 60);
-    auto r = make_ref<uint64_t>(detail::state(this), IT_Multi, id, label, def);
-    set_options(r.row(), std::move(o));
-    return r;
+    return add<component::Multi>(id, label, def, std::move(o));
 }
 Ref<int> shell::Group::select(std::string_view id, std::string_view label, std::vector<std::string> o, int def, int rows) {
-    auto r = make_ref<int>(detail::state(this), IT_Select, id, label, def);
-    set_options(r.row(), std::move(o));
-    r.row()->rows = rows;
-    return r;
+    return add<component::Select>(id, label, def, std::move(o), rows);
 }
 Ref<int> shell::Group::segmented(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {
-    auto r = make_ref<int>(detail::state(this), IT_Segmented, id, label, def);
-    set_options(r.row(), std::move(o));
-    return r;
+    return add<component::Segmented>(id, label, def, std::move(o));
 }
 Ref<ImVec4> shell::Group::color(std::string_view id, std::string_view label, ImVec4 def, bool alpha) {
     auto r = make_ref<ImVec4>(detail::state(this), IT_Color, id, label, def);
@@ -25219,20 +25242,17 @@ void build_settings_tab() {
     c.anim_speed = look.slider("anim_speed", "Animation speed", 0.5f, 2.f, 1.f, "%.2fx").local();
     c.sidebar_collapsed = look.toggle("sidebar_collapsed", "Compact sidebar", false).local();
     {
-        Row* li = look.new_row(IT_ComboText, "language", "Language");
-        li->s = make_setting(look.path("language"), Kind::Text);
-        li->s->owner = li;
-        li->s->local = true;
-        li->refresh = [](std::vector<std::string>& opts, std::vector<std::string>& vals) {
+        Setting* lang = make_setting(look.path("language"), Kind::Text);
+        lang->local = true;
+        add_row_for(&look, "language", "Language", std::make_unique<component::FileCombo>([](std::vector<std::string>& opts, std::vector<std::string>& vals) {
             std::vector<std::string> names;
             std::vector<std::string> files = language_files(&names);
             opts = {"English"};
             vals = {""};
             for (size_t i = 0; i < files.size(); i++) { opts.push_back(names[i]); vals.push_back(files[i]); }
-        };
-        li->refresh(li->options, li->values);
-        li->s->on_change.push_back(apply_language_setting);
-        c.language = Var<std::string>(li->s);
+        }), lang);
+        lang->on_change.push_back(apply_language_setting);
+        c.language = Var<std::string>(lang);
     }
     Group& a11y = uis.group("Accessibility", 1);
     c.reduced_motion = a11y.toggle("reduced_motion", "Reduce motion", false).local().tooltip("Fades instead of slides and zooms.");

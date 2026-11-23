@@ -14,13 +14,13 @@ namespace ts {
 bool bindable(Row& it) {
     if (it.comp) return it.s && it.comp->bindable_erased();
     switch (it.type) {
-    case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Combo: case IT_Multi:
-    case IT_Select: case IT_Segmented: case IT_Color: return true;
+    case IT_Color: return true;
     default: return false;
     }
 }
 
-static bool has_options(Row& it) { return it.type == IT_Combo || it.type == IT_Select || it.type == IT_Segmented; }
+static int option_count(Row& it) { return it.comp ? it.comp->options() : 0; }
+static bool has_options(Row& it) { return option_count(it) > 0; }
 static bool is_bool(Row& it) { return it.comp && it.s && it.s->kind == Kind::Bool; }
 
 std::string vb_serialize(const std::vector<ValueBind>& binds) {
@@ -123,7 +123,7 @@ void value_binds_frame() {
                 if (pressed && s.owner) {   // a real change: next option / flip
                     Value v = s.stored();
                     if (s.kind == Kind::Bool) v.b = !v.b;
-                    else if (s.kind == Kind::Int && !s.owner->options.empty()) v.i = (v.i + 1) % (int)s.owner->options.size();
+                    else if (s.kind == Kind::Int && option_count(*s.owner) > 0) v.i = (v.i + 1) % option_count(*s.owner);
                     store_value(&s, v);
                     fire_changed(&s);
                 }
@@ -300,7 +300,7 @@ void value_binds_popup(Row& it) {
             if (ImGui::InvisibleButton("##val", ImVec2(vw, rh))) {
                 Value cur = s->stored();
                 if (s->kind == Kind::Bool) b.value.b = !b.value.b;
-                else if (has_options(it)) b.value.i = (b.value.i + 1) % std::max(1, (int)it.options.size());
+                else if (has_options(it)) b.value.i = (b.value.i + 1) % std::max(1, option_count(it));
                 else b.value = cur;
                 changed = true;
             }

@@ -150,8 +150,6 @@ struct ColorEdit {
 int color_button_core(ColorEdit& e, detail::ColorState& cs, const void* id, ImVec2 a, ImVec2 size);
 // more widgets (widgets_more.cpp)
 int segment_control(const char* id, const char* const* labels, int n, int sel, ImVec2 pos, ImVec2 size, float font_size);
-void draw_segmented(Row& it, float w);
-float segmented_height(Row& it, float w);
 void draw_curve(Row& it, float w);
 void draw_list(Row& it, float w);
 float list_height(Row& it);

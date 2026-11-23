@@ -164,28 +164,18 @@ Ref<int> shell::Group::slider(std::string_view id, std::string_view label, int m
 Ref<ImVec2> shell::Group::range(std::string_view id, std::string_view label, float mn, float mx, float lo, float hi, const char* fmt) {
     return add<component::Range>(id, label, ImVec2(lo, hi), mn, mx, fmt);
 }
-static void set_options(Row* it, std::vector<std::string> o) { it->options = o; it->options_src = std::move(o); }
 Ref<int> shell::Group::combo(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {
-    auto r = make_ref<int>(detail::state(this), IT_Combo, id, label, def);
-    set_options(r.row(), std::move(o));
-    return r;
+    return add<component::Combo>(id, label, def, std::move(o));
 }
 Ref<uint64_t> shell::Group::multi(std::string_view id, std::string_view label, std::vector<std::string> o, uint64_t def) {
     IM_ASSERT(o.size() <= 60);
-    auto r = make_ref<uint64_t>(detail::state(this), IT_Multi, id, label, def);
-    set_options(r.row(), std::move(o));
-    return r;
+    return add<component::Multi>(id, label, def, std::move(o));
 }
 Ref<int> shell::Group::select(std::string_view id, std::string_view label, std::vector<std::string> o, int def, int rows) {
-    auto r = make_ref<int>(detail::state(this), IT_Select, id, label, def);
-    set_options(r.row(), std::move(o));
-    r.row()->rows = rows;
-    return r;
+    return add<component::Select>(id, label, def, std::move(o), rows);
 }
 Ref<int> shell::Group::segmented(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {
-    auto r = make_ref<int>(detail::state(this), IT_Segmented, id, label, def);
-    set_options(r.row(), std::move(o));
-    return r;
+    return add<component::Segmented>(id, label, def, std::move(o));
 }
 Ref<ImVec4> shell::Group::color(std::string_view id, std::string_view label, ImVec4 def, bool alpha) {
     auto r = make_ref<ImVec4>(detail::state(this), IT_Color, id, label, def);

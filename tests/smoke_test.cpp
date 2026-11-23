@@ -246,10 +246,21 @@ int main() {
     // languages: the template round-trips, and a translation renames things
     std::filesystem::create_directories("/tmp/tessera-smoke");
     CHECK(ts::i18n::export_template("/tmp/tessera-smoke/en.lang"));
-    CHECK(ts::i18n::load_text("aim = Mira\naim.general.fov = Campo de visão\nui.results = %d resultados\n"));
+    {   // components name their option lists (component::Strings)
+        std::ifstream f("/tmp/tessera-smoke/en.lang");
+        std::string t((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        CHECK(t.find("aim.general.style.options = 2D | Corners | 3D") != std::string::npos);
+    }
+    CHECK(ts::i18n::load_text("aim = Mira\naim.general.fov = Campo de visão\naim.general.style.options = 2D | Cantos | 3D\nui.results = %d resultados\n"));
     frame(2);
     CHECK(ts::ctx().tabs[0]->label_ == "Mira");
     CHECK(fov.row()->label == "Campo de visão");
+    {
+        ts::Value v;
+        v.kind = ts::Kind::Int;
+        v.i = 1;
+        CHECK(ts::format_value(*style.row(), v) == "Cantos");
+    }
     CHECK(!ts::i18n::load_text("ui.results = %s broken\n") || strcmp(ts::ui_text("ui.results"), "%d results") == 0);   // placeholder mismatch is ignored
     ts::i18n::reset();
     CHECK(fov.row()->label == "Field of view");

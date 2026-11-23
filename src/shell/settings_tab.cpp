@@ -414,20 +414,17 @@ void build_settings_tab() {
     c.anim_speed = look.slider("anim_speed", "Animation speed", 0.5f, 2.f, 1.f, "%.2fx").local();
     c.sidebar_collapsed = look.toggle("sidebar_collapsed", "Compact sidebar", false).local();
     {
-        Row* li = look.new_row(IT_ComboText, "language", "Language");
-        li->s = make_setting(look.path("language"), Kind::Text);
-        li->s->owner = li;
-        li->s->local = true;
-        li->refresh = [](std::vector<std::string>& opts, std::vector<std::string>& vals) {
+        Setting* lang = make_setting(look.path("language"), Kind::Text);
+        lang->local = true;
+        add_row_for(&look, "language", "Language", std::make_unique<component::FileCombo>([](std::vector<std::string>& opts, std::vector<std::string>& vals) {
             std::vector<std::string> names;
             std::vector<std::string> files = language_files(&names);
             opts = {"English"};
             vals = {""};
             for (size_t i = 0; i < files.size(); i++) { opts.push_back(names[i]); vals.push_back(files[i]); }
-        };
-        li->refresh(li->options, li->values);
-        li->s->on_change.push_back(apply_language_setting);
-        c.language = Var<std::string>(li->s);
+        }), lang);
+        lang->on_change.push_back(apply_language_setting);
+        c.language = Var<std::string>(lang);
     }
     Group& a11y = uis.group("Accessibility", 1);
     c.reduced_motion = a11y.toggle("reduced_motion", "Reduce motion", false).local().tooltip("Fades instead of slides and zooms.");

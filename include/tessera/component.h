@@ -262,7 +262,7 @@ public:
     // refresh fills the option names and the value stored for each. It runs when the row comes
     // back into view, when the app regains focus and when the list is opened, never on a timer.
     using Refresh = std::function<void(std::vector<std::string>& names, std::vector<std::string>& values)>;
-    explicit FileCombo(Refresh refresh) : refresh_(std::move(refresh)) {}
+    explicit FileCombo(Refresh refresh);
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, std::string& value) override;
     std::string search_text() const override;    // the option names

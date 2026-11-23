@@ -101,19 +101,6 @@ bool segmented_core(const RowSpec& r, int* vp, const std::vector<std::string>& o
     return changed;
 }
 
-static RowSpec seg_row(Row& it) {
-    RowSpec r;
-    r.label = it.label.c_str();
-    r.tooltip = it.tooltip.c_str();
-    r.key = &it;
-    r.item = &it;
-    return r;
-}
-float segmented_height(Row& it, float w) { return segmented_core_height(seg_row(it), it.options, w); }
-void draw_segmented(Row& it, float w) {
-    if (segmented_core(seg_row(it), (int*)it.s->ptr(), it.options, w)) fire_changed(it.s);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Curve editor: points joined by a smooth monotone line. Click empty space to add a point, drag a
 // point to move it, double-click (or hover + Delete) to remove it. The end points only move up and down.
