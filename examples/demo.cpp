@@ -22,6 +22,9 @@ namespace {
 ts::overlay::Graph* g_speed = nullptr;
 ts::Ref<bool>* g_bhop = nullptr;
 float g_time = 0.f;
+// the Components tab's pretend download (Progress rows read it every frame)
+float g_download = 0.f;
+bool g_downloading = true;
 
 // the Toolkit tab's player bar overlay and what it controls
 struct Player { bool playing = true, muted = false; float pos = 0.35f; int track = 1; } g_player;
@@ -339,6 +342,109 @@ void demo_build() {
         });
     }
 
+    // ---- Components: every built-in row kind, one page per family ---------------------------------
+    auto& lib = tab("Components", TS_ICON_COMPONENT).badge("NEW");
+    {
+        // text, numbers and dates
+        auto& in = lib.subtab("Inputs").group("Text", 0);
+        in.input("name", "Display name", "nova", "Your name");
+        in.textarea("bio", "About you", "", "A few words about yourself...", 4).tooltip("Multi-line text: Enter starts a new line.");
+        in.keybind("shortcut", "Shortcut", ImGuiMod_Ctrl | ImGuiKey_K, BindMode::Toggle);
+        in.list("watch", "Watch list", {"Dune", "Arrival", "Blade Runner"}, "Add a film");
+        auto& code = lib.subtab("Inputs").group("Code", 0);
+        code.code("shader", "Fragment shader",
+                  "#version 330 core\n// tint everything with the accent\nuniform vec4 accent;\nout vec4 color;\n\nvoid main() {\n    color = mix(vec4(1.0), accent, 0.35);\n}\n",
+                  &ui::CodeLanguage::cpp(), 7)
+            .tooltip("Highlighted, with line numbers and auto-indent. The button on the right opens it in a modal.");
+
+        auto& num = lib.subtab("Inputs").group("Numbers", 1);
+        num.slider("volume", "Volume", 0.f, 100.f, 65.f, "%.0f%%");
+        num.slider("threads", "Worker threads", 1, 32, 8);
+        num.range("hours", "Working hours", 0.f, 24.f, 9.f, 17.f, "%.0f:00");
+        num.stepper("copies", "Copies", 1, 99, 2).tooltip("Click or hold - and +, or hover and use the arrow keys.");
+        num.stepper("margin", "Margin", 0, 64, 8, 4, "%d px");
+        auto& dates = lib.subtab("Inputs").group("Dates and colours", 1);
+        dates.date("release", "Release date", -1000000).tooltip("A calendar in the language's own month names and date format.");
+        dates.date("deadline", "Deadline", component::date_days(2026, 12, 24), component::date_days(2026, 1, 1), component::date_days(2027, 12, 31))
+            .tooltip("Limited to 2026-2027: days outside the range can't be picked.");
+        dates.date_range("report", "Report period", component::today_days() - 6, component::today_days()).tooltip("Two clicks pick the first and last day, or pick a quick range on the left.");
+        dates.color("highlight", "Highlight colour", ImVec4(0.96f, 0.62f, 0.26f, 1.f));
+        dates.color("panel", "Panel colour", ImVec4(0.13f, 0.15f, 0.20f, 1.f), false);
+
+        // picking one or several
+        auto& one = lib.subtab("Choices").group("Pick one", 0);
+        one.toggle("wifi", "Wi-Fi", true);
+        one.checkbox("remember", "Remember me", true);
+        one.combo("region", "Region", {"Europe", "North America", "South America", "Asia", "Oceania"}, 0);
+        one.segmented("align", "Alignment", {"Left", "Centre", "Right"}, 1);
+        one.radio("plan", "Plan", {"Free", "Pro", "Team"}, 1).tooltip("Radio buttons: every option visible at once.");
+        one.select("server", "Server", {"Frankfurt", "London", "New York", "Sao Paulo", "Singapore", "Sydney"}, 1, 4);
+
+        auto& many = lib.subtab("Choices").group("Pick several", 1);
+        many.multi("notify", "Notify me about", {"Mentions", "Replies", "Follows", "Updates"}, 0b0011);
+        many.chips("genres", "Genres", {"Action", "Comedy", "Drama", "Horror", "Sci-fi", "Romance", "Thriller", "Documentary"}, 0b10010)
+            .tooltip("Chips: a visible alternative to a multi-select combo. Right-click to bind keys to a set.");
+        many.chips("weekdays", "Active days", {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}, 0b0011111);
+        auto& curve = lib.subtab("Choices").group("Curves", 1);
+        curve.curve("ease", "Fade-in curve", ImVec4(0.42f, 0.f, 0.58f, 1.f));
+
+        // telling the user things
+        auto& fb = lib.subtab("Feedback").group("Alerts", 0);
+        fb.alert("Update available", "This release adds radio buttons, chips, steppers, dates and more.", component::Tone::Info);
+        fb.alert("Config saved", "Your changes are stored in configs/default.", component::Tone::Success);
+        fb.alert("Unsaved changes", "Some settings differ from the loaded config.", component::Tone::Warning);
+        fb.alert("Connection lost", "Retrying in 5 seconds. Check your network if this keeps happening.", component::Tone::Danger, TS_ICON_WIFI);
+
+        auto& st = lib.subtab("Feedback").group("Status", 1);
+        st.progress("Downloading assets", [] { return g_download; });
+        st.progress("Checking for updates", [] { return -1.f; }, "");
+        st.info("Version", [] { return std::string(TESSERA_VERSION); }, TS_ICON_TAG);
+        st.info("Frame rate", [] {
+            char b[32];
+            snprintf(b, sizeof b, "%.0f fps", ImGui::GetIO().Framerate);
+            return std::string(b);
+        }, TS_ICON_CPU);
+        st.info("Signed in as", [] { return ts::shell::user_name(); }, TS_ICON_USER);
+        st.separator();
+        st.text("Progress, Info, Alert, Text and Separator rows are display-only: no setting, nothing to undo.");
+
+        auto& act = lib.subtab("Feedback").group("Actions", 1);
+        act.button("Restart download", [] { g_download = 0.f; g_downloading = true; notify("Download restarted", {}, Toast::Info, 2.f); }, TS_ICON_REFRESH_CW, true);
+        act.buttons({
+            {.label = "Import", .on_click = [] { notify("Imported", "Settings read from the clipboard.", Toast::Success); }, .icon = TS_ICON_DOWNLOAD},
+            {.label = "Export", .on_click = [] { notify("Exported", "Settings copied to the clipboard.", Toast::Success); }, .icon = TS_ICON_UPLOAD},
+        });
+        act.buttons({
+            {.label = "Save", .on_click = [] { notify("Saved", {}, Toast::Success, 2.f); }, .icon = TS_ICON_SAVE, .primary = true},
+            {.label = "Delete", .on_click = [] { notify("Deleted", "The config was removed.", Toast::Error); }, .icon = TS_ICON_TRASH_2, .danger = true, .confirm = true},
+        });
+        act.text("Delete asks for a second click within 3 seconds.");
+
+        // what every row gets for free
+        auto& rf = lib.subtab("Row features").group("On any row", 0);
+        auto master = rf.toggle("master", "Master switch", true).tooltip("Rows below depend on this one.");
+        rf.slider("strength", "Strength", 0.f, 1.f, 0.5f, "%.2f")
+            .enabled_if([master] { return master.value(); }, "Turn on the master switch first")
+            .tooltip("enabled_if(): greyed out, with a reason, while the master switch is off.");
+        rf.combo("detail", "Detail level", {"Low", "Medium", "High", "Ultra"}, 2).visible_if([master] { return master.value(); })
+            .tooltip("visible_if(): hidden while the master switch is off.");
+        rf.toggle("glow", "Glow", true).color(ImVec4(0.55f, 0.36f, 0.98f, 1.f)).badge("NEW")
+            .tooltip("A colour attachment and a badge on a switch row.");
+        rf.slider("zoom", "Zoom", 1.f, 8.f, 1.f, "%.1fx").hotkey(ImGuiKey_LeftShift, 4.f)
+            .tooltip("A value bind declared in code: hold Shift for 4x. Right-click to add your own.");
+        rf.input("webhook", "Webhook URL", "", "https://...")
+            .menu_item("Paste example", TS_ICON_CLIPBOARD, [] { settings::get<std::string>("components.row_features.webhook").set("https://example.com/hook"); })
+            .tooltip("menu_item(): an app action in the row's right-click menu.");
+        rf.input("device", "Device name", "This PC").local().tooltip("local(): saved per machine, never in shared configs.");
+
+        auto& hg = lib.subtab("Row features").group("Card header switch", 1);
+        hg.header_toggle("enabled", true);
+        hg.text("The switch in this card's header turns every row in it on or off.");
+        hg.toggle("sound", "Sound effects", true);
+        hg.slider("sfx_volume", "Effects volume", 0, 100, 70, "%d%%");
+        hg.radio("output", "Output", {"Speakers", "Headphones"}, 0);
+    }
+
     // ---- Toolkit: built only from the public API, like the built-ins (ts::style, ts::draw, ts::ui, --
     // Group::control, a component and an overlay of the app's own). See docs/getting-started.md.
     auto& kit = tab("Toolkit", TS_ICON_BLOCKS).badge("NEW");
@@ -417,7 +523,137 @@ void demo_build() {
         // a component of the app's own (Stars, above): a peer of the built-in components
         r.add<Stars>("rating", "Rating", 3).tooltip("A component class of the app's own: hover previews, click sets, right-click resets or binds keys.");
         r.text("Every row in this card is drawn by the app with ts::draw and ts::ui, and still saves, undoes and resets like the built-in rows. The player bar (Settings > Overlays) is an overlay of the app's own.");
+
+        // ts::ui's controls outside settings: icon buttons, popover menus, context menus, badges, tooltips
+        auto& u = kit.group("ts::ui controls", 0);
+        u.custom_row([](component::Ctx& c) {
+            static bool bold = true, italic = false, underline = false;
+            static int align = 0, sort = 0;
+            static bool pinned = false;
+            Box row = c.row;
+            const float s = style::metrics().field, gap = style::dp(4);
+            // a formatting toolbar: lit icon buttons that toggle
+            struct Tool { const char* id; const char* icon; bool* on; const char* tip; };
+            Tool tools[] = {{"##b", TS_ICON_BOLD, &bold, "Bold"}, {"##i", TS_ICON_ITALIC, &italic, "Italic"}, {"##u", TS_ICON_UNDERLINE, &underline, "Underline"}};
+            for (auto& t : tools) {
+                ImGui::SetCursorScreenPos(row.take_left(s, gap).min);
+                if (ui::icon_button(t.id, t.icon, {.lit = *t.on, .tooltip = t.tip})) *t.on = !*t.on;
+            }
+            row.take_left(style::dp(8));
+            const char* aligns[] = {TS_ICON_ALIGN_LEFT, TS_ICON_ALIGN_CENTER, TS_ICON_ALIGN_RIGHT};
+            for (int i = 0; i < 3; i++) {
+                ImGui::SetCursorScreenPos(row.take_left(s, gap).min);
+                ImGui::PushID(i);
+                if (ui::icon_button("##al", aligns[i], {.lit = align == i, .flat = true})) align = i;
+                ImGui::PopID();
+            }
+            // a round button with a menu in a popover
+            ImGui::SetCursorScreenPos(row.take_right(s).min);
+            if (ui::icon_button("##more", TS_ICON_MORE_HORIZONTAL, {.lit = ui::popover_open("more"), .round = true, .tooltip = "More"})) ui::toggle_popover("more");
+            if (ui::begin_popover("more", {.width = 210, .align = 1.f})) {
+                ui::menu_header("Document", "3 pages");
+                if (ui::menu_item("Pin to top", {.icon = TS_ICON_BOOKMARK, .checked = pinned, .keep_open = true})) pinned = !pinned;
+                if (ui::menu_item("Copy link", {.icon = TS_ICON_LINK, .hint = "Ctrl+L"})) ts::shell::notify("Link copied", {}, ts::shell::Toast::Success, 2.f);
+                ui::menu_item("Share", {.icon = TS_ICON_SHARE, .enabled = false});
+                ui::menu_separator();
+                const char* sorts[] = {"Newest first", "Oldest first", "By name"};
+                for (int i = 0; i < 3; i++) if (ui::menu_item(sorts[i], {.checked = sort == i})) sort = i;
+                ui::menu_separator();
+                if (ui::menu_item("Delete", {.icon = TS_ICON_TRASH_2, .danger = true})) ts::shell::notify("Deleted", {}, ts::shell::Toast::Error, 2.f);
+                ui::end_popover();
+            }
+        }, {.height = 32, .full_width = true});
+        u.custom_row([](component::Ctx& c) {
+            const style::Colors& t = style::colors();
+            static int likes = 12;
+            Box b = c.row;
+            // a right-click target with its own context menu
+            ImGui::SetCursorScreenPos(b.min);
+            ImGui::InvisibleButton("##target", b.size());
+            bool hov = ImGui::IsItemHovered();
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ui::open_context_menu("ctx");
+            ui::tooltip(hov, &likes, "Right-click for a context menu");
+            float hv = animation::anim(ImGui::GetID("hv"), hov ? 1.f : 0.f, 18.f);
+            c.dl->AddRectFilled(b.min, b.max, style::col(style::mix(t.raised, t.hover, hv * 0.5f)), style::rounding());
+            draw::stroke(b, t.border, style::rounding(), 1.f, 1.f, c.dl);
+            Box in = b.inset(style::dp(12), 0.f);
+            draw::initials(ImVec2(in.min.x + style::dp(14), in.center().y), style::dp(14), "Juno Park", t.accent, t.on_accent, 1.f, c.dl);
+            in.take_left(style::dp(38));
+            char l[32];
+            snprintf(l, sizeof l, "%d", likes);
+            Box count = in.take_right(style::dp(44));
+            draw::icon_in(count.take_left(style::dp(16), style::dp(6)), TS_ICON_HEART, {.color = t.danger, .px = style::dp(14), .dl = c.dl});
+            draw::text_in(count, l, {.color = t.muted, .size = style::TextSize::Small, .dl = c.dl});
+            float nw = draw::text_size("Juno Park", {.weight = style::Weight::Bold}).x;
+            draw::text_in(in.take_left(nw, style::dp(8)), "Juno Park", {.weight = style::Weight::Bold, .dl = c.dl});
+            draw::badge(ImVec2(in.min.x, in.center().y), "PRO", 1.f, c.dl);
+            if (ui::begin_context_menu("ctx", 180)) {
+                if (ui::menu_item("Like", {.icon = TS_ICON_HEART})) likes++;
+                ui::menu_item("Copy name", {.icon = TS_ICON_COPY});
+                ui::menu_separator();
+                ui::menu_item("Block", {.danger = true});
+                ui::end_context_menu();
+            }
+        }, {.height = 48, .full_width = true});
+        u.custom_row([](component::Ctx& c) {
+            // a modal of the app's own: a card over the menu with a dimmed backdrop
+            static std::string feedback;
+            static int mood = 1;
+            Box b = c.row;
+            ImGui::SetCursorScreenPos(b.min);
+            if (ui::button("Send feedback...##fb", {.icon = TS_ICON_MESSAGE_SQUARE, .size_px = b.size()})) ui::open_modal("feedback");
+            if (ui::begin_modal("feedback", {.title = "Send feedback", .subtitle = "Goes nowhere: it's a demo", .icon = TS_ICON_MESSAGE_SQUARE, .size = ImVec2(440, 330)})) {
+                ui::segmented("How is it going?", &mood, {"Bad", "Fine", "Great"});
+                ImGui::Dummy(ImVec2(1, style::dp(4)));
+                ui::code_editor("##fbtext", &feedback, {.height = 150, .line_numbers = false});
+                ImGui::Dummy(ImVec2(1, style::dp(4)));
+                float w = ImGui::GetContentRegionAvail().x, bw = style::dp(110);
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + w - bw);
+                if (ui::button("Send##send", {.icon = TS_ICON_SEND, .primary = true, .size_px = ImVec2(bw, style::metrics().field)})) {
+                    ts::shell::notify("Thanks!", "Your feedback was sent to nowhere.", ts::shell::Toast::Success, 2.5f);
+                    feedback.clear();
+                    ui::close_modal();
+                }
+                ui::end_modal();
+            }
+        }, {.height = 32, .full_width = true});
+        u.custom_row([](component::Ctx& c) {
+            // ui::calendar on a plain int, outside any setting
+            static int day = component::today_days();
+            Box b = c.row;
+            ImGui::SetCursorScreenPos(b.min);
+            std::string label = "Pick a day: " + component::date_text(day) + "##day";
+            if (ui::button(label.c_str(), {.icon = TS_ICON_CALENDAR, .size_px = b.size()})) ui::toggle_popover("day");
+            if (ui::begin_popover("day", {.padding = 8.f})) {
+                if (ui::calendar("##cal", &day)) ui::close_popover();
+                ui::end_popover();
+            }
+        }, {.height = 32, .full_width = true});
+        u.text("Toolbars, popover menus, context menus, modals and calendars are plain ts::ui calls: they work in any ImGui window, not just the menu.");
     }
+
+    // ---- Scripts: the opt-in Scripts tab. Tessera keeps the files and switches; the app runs them
+    // (this demo just reports what it would do)
+    scripts::enable({
+        .dir = "scripts",
+        .extension = ".lua",
+        .new_script = "-- runs while it's switched on\nlocal frames = 0\n\nfunction on_frame()\n    frames = frames + 1\nend\n",
+        .on_enable = [](const scripts::Script& s) {
+            scripts::set_error(s.name, s.bytes == 0 ? "Empty file: nothing to run" : "");
+            shell::notify(s.name, "Started (the demo doesn't run Lua, but your app would here)", Toast::Success, 2.f);
+        },
+        .on_disable = [](const scripts::Script& s) { shell::notify(s.name, "Stopped", Toast::Info, 2.f); },
+        .on_save = [](const scripts::Script& s) { shell::notify(s.name, "Reloaded after saving", Toast::Info, 2.f); },
+    });
+    if (scripts::list().empty()) {   // a first script to look at
+        scripts::write("welcome", "-- Scripts live in the scripts folder. Switch them on and off here;\n-- the app decides what running one means.\n\nlocal greeting = \"Hello from Lua\"\n\nfunction on_load()\n    print(greeting)\n    for i = 1, 3 do\n        print(\"tick\", i * 0.5)\n    end\nend\n");
+    }
+
+    // the profile menu (a click on the profile at the bottom of the sidebar) takes the app's own items
+    profile_menu([] {
+        if (ui::menu_item("Account", {.icon = TS_ICON_USER})) notify("Account", "Your app's account page would open here.");
+        if (ui::menu_item("Sign out", {.icon = TS_ICON_LOG_OUT, .danger = true})) notify("Signed out", "Not really: it's a demo.", Toast::Warning);
+    });
 
     // the player bar: an overlay of the app's own (PlayerBar, above), listed in Settings > Overlays
     overlay::add<PlayerBar>("player_bar", "Player bar");
@@ -447,6 +683,12 @@ void demo_frame() {
     static float acc = 0.f;
     acc += ImGui::GetIO().DeltaTime;
     while (acc > 1.f / 60.f) { acc -= 1.f / 60.f; g_speed->push(v); }
+
+    // the Components tab's download fills in about 20 s, then waits for "Restart download"
+    if (g_downloading) {
+        g_download += ImGui::GetIO().DeltaTime / 20.f;
+        if (g_download >= 1.f) { g_download = 1.f; g_downloading = false; }
+    }
 
     // playback moves the player bar's seek bar
     if (g_player.playing) {

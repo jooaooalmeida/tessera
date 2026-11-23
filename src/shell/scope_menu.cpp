@@ -51,6 +51,7 @@ void group_menu(shell::Group& g) {
 // menu window's level so the popup id is the same wherever it was asked for
 void request_scope_menu(shell::Tab* tab, shell::Subtab* sub) {
     if (!tab || tab == shell::settings_tab()) return;   // the built-in Settings tab has no scope menu
+    if (sub ? !sub->actions() : !tab->actions()) return;   // nothing on it offers reset / copy / paste
     State& s = state();
     s.scope_tab = tab;
     s.scope_sub = sub;

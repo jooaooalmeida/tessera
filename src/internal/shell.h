@@ -5,10 +5,11 @@ namespace ts {
 namespace detail {
 
 struct GroupState final : shell::Group {
-    GroupState(SubtabState* parent, std::string name, int column);
+    GroupState(SubtabState* parent, std::string name, int column, bool actions = true);
     SubtabState* parent_;
     std::string name_, label_, slug_;
     int column_;
+    bool actions_ = true;                      // Subtab::group's actions: the reset / copy / paste menu
     float height_ = 0.f;
     Setting* header_ = nullptr;
     std::vector<std::unique_ptr<Row>> items_;
@@ -22,7 +23,7 @@ struct SubtabState final : shell::Subtab {
     TabState* parent_;
     std::string name_, label_, slug_;
     std::vector<std::unique_ptr<GroupState>> groups_;
-    GroupState& group(std::string_view name, int column = -1);   // shell::Subtab::group, typed
+    GroupState& group(std::string_view name, int column = -1, bool actions = true);   // shell::Subtab::group, typed
 };
 
 struct TabState final : shell::Tab {
@@ -31,8 +32,11 @@ struct TabState final : shell::Tab {
     std::vector<std::unique_ptr<SubtabState>> subs_;
     int active_ = 0;
     bool builtin_ = false;
+    bool bottom_ = false;                      // Tab::bottom
+    std::function<bool()> indicator_;          // Tab::indicator
+    std::string indicator_tip_src_, indicator_tip_;   // its tooltip, as written and translated
     SubtabState& subtab(std::string_view name);                  // shell::Tab::subtab, typed
-    GroupState& group(std::string_view name, int column = -1);   // shell::Tab::group, typed
+    GroupState& group(std::string_view name, int column = -1, bool actions = true);   // shell::Tab::group, typed
 };
 
 // The state behind a public handle (every Group, Subtab and Tab is one of these).
@@ -42,9 +46,9 @@ inline SubtabState* state(shell::Subtab* s) { return static_cast<SubtabState*>(s
 inline const SubtabState* state(const shell::Subtab* s) { return static_cast<const SubtabState*>(s); }
 inline TabState* state(shell::Tab* t) { return static_cast<TabState*>(t); }
 inline const TabState* state(const shell::Tab* t) { return static_cast<const TabState*>(t); }
-inline GroupState& SubtabState::group(std::string_view name, int column) { return *state(&shell::Subtab::group(name, column)); }
+inline GroupState& SubtabState::group(std::string_view name, int column, bool actions) { return *state(&shell::Subtab::group(name, column, actions)); }
 inline SubtabState& TabState::subtab(std::string_view name) { return *state(&shell::Tab::subtab(name)); }
-inline GroupState& TabState::group(std::string_view name, int column) { return *state(&shell::Tab::group(name, column)); }
+inline GroupState& TabState::group(std::string_view name, int column, bool actions) { return *state(&shell::Tab::group(name, column, actions)); }
 // shell::tab(), typed
 inline TabState& tab_state(std::string_view name, const char* icon = nullptr) { return *state(&shell::tab(name, icon)); }
 

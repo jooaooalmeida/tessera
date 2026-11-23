@@ -255,7 +255,7 @@ int main() {
     }
     CHECK(ts::i18n::load_text("aim = Mira\naim.general.fov = Campo de visão\naim.general.style.options = 2D | Cantos | 3D\nui.results = %d resultados\n"));
     frame(2);
-    CHECK(ts::ctx().tabs[0]->label_ == "Mira");
+    CHECK(ts::shell::tabs()[0]->label() == "Mira");
     CHECK(fov.row()->label == "Campo de visão");
     {
         ts::Value v;
@@ -488,6 +488,41 @@ int main() {
     component_test(o);
     // a user overlay gets its Settings rows, placement, fades, translations and typed lookup
     overlay_test(o);
+    // the built-in components modelled on shadcn's catalogue
+    library_test(o);
+    shell_test(o);
+
+    // a saved language whose file was deleted: one warning on start, then English
+    {
+        namespace fs = std::filesystem;
+        ts::shell::Options lo = o;
+        lo.config_dir = "/tmp/tessera-smoke-lang/configs";
+        lo.language_dir = "/tmp/tessera-smoke-lang/lang";
+        std::error_code ec;
+        fs::remove_all("/tmp/tessera-smoke-lang", ec);
+        fs::create_directories(lo.language_dir);
+        { std::ofstream f(lo.language_dir + "/xx.lang"); f << "aim = Xx\n"; }
+        ts::shell::shutdown();
+        ts::shell::init(lo);
+        frame(3);
+        ts::settings::get<std::string>("settings.interface.language").set("xx.lang");
+        frame(90);   // per-machine values save themselves shortly after a change
+        ts::shell::shutdown();
+        fs::remove(lo.language_dir + "/xx.lang", ec);
+        ts::shell::init(lo);
+        frame(5);
+        CHECK(ts::ctx().toasts.size() == 1);
+        CHECK(ts::settings::get<std::string>("settings.interface.language").value().empty());
+        frame(30);   // closed without touching anything: the file must still forget the language
+        ts::shell::shutdown();
+        ts::shell::init(lo);
+        frame(5);
+        CHECK(ts::ctx().toasts.empty());   // the next start doesn't warn again
+        ts::shell::shutdown();
+        fs::remove_all("/tmp/tessera-smoke-lang", ec);
+        ts::shell::init(o);
+        frame(3);
+    }
 
     ts::shell::shutdown();
     ImGui::DestroyContext();

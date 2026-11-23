@@ -103,7 +103,7 @@ bool CurveEditor::draw(Ctx& cx, Curve& cv) {
         Box vb(ImVec2(p.x + w - vw - inset, p.y), ImVec2(p.x + w - inset, p.y + label_h));
         if (focus < 0) {   // a point count in a small pill
             Box pill = vb.inset(-6_dp, 1_dp);
-            dl->AddRectFilled(pill.min, pill.max, style::col(t.raised), 9_dp);
+            draw::fill(pill, t.raised, 9_dp, 1.f, dl);
         }
         draw::text_in(vb, val, {.color = focus >= 0 ? t.accent_text : t.muted, .size = style::TextSize::Hint, .align = draw::Align::Right, .dl = dl});
     }

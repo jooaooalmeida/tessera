@@ -41,6 +41,20 @@ bool RowView::matches(std::string_view query) const {
 // ---------------------------------------------------------------------------------------------
 const std::string& Group::label() const { return detail::state(this)->label_; }
 int Group::column() const { return detail::state(this)->column_; }
+bool Group::actions() const {
+    const detail::GroupState* g = detail::state(this);
+    if (!g->actions_) return false;
+    for (auto& it : g->items_) if (it->s) return true;   // nothing to reset or copy without a setting
+    return false;
+}
+bool Subtab::actions() const {
+    for (auto& g : detail::state(this)->groups_) if (g->actions()) return true;
+    return false;
+}
+bool Tab::actions() const {
+    for (auto& s : detail::state(this)->subs_) if (s->actions()) return true;
+    return false;
+}
 Var<bool> Group::header() const { return Var<bool>(detail::state(this)->header_); }
 Subtab& Group::subtab() const { return *detail::state(this)->parent_; }
 std::vector<RowView> Group::rows() const {
@@ -60,6 +74,17 @@ Tab& Subtab::tab() const { return *detail::state(this)->parent_; }
 const std::string& Tab::label() const { return detail::state(this)->label_; }
 const std::string& Tab::icon() const { return detail::state(this)->icon_; }
 const std::string& Tab::badge_text() const { return detail::state(this)->badge_; }
+bool Tab::at_bottom() const { return detail::state(this)->bottom_; }
+bool Tab::indicated() const { const auto* t = detail::state(this); return t->indicator_ && t->indicator_(); }
+const std::string& Tab::indicator_tooltip() const { return detail::state(this)->indicator_tip_; }
+Tab& Tab::bottom(bool b) { detail::state(this)->bottom_ = b; return *this; }
+Tab& Tab::indicator(std::function<bool()> when, std::string tooltip) {
+    detail::TabState* t = detail::state(this);
+    t->indicator_ = std::move(when);
+    t->indicator_tip_src_ = tooltip;
+    t->indicator_tip_ = std::move(tooltip);
+    return *this;
+}
 std::vector<Subtab*> Tab::subtabs() const {
     std::vector<Subtab*> r;
     for (auto& s : detail::state(this)->subs_) r.push_back(s.get());
@@ -79,17 +104,40 @@ void Tab::set_current(int index) {
 // ---------------------------------------------------------------------------------------------
 const char* search() { return ctx().search; }
 std::vector<Tab*> tabs() {
+    Context& c = ctx();
     std::vector<Tab*> r;
-    for (auto& t : ctx().tabs) r.push_back(t.get());
+    for (int pass = 0; pass < 2; pass++)   // top tabs, then bottom() ones
+        for (auto& t : c.tabs)
+            if (t.get() != c.settings_tab && t->bottom_ == (pass == 1)) r.push_back(t.get());
     return r;
 }
 Tab* settings_tab() { return ctx().settings_tab; }
 Tab* current_tab() { return ctx().active_tab; }
 void open(Tab& tab) {
     Context& c = ctx();
-    c.active_tab = detail::state(&tab);
+    detail::TabState* t = detail::state(&tab);
+    if (t == c.settings_tab && c.active_tab != c.settings_tab) c.before_settings = c.active_tab;
+    c.active_tab = t;
     c.search[0] = 0;
 }
+void open_settings(int subtab) {
+    Context& c = ctx();
+    if (!c.settings_tab) return;
+    if (subtab >= 0) c.settings_tab->set_current(subtab);
+    open(*c.settings_tab);
+}
+void close_settings() {
+    Context& c = ctx();
+    if (c.active_tab != c.settings_tab) return;
+    detail::TabState* back = c.before_settings;
+    bool exists = false;
+    for (auto& t : c.tabs) if (t.get() == back && back != c.settings_tab) exists = true;
+    if (!exists) { back = nullptr; for (auto& t : c.tabs) if (t.get() != c.settings_tab) { back = t.get(); break; } }
+    if (back) c.active_tab = back;
+}
+bool settings_open() { Context& c = ctx(); return c.active_tab && c.active_tab == c.settings_tab && !c.search[0]; }
+void profile_menu(std::function<void()> fn) { ctx().profile_menu = std::move(fn); }
+const std::function<void()>& profile_menu_items() { return ctx().profile_menu; }
 std::string user_status() {
     Context& c = ctx();
     return c.user_status_text.key.empty() ? c.user_status : c.user_status_text.str();
@@ -105,7 +153,9 @@ static void group_settings(const detail::GroupState* g, std::vector<Setting*>& o
     auto add = [&](Setting* s) { if (s) { out.push_back(s); if (s->fx) out.push_back(s->fx); if (s->vb) out.push_back(s->vb); } };
     for (auto& it : g->items_) { add(it->s); add(it->color); }
 }
-static void subtab_settings(const detail::SubtabState* sub, std::vector<Setting*>& out) { for (auto& g : sub->groups_) group_settings(g.get(), out); }
+static void subtab_settings(const detail::SubtabState* sub, std::vector<Setting*>& out) {
+    for (auto& g : sub->groups_) if (g->actions_) group_settings(g.get(), out);   // groups made without actions stay out of a page's reset / copy / paste
+}
 static void tab_settings(const detail::TabState* tab, std::vector<Setting*>& out) { for (auto& sub : tab->subs_) subtab_settings(sub.get(), out); }
 
 static int scope_modified(const std::vector<Setting*>& ss) {

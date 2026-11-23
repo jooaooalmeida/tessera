@@ -542,9 +542,10 @@ void config_frame() {
     c.dirty_timer = 0.f;
     c.config_dirty = config::encode(false) != c.config_snapshot;
     std::vector<uint8_t> local = config::encode(true);
-    if (local != c.local_snapshot && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    if ((local != c.local_snapshot || c.local_stale) && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         write_file(local_path(), local);
         c.local_snapshot = local;
+        c.local_stale = false;
     }
 }
 

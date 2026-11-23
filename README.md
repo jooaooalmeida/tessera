@@ -22,8 +22,10 @@ Tessera builds its own features from the same public layers you get:
    overlay is something on screen with the menu open or closed (`ts::overlay`). Every built-in
    component and overlay is written against these public APIs, so yours are peers of the
    built-ins rather than an escape hatch.
-3. **The shell** (`ts::shell`): the menu window, sidebar, top bar, search and the Settings pages,
-   drawn from layers 1 and 2.
+3. **The shell** (`ts::shell`): the menu window, sidebar, top bar, search, and the built-in
+   screens - the Settings screen, the Configs tab and the opt-in Scripts tab (`ts::scripts`) -
+   drawn from layers 1 and 2. Each built-in screen is opt-in: an app that has no use for configs
+   sets `opt.configs = false` and never shows a Configs tab.
 
 `tessera/tessera.h` includes every module.
 
@@ -31,12 +33,17 @@ Tessera builds its own features from the same public layers you get:
 
 ## Features
 
-- **Widgets:** toggle, checkbox, slider (float/int, click the value to type), range slider,
+- **Widgets:** toggle, checkbox, slider (float/int; click the value to type, scroll or click
+  either end of the track to step), range slider,
   combo, multi-combo, select list, segmented control, colour picker (SV square, hue, alpha, hex,
   plus rainbow / pulse / two-colour gradient animation), keybind (hold / toggle / always, with
   modifier combinations like Ctrl+Shift+X), text input, list editor (add, remove, drag to
   reorder), curve editor (click to add points, drag to move, double-click to remove; a smooth
-  line through every point that never overshoots), preview canvas, button, text, separator, raw ImGui.
+  line through every point that never overshoots), radio group, chips (multi-select pills), stepper,
+  date picker with a calendar, date range (quick ranges and a two-click calendar), code editor
+  (syntax highlighting for Lua, C/C++/GLSL, Python and JSON, line numbers, auto-indent, opens in a
+  modal), multi-line text area, preview canvas, button, button group (with
+  click-to-confirm), alert callout, progress bar, read-only info row, text, separator, raw ImGui.
 - **Key binds, one place for all of them:** right-click any setting and choose *Key binds*.
   Users add binds there themselves, like "hold Alt: FOV = 10", "toggle V: 110" or "press K: next
   option"; nothing is bound behind their back. A small key icon
@@ -45,8 +52,13 @@ Tessera builds its own features from the same public layers you get:
   undo history.
 - **Attachments:** any row can carry a colour swatch (`.color()`), saved with it and following
   its `active()`.
-- **Layout:** tabs with icons and badges, subtabs, group cards in two masonry columns, an optional
-  switch in a card's header that turns the whole group on or off, collapsible sidebar.
+- **Layout:** tabs with icons and badges, subtabs, group cards in two masonry columns (or the
+  full width), an optional switch in a card's header that turns the whole group on or off,
+  collapsible sidebar. Tabs about the app itself (`Tab::bottom()`) sit at the bottom of the
+  sidebar and can show an indicator dot (`Tab::indicator()`).
+- **Settings screen:** theme, interface and overlays live on a screen of their own, opened from
+  the gear beside the profile or the profile menu (which takes the app's own items through
+  `shell::profile_menu`), with a back button and Esc to return.
 - **Undo / redo** with Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y). A slider drag, a config load or a
   group paste is one step.
 - **Responsive top bar:** as the menu narrows, search becomes an icon, the title steps aside,
@@ -57,7 +69,9 @@ Tessera builds its own features from the same public layers you get:
   still on the right edge and a centred one is still centred.
 - **Groups, subtabs and tabs:** right-click a card's header (or its ... button), a subtab or a
   sidebar tab to reset, copy or paste all of its settings. They copy as a short line of text, like
-  configs, and pasting only changes the settings the copy covers.
+  configs, and pasting only changes the settings the copy covers. Which cards offer this is set
+  when a group is made (`group("Library", 2, false)` for a list of files or a status card); those
+  cards stay out of their page's and tab's reset / copy / paste too.
 - **Search** (Ctrl+F) across every tab, by any words in any order. Matches are highlighted,
   results show where they live (Aim > General), arrow keys pick one and Enter jumps to it.
 - **Notifications:** info / success / warning / error toasts that stack, pause on hover, close on click.
@@ -80,23 +94,32 @@ Tessera builds its own features from the same public layers you get:
   (`ts::style`), animation that follows the user's motion settings (`ts::animation`), cap-height
   text, icons, cards and fields (`ts::draw`, `ts::Box`), the built-in controls on plain values in
   any ImGui window (`ts::ui::toggle`, `slider`, `combo`, `button`...), anchored popovers, menus
-  and tooltips. `ts::shell::needs_frame()`, `ts::input::wants_mouse()` and
+  and tooltips, modals over the menu (`ui::begin_modal`), month calendars (`ui::calendar`,
+  `ui::calendar_range`) and the code editor (`ui::code_editor`). `ts::shell::needs_frame()`, `ts::input::wants_mouse()` and
   `ts::input::wants_keyboard()` help apps that render on demand or share input with a viewport.
-- **Configs** (always present): save / load / delete / rename files, copy and paste as text,
-  reset, unsaved-changes indicator. The last config loads again on start. Theme, accent, scale,
-  menu key and overlay positions are per-machine and save themselves.
+- **Configs** (a tab of their own; `opt.configs = false` leaves it out): a library of saved
+  configs with load / save in place, rename, delete with a confirming second click, copy and paste
+  as text, reset, and an unsaved-changes dot on the tab. The last config loads again on start.
+  Theme, accent, scale, menu key and overlay positions are per-machine and save themselves.
+- **Scripts** (opt-in, `ts::scripts::enable`): script files in a folder, switched on and off
+  (saved with configs, undoable), created, renamed and deleted in the Scripts tab and edited in a
+  code editor over the menu. Tessera calls the app back when a script is switched on, off or
+  saved; running it is the app's job.
 - **Themes:** six presets (Graphite, Midnight, Carbon, Paper, Sand, Mist), an editor for every
   neutral of both the dark and the light palette, a runtime accent (which can also be animated),
   and theme files you can save, load and share as text.
 - **Interface scale** from 75% to 200%. Fonts are re-rasterised at the new size (ImGui 1.92's
   dynamic fonts), so text stays sharp on 1440p and 4K screens.
-- **Accessibility:** reduce motion (fades instead of slides and zooms) and high contrast.
+- **Accessibility:** reduce motion (fades instead of slides and zooms) and high contrast, which
+  is part of the theme: a stronger text ramp and an outline (`style::Colors::edge`, drawn by
+  `draw::fill` and `draw::field`) on every filled shape, so components of your own follow it too.
 - **Translations** from plain-text files keyed by setting id (`aim.general.fov = Sichtfeld`),
   picked in Settings > Interface. The embedded font covers Latin, Greek and Cyrillic.
 - **Quality of life:** right-click any setting to reset it, copy its value or paste one
   (right-click its colour swatch for the colour); a dot
   marks values changed from their defaults; disabled settings say why on hover; arrow keys nudge
-  a hovered slider (Shift = x10); Ctrl+S saves the loaded config; the window resizes from its corner.
+  a hovered slider (Shift = x10); click-to-confirm buttons and menu rows slide their new text in,
+  and rows in the Configs and Scripts lists grow in and fold away; Ctrl+S saves the loaded config; the window resizes from its corner.
 - **Fonts:** Inter (digits remapped to tabular figures, so numbers don't jitter) and 2,400+
   Lucide icons, embedded, rasterised with FreeType.
 

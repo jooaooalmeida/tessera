@@ -50,7 +50,7 @@ static void header_switch(ImDrawList* dl, Var<bool> v, ImVec2 p) {
     ui::tooltip(hov, v.setting(), on_now ? i18n::builtin("ui.group_turn_off") : i18n::builtin("ui.group_turn_on"));
     ImGui::PopID();
     ImVec4 off = style::dark() ? style::mix(t.hover, t.faint, hv * 0.35f) : style::mix(ImVec4(0.82f, 0.84f, 0.87f, 1.f), ImVec4(0.74f, 0.76f, 0.80f, 1.f), hv);
-    dl->AddRectFilled(p, p + ImVec2(w, h), style::col(style::mix(off, t.accent, on)), h * 0.5f);
+    draw::fill(Box(p, p + ImVec2(w, h)), style::mix(off, t.accent, on), h * 0.5f, 1.f, dl);
     float kr = h * 0.5f - 3_dp;
     ImVec2 kc(p.x + 3_dp + kr + (w - 6_dp - kr * 2.f) * on, p.y + h * 0.5f);
     dl->AddCircleFilled(kc + ImVec2(0, 1_dp), kr, style::col(ImVec4(0, 0, 0, 0.22f)));
@@ -113,20 +113,22 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
                 r.take_right(30_dp, 8_dp);
             }
             ImGui::PushID(g);
-            Box mb = r.take_right(22_dp, 6_dp).right(22_dp, 22_dp);
-            ImGui::SetCursorScreenPos(mb.min);
-            bool menu_open = ui::popover_open("##gmenu");
-            if (ImGui::InvisibleButton("##gm", mb.size())) ui::toggle_popover("##gmenu");
-            bool mhov = ImGui::IsItemHovered();
-            ui::tooltip(mhov, g, i18n::builtin("ui.group_menu"));
-            // right-click anywhere on the header opens it too, at the mouse
-            if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(pos.x, pos.y), ImVec2(pos.x + w, row.max.y + 4_dp)))
-                ui::open_context_menu("##gmenu");
-            float vis = animation::anim(ImGui::GetID("gmv"), (card_hov || menu_open) ? 1.f : 0.f, 16.f);
-            float mh = animation::anim(ImGui::GetID("gmh"), (mhov || menu_open) ? 1.f : 0.f, 18.f);
-            if (mh > 0.01f) dl->AddRectFilled(mb.min, mb.max, style::col(t.hover, mh * 0.8f * vis), 6_dp);
-            if (vis > 0.01f) draw::icon_in(mb, TS_ICON_ELLIPSIS, {.color = style::mix(t.faint, t.text, mh), .alpha = vis, .px = 15_dp, .dl = dl});
-            group_menu(*g);
+            if (g->actions()) {   // the card's reset / copy / paste menu, when it was made with one
+                Box mb = r.take_right(22_dp, 6_dp).right(22_dp, 22_dp);
+                ImGui::SetCursorScreenPos(mb.min);
+                bool menu_open = ui::popover_open("##gmenu");
+                if (ImGui::InvisibleButton("##gm", mb.size())) ui::toggle_popover("##gmenu");
+                bool mhov = ImGui::IsItemHovered();
+                ui::tooltip(mhov, g, i18n::builtin("ui.group_menu"));
+                // right-click anywhere on the header opens it too, at the mouse
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(pos.x, pos.y), ImVec2(pos.x + w, row.max.y + 4_dp)))
+                    ui::open_context_menu("##gmenu");
+                float vis = animation::anim(ImGui::GetID("gmv"), (card_hov || menu_open) ? 1.f : 0.f, 16.f);
+                float mh = animation::anim(ImGui::GetID("gmh"), (mhov || menu_open) ? 1.f : 0.f, 18.f);
+                if (mh > 0.01f) dl->AddRectFilled(mb.min, mb.max, style::col(t.hover, mh * 0.8f * vis), 6_dp);
+                if (vis > 0.01f) draw::icon_in(mb, TS_ICON_ELLIPSIS, {.color = style::mix(t.faint, t.text, mh), .alpha = vis, .px = 15_dp, .dl = dl});
+                group_menu(*g);
+            }
             ImGui::PopID();
             draw::TextOpts title = bold;
             title.color = style::mix(t.faint, t.text, group_on ? 1.f : 0.6f);
@@ -194,9 +196,15 @@ static void draw_groups(std::vector<CardSpec>& cards, float w) {
     ImVec2 origin = ImGui::GetCursorScreenPos();
     float colh[2] = {0.f, 0.f};
     for (auto& card : cards) {
+        if (card.column == 2 || one_column) {   // full width: under everything so far
+            float y = std::max(colh[0], colh[1]);
+            float h = draw_group(dl, card, ImVec2(origin.x, origin.y + y), w);
+            *card.height = h;
+            colh[0] = colh[1] = y + h + gap;
+            continue;
+        }
         int ci = card.column;
-        if (one_column) ci = 0;
-        else if (ci < 0 || ci > 1) ci = colh[1] < colh[0] - 1.f ? 1 : 0;
+        if (ci < 0 || ci > 1) ci = colh[1] < colh[0] - 1.f ? 1 : 0;
         ImVec2 p(origin.x + ci * (colw + gap), origin.y + colh[ci]);
         float h = draw_group(dl, card, p, colw);
         *card.height = h;
@@ -218,7 +226,9 @@ void draw_content(float w) {
     st.search_items.clear();
     const char* search = shell::search();
     if (search[0]) {
-        for (shell::Tab* tab : shell::tabs()) {
+        std::vector<shell::Tab*> all = shell::tabs();
+        if (shell::Tab* st_tab = shell::settings_tab(); st_tab && shell::options().settings) all.push_back(st_tab);   // the Settings screen is searchable too
+        for (shell::Tab* tab : all) {
             std::vector<shell::Subtab*> subs = tab->subtabs();
             for (size_t si = 0; si < subs.size(); si++) {
                 shell::Subtab& sub = *subs[si];

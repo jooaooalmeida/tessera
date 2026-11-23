@@ -29,14 +29,13 @@ shell::Tab& shell::tab(std::string_view name, const char* icon) {
     for (auto& t : c.tabs) if (t->slug_ == slug) return *t;
     c.tabs.emplace_back(new detail::TabState(std::string(name), slug, icon ? icon : ""));
     detail::TabState* t = c.tabs.back().get();
-    // keep the built-in settings tab last
-    if (c.settings_tab && c.tabs.size() > 1) std::iter_swap(c.tabs.end() - 1, c.tabs.end() - 2);
-    if (!c.active_tab || c.active_tab == c.settings_tab) c.active_tab = t;
+    // the first of the app's tabs opens first (not a built-in one made before it)
+    if (!c.active_tab || (c.active_tab->builtin_ && c.first_frame)) c.active_tab = t;
     return *t;
 }
 
 namespace detail {
-GroupState::GroupState(SubtabState* parent, std::string name, int column) : parent_(parent), name_(name), label_(name), slug_(slugify(name)), column_(column) {}
+GroupState::GroupState(SubtabState* parent, std::string name, int column, bool actions) : parent_(parent), name_(name), label_(name), slug_(slugify(name)), column_(column), actions_(actions) {}
 } // namespace detail
 
 const std::string& shell::Group::name() const { return detail::state(this)->name_; }
@@ -56,16 +55,16 @@ shell::Subtab& shell::Tab::subtab(std::string_view name) {
     return *t->subs_.back();
 }
 
-shell::Group& shell::Tab::group(std::string_view name, int column) {
+shell::Group& shell::Tab::group(std::string_view name, int column, bool actions) {
     detail::TabState* t = detail::state(this);
     if (t->subs_.empty()) t->subs_.emplace_back(new detail::SubtabState(t, "", ""));
-    return t->subs_.front()->group(name, column);
+    return t->subs_.front()->group(name, column, actions);
 }
 
-shell::Group& shell::Subtab::group(std::string_view name, int column) {
+shell::Group& shell::Subtab::group(std::string_view name, int column, bool actions) {
     detail::SubtabState* s = detail::state(this);
     for (auto& g : s->groups_) if (g->name_ == name) return *g;
-    s->groups_.emplace_back(new detail::GroupState(s, std::string(name), column));
+    s->groups_.emplace_back(new detail::GroupState(s, std::string(name), column, actions));
     return *s->groups_.back();
 }
 
@@ -151,6 +150,7 @@ Ref<int> shell::Group::slider(std::string_view id, std::string_view label, int m
     return add<component::IntSlider>(id, label, def, mn, mx, fmt);
 }
 Ref<ImVec2> shell::Group::range(std::string_view id, std::string_view label, float mn, float mx, float lo, float hi, const char* fmt) {
+    if (lo > hi) std::swap(lo, hi);   // a range runs low to high (22..7 would be unreachable by dragging)
     return add<component::Range>(id, label, ImVec2(lo, hi), mn, mx, fmt);
 }
 Ref<int> shell::Group::combo(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {
@@ -204,5 +204,49 @@ shell::Group& shell::Group::text(std::string_view t) { return add<component::Tex
 shell::Group& shell::Group::separator() { return add<component::Separator>({}); }
 shell::Group& shell::Group::custom(std::function<void(float)> fn) { return add<component::Custom>({}, std::move(fn)); }
 shell::Group& shell::Group::preview(float height, std::function<void(ImDrawList*, ImVec2, ImVec2)> fn) { return add<component::Preview>({}, height, std::move(fn)); }
+
+Ref<int> shell::Group::radio(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {
+    return add<component::Radio>(id, label, def, std::move(o));
+}
+Ref<uint64_t> shell::Group::chips(std::string_view id, std::string_view label, std::vector<std::string> o, uint64_t def) {
+    IM_ASSERT(o.size() <= 60);
+    return add<component::Chips>(id, label, def, std::move(o));
+}
+Ref<int> shell::Group::stepper(std::string_view id, std::string_view label, int mn, int mx, int def, int step, const char* fmt) {
+    return add<component::Stepper>(id, label, def, mn, mx, step, fmt);
+}
+Ref<int> shell::Group::date(std::string_view id, std::string_view label, int def, int first, int last) {
+    if (def < first) def = std::min(std::max(component::today_days(), first), last);
+    return add<component::DatePicker>(id, label, def, first, last);
+}
+Ref<ImVec2> shell::Group::date_range(std::string_view id, std::string_view label, int from, int to, int first, int last) {
+    if (from < first || from > to) {   // the last 7 days, inside the range
+        int today = std::min(std::max(component::today_days(), first), last);
+        from = std::max(first, today - 6);
+        to = today;
+    }
+    return add<component::DateRange>(id, label, ImVec2((float)from, (float)to), first, last);
+}
+Ref<std::string> shell::Group::code(std::string_view id, std::string_view label, std::string def, const ui::CodeLanguage* language, int lines) {
+    return add<component::Code>(id, label, std::move(def), language, lines);
+}
+Ref<std::string> shell::Group::textarea(std::string_view id, std::string_view label, std::string def, std::string hint, int lines) {
+    return add<component::TextArea>(id, label, std::move(def), std::move(hint), lines);
+}
+shell::Group& shell::Group::buttons(std::vector<component::ButtonItem> items) {
+    // the row has no visible label: the button texts name it (translation key, search)
+    std::string name;
+    for (auto& b : items) name += (name.empty() ? "" : " ") + b.label;
+    return add<component::Buttons>(name, std::move(items));
+}
+shell::Group& shell::Group::alert(std::string_view title, std::string_view body, component::Tone tone, const char* icon) {
+    return add<component::Alert>(title, tone, std::string(body), icon);
+}
+shell::Group& shell::Group::progress(std::string_view label, std::function<float()> value, const char* fmt) {
+    return add<component::Progress>(label, std::move(value), fmt ? fmt : "");
+}
+shell::Group& shell::Group::info(std::string_view label, std::function<std::string()> value, const char* icon) {
+    return add<component::Info>(label, std::move(value), icon);
+}
 
 } // namespace ts

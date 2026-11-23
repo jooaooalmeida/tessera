@@ -62,7 +62,7 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
     snprintf(n, sizeof n, "%d", (int)v.size());
     float nw = std::max(18_dp, draw::text_size(n, {.size = style::TextSize::Tiny}).x + 12_dp);
     Box badge = Box::at(ImVec2(p.x + w - nw, p.y + 1_dp), ImVec2(nw, 18_dp));
-    dl->AddRectFilled(badge.min, badge.max, style::col(t.raised), 9_dp);
+    draw::fill(badge, t.raised, 9_dp, 1.f, dl);
     draw::text_in(badge, n, {.color = t.muted, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = dl});
 
     list_sync(st, v);

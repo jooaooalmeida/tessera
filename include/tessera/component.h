@@ -148,7 +148,8 @@ public:
     // and configs follow). The ImGui cursor starts at ctx.control's top-left.
     virtual bool draw(Ctx& c, T& value) = 0;
     // Keep a value inside what the control allows. Values from configs, the clipboard and value
-    // binds go through it. Default: accept anything.
+    // binds go through it (the row's default doesn't: it may sit outside on purpose, like a combo's
+    // -1 for "nothing chosen"). Default: accept anything.
     virtual void clamp(T& value) const { (void)value; }
     // Whether the right-click menu offers value binds ("hold Alt: 10"). Default: bool, int and float.
     virtual bool bindable() const { return std::is_same_v<T, bool> || std::is_same_v<T, int> || std::is_same_v<T, float>; }
@@ -469,6 +470,231 @@ public:
 private:
     std::function<void(float)> fn_;   // the app's ImGui code
     float last_h_ = 24.f;   // pixels, measured
+};
+
+// A column of radio buttons under the label (Group::radio); the value is the option's index.
+// Use it over Combo when there are few options and seeing them all helps.
+class Radio : public Component<int> {
+public:
+    // options: their names as written in code.
+    explicit Radio(std::vector<std::string> options) : source_(options), shown_(std::move(options)) {}
+    float height(float width) const override;   // the label line and 28 design px per option
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, int& value) override;
+    void clamp(int& value) const override;       // a valid index
+    std::string format(const int& value) const override;   // the option's name
+    std::string search_text() const override;    // the option names
+    int options() const override { return (int)source_.size(); }
+    void strings(Strings& s) override { s.list("options", source_, shown_); }
+
+private:
+    std::vector<std::string> source_, shown_;   // option names as written / translated
+};
+
+// Pills that each turn an option on or off (Group::chips), wrapping onto more lines under the
+// label as needed: a visible alternative to Multi. The value is a bitmask (bit i = option i, up to
+// 60 options).
+class Chips : public Component<uint64_t> {
+public:
+    // options: their names as written in code.
+    explicit Chips(std::vector<std::string> options) : source_(options), shown_(std::move(options)) {}
+    float height(float width) const override;   // the label line and as many lines of chips as they need
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, uint64_t& value) override;
+    void clamp(uint64_t& value) const override;  // only bits of existing options
+    bool bindable() const override { return true; }
+    std::string format(const uint64_t& value) const override;   // the picked names
+    std::string search_text() const override;    // the option names
+    void strings(Strings& s) override { s.list("options", source_, shown_); }
+
+private:
+    std::vector<std::string> source_, shown_;   // option names as written / translated
+};
+
+// A number between - and + buttons (Group::stepper), for small whole numbers where a slider is too
+// coarse or too wide. Click or hold a button to step; arrow keys step while the row is hovered.
+class Stepper : public Component<int> {
+public:
+    // min, max: the range. step: how much a click adds or takes away. fmt: printf format of the
+    // value ("%d", "%d px").
+    Stepper(int min, int max, int step = 1, std::string fmt = "%d") : min_(min), max_(max), step_(step < 1 ? 1 : step), fmt_(std::move(fmt)) {}
+    Layout layout() const override { return Layout::Label; }
+    float control_width(float width) const override;   // 116 design px
+    float min_control_width() const override;          // the same: the buttons never squeeze
+    bool draw(Ctx& c, int& value) override;
+    void clamp(int& value) const override;       // into [min, max]
+    std::string format(const int& value) const override;
+
+private:
+    int min_, max_, step_;           // the range and the step
+    std::string fmt_;                // printf format
+};
+
+// A progress bar with the label and a percentage above it (Group::progress). Display-only: the app
+// reports progress through a function, read every frame.
+class Progress : public Component<void> {
+public:
+    // value: progress in 0..1, or a negative number while it's unknown (the bar then sweeps back and
+    // forth). fmt: printf format of the percentage (0..100), "" to hide it.
+    explicit Progress(std::function<float()> value, std::string fmt = "%.0f%%") : value_(std::move(value)), fmt_(std::move(fmt)) {}
+    float height(float width) const override;   // 38 design px
+    Layout layout() const override { return Layout::Full; }
+    void draw(Ctx& c) override;
+
+private:
+    std::function<float()> value_;   // the progress, read each frame
+    std::string fmt_;                // printf format of the percentage
+    float shown_ = -1.f;             // the bar's eased fill (0..1); < 0 before the first frame
+};
+
+// The tone of an Alert: its colour and default icon.
+enum class Tone : uint8_t {
+    Info,      // neutral information (style::Colors::info)
+    Success,   // something went well (success)
+    Warning,   // needs attention (warning)
+    Danger,    // something is wrong or destructive (danger)
+};
+
+// A callout (Group::alert): a tinted box with an icon, a bold title (the row's label) and a
+// wrapping body. Display-only.
+class Alert : public Component<void> {
+public:
+    // tone: colour and default icon. body: the text under the title, translated through the
+    // language file ("<row key>.body"). icon: TS_ICON_*, nullptr for the tone's own.
+    explicit Alert(Tone tone, std::string body = {}, const char* icon = nullptr) : tone_(tone), body_src_(body), body_(std::move(body)), icon_(icon ? icon : "") {}
+    float height(float width) const override;   // the title and the wrapped body, padded
+    Layout layout() const override { return Layout::Full; }
+    void draw(Ctx& c) override;
+    void strings(Strings& s) override { s.text("body", body_src_, body_); }
+
+private:
+    Tone tone_;                         // colour and default icon
+    std::string body_src_, body_;       // body as written / translated
+    std::string icon_;                  // TS_ICON_* or "" (the tone's)
+};
+
+// A read-only value beside the label (Group::info): a version, a status, a count. Display-only:
+// the app supplies the text through a function, read every frame.
+class Info : public Component<void> {
+public:
+    // value: the text shown on the right. icon: TS_ICON_* before it, or nullptr.
+    explicit Info(std::function<std::string()> value, const char* icon = nullptr) : value_(std::move(value)), icon_(icon ? icon : "") {}
+    float height(float width) const override;   // style::metrics().row
+    Layout layout() const override { return Layout::Label; }
+    float control_width(float width) const override;   // the value's width, at most 60% of the row
+    void draw(Ctx& c) override;
+
+private:
+    std::function<std::string()> value_;   // the text, read each frame
+    std::string icon_;                     // TS_ICON_* or ""
+};
+
+// One button of a Buttons row.
+struct ButtonItem {
+    std::string label;                  // its text as written in code (translated through the language file)
+    std::function<void()> on_click;     // called when clicked (after the confirming click, with confirm)
+    const char* icon = nullptr;         // TS_ICON_* before the text, or nullptr
+    bool primary = false;               // filled with the accent
+    bool danger = false;                // destructive: red
+    bool confirm = false;               // the first click asks "Click to confirm" for 3 s; the second runs it
+};
+
+// Several buttons sharing a row (Group::buttons), each as wide as the others: Save / Load / Delete.
+// Display-only.
+class Buttons : public Component<void> {
+public:
+    // items: the buttons, left to right.
+    explicit Buttons(std::vector<ButtonItem> items);
+    float height(float width) const override;   // style::metrics().button
+    Layout layout() const override { return Layout::Full; }
+    void draw(Ctx& c) override;
+    std::string search_text() const override;    // the button labels
+    void strings(Strings& s) override { s.list("buttons", source_, shown_); }
+
+private:
+    std::vector<ButtonItem> items_;             // the buttons
+    std::vector<std::string> source_, shown_;   // labels as written / translated
+    int armed_ = -1;                            // the confirm button waiting for its second click
+    double armed_at_ = 0.0;                     // when it was armed (animation::time())
+};
+
+// Days since 1970-01-01 (negative before it) of a date in the proleptic Gregorian calendar.
+// month 1..12, day 1..31.
+int date_days(int year, int month, int day);
+// The date of a day count from date_days(): year, month 1..12, day 1..31 (any may be nullptr).
+void date_ymd(int days, int* year, int* month, int* day);
+// Today in the computer's local time zone, as date_days().
+int today_days();
+// A date as the language writes it (ui.date_format, "%d/%m/%Y" in English): what DatePicker shows.
+std::string date_text(int days);
+
+// A date field that opens a calendar (Group::date); the value is days since 1970-01-01
+// (date_days()), so dates compare and subtract as plain ints. Shown in the language's date format
+// (ui.date_format); month and weekday names come from ui.months and ui.weekdays.
+class DatePicker : public Component<int> {
+public:
+    // first, last: the earliest and latest dates that can be picked, as date_days().
+    DatePicker(int first = -719162, int last = 2932896) : first_(first), last_(last) {}   // default: years 0001..9999
+    Layout layout() const override { return Layout::Label; }
+    float control_width(float width) const override;   // 152 design px
+    float min_control_width() const override;          // the same
+    bool draw(Ctx& c, int& value) override;
+    void clamp(int& value) const override;       // into [first, last]
+    bool bindable() const override { return false; }
+    std::string format(const int& value) const override;   // the date as shown
+
+private:
+    int first_, last_;               // the range
+};
+
+// A field showing a span of dates that opens a calendar with quick ranges (Group::date_range). The
+// value is (first day, last day) as date_days() numbers in an ImVec2 (exact: every date fits a
+// float), so `int(v.y - v.x) + 1` is its length in days.
+class DateRange : public Component<ImVec2> {
+public:
+    // first, last: the earliest and latest dates that can be picked, as date_days().
+    DateRange(int first = -719162, int last = 2932896) : first_(first), last_(last) {}
+    Layout layout() const override { return Layout::Label; }
+    float control_width(float width) const override;   // 228 design px
+    float min_control_width() const override;          // 180 design px
+    bool draw(Ctx& c, ImVec2& value) override;
+    void clamp(ImVec2& value) const override;      // whole days in [first, last], in order
+    bool bindable() const override { return false; }
+    std::string format(const ImVec2& value) const override;   // "first - last" in the date format
+    std::string search_text() const override;     // the quick ranges' names
+
+private:
+    int first_, last_;               // the range of pickable dates
+};
+
+// A code editor under its label (Group::code): highlighted, monospace, line numbers. The expand
+// button beside the label opens the same text in a modal, with room to work.
+class Code : public Component<std::string> {
+public:
+    // language: highlighting (ui::CodeLanguage::lua() ...; nullptr: plain). lines: visible lines.
+    explicit Code(const ui::CodeLanguage* language = nullptr, int lines = 8) : language_(language), lines_(lines < 2 ? 2 : lines) {}
+    float height(float width) const override;   // the label line and the editor
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, std::string& value) override;
+
+private:
+    const ui::CodeLanguage* language_;   // highlighting
+    int lines_;                          // visible lines in the row
+};
+
+// A multi-line text field under its label (Group::textarea): notes, a message, a list of words.
+class TextArea : public Component<std::string> {
+public:
+    // hint: grey text while the field is empty. lines: visible lines before it scrolls.
+    explicit TextArea(std::string hint = {}, int lines = 4) : hint_(std::move(hint)), lines_(lines < 1 ? 1 : lines) {}
+    float height(float width) const override;   // the label line and the field
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, std::string& value) override;
+
+private:
+    std::string hint_;               // shown while empty
+    int lines_;                      // visible lines
+    bool active_ = false;            // being edited (last frame): the frame lights up
 };
 
 // Draw the control into ctx.control (the cursor starts at its top-left) and return true when you

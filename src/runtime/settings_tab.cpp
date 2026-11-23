@@ -49,8 +49,14 @@ void apply_language_setting() {
     if (v.empty()) { i18n::reset(); return; }
     std::string err;
     std::string path = (fs::path(c.opt.language_dir) / v).string();
-    if (!i18n::load(path.c_str(), &err)) notify(ui_text("ui.language_failed"), err, Toast::Error, 5.f);
-    else if (!c.first_frame && ImGui::GetFrameCount() > 1) notify(language_display_name(path), ui_text("ui.language_loaded"), Toast::Success, 2.f);
+    if (!i18n::load(path.c_str(), &err)) {
+        // one warning, then English: the choice is forgotten (like a missing last config), so the
+        // start-up passes that apply the saved language again don't warn a second time
+        notify(ui_text("ui.language_failed"), err, Toast::Error, 5.f);
+        raw(c.language).clear();
+        c.local_stale = true;   // the start-up baseline is taken after this: make sure the file forgets it too
+        i18n::reset();
+    } else if (!c.first_frame && ImGui::GetFrameCount() > 1) notify(language_display_name(path), ui_text("ui.language_loaded"), Toast::Success, 2.f);
 }
 
 void build_settings_tab() {
@@ -60,26 +66,38 @@ void build_settings_tab() {
     c.settings_tab = &t;
     c.active_tab = nullptr;
 
-    Subtab& cfg = t.subtab("Configs");
-    Group& lib = cfg.group("Library", 0);
-    lib.custom(config_list_ui);
-    lib.custom(new_config_ui);
-    lib.text("Double-click a config to load it. Files are stored in the configs folder.");
-    Group& act = cfg.group("Actions", 1);
-    act.custom(actions_ui);
-    c.load_last = act.toggle("load_last", "Load last config on start", c.opt.load_last_config).local().tooltip("Opens with the config you used last time instead of the defaults.");
-    c.load_last.setting()->history = false;
+    // configs: the setting exists either way (it decides what loads on start); the Configs tab only
+    // with Options::configs. Its path predates the tab, so saved preferences keep working.
+    Setting* ll = make_setting("settings.configs.load_last", Kind::Bool);
+    ll->cur.b = ll->def.b = c.opt.load_last_config;
+    ll->local = true;
+    ll->history = false;
+    c.load_last = Var<bool>(ll);
+    if (c.opt.configs) {
+        Tab& ct = detail::tab_state("Configs", TS_ICON_FOLDER_OPEN);
+        ct.builtin_ = true;
+        ct.bottom_ = true;
+        ct.indicator_ = [] { return config::dirty(); };
+        ct.indicator_tip_src_ = "ui.unsaved_changes";   // built-in: translated as a ui.* string
+        c.configs_tab = &ct;
+        Group& lib = ct.group("Library", 2, false);   // a list of files: nothing to reset or copy
+        detail::add_row(&lib, {}, {}, Kind::Bool, nullptr, page_row(configs_page_ui));   // reports its own (animated) height
+        Group& opts = ct.group("Options", 2, false);
+        Row* r = add_row_for(&opts, "load_last", "Load last config on start", std::make_unique<component::Toggle>(), ll);
+        detail::row_tooltip(r, "Opens with the config you used last time instead of the defaults.");
+        opts.custom(configs_footer_ui);
+    }
 
     // --- Theme ---
     Subtab& th = t.subtab("Theme");
-    Group& pre = th.group("Presets", 0);
+    Group& pre = th.group("Presets", 0, false);
     pre.custom(presets_ui);
     Group& acc = th.group("Accent", 0);
     c.accent = acc.color("accent", "Accent colour", c.opt.accent, false).local().tooltip("Rainbow and pulse work here too: open the picker.");
     c.accent.setting()->theme = true;
     if (c.accent.setting()->fx) c.accent.setting()->fx->theme = true;
     acc.custom(accent_presets_ui);
-    Group& files = th.group("Theme files", 0);
+    Group& files = th.group("Theme files", 0, false);
     files.custom(theme_files_ui);
     Group& colors = th.group("Colours", 1);
     struct { int idx; const char* id; const char* label; } rows[] = {

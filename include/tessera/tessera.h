@@ -25,3 +25,4 @@
 #include "theme.h"       // ts::theme   runtime theme, theme files
 #include "overlay.h"     // ts::overlay  on-screen overlays
 #include "shell.h"       // ts::shell   setup, frame, tabs and groups, notifications
+#include "scripts.h"     // ts::scripts  the opt-in Scripts tab

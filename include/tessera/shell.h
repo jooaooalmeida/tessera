@@ -35,7 +35,7 @@ public:
     Ref<bool> checkbox(std::string_view id, std::string_view label, bool def = false);
     Ref<float> slider(std::string_view id, std::string_view label, float min, float max, float def, const char* fmt = "%.1f");
     Ref<int> slider(std::string_view id, std::string_view label, int min, int max, int def, const char* fmt = "%d");
-    // Two-handle slider, value is (low, high).
+    // Two-handle slider, value is (low, high); lo > hi is swapped.
     Ref<ImVec2> range(std::string_view id, std::string_view label, float min, float max, float lo, float hi, const char* fmt = "%.0f");
     Ref<int> combo(std::string_view id, std::string_view label, std::vector<std::string> options, int def = 0);
     // Multi-select combo, value is a bitmask (bit i = option i, up to 60 options).
@@ -54,6 +54,24 @@ public:
     Ref<Curve> curve(std::string_view id, std::string_view label, Curve def = Curve::from_bezier(ImVec4(0.25f, 0.1f, 0.25f, 1.f)));
     // The same, starting from a CSS-style cubic bezier (x1, y1, x2, y2).
     Ref<Curve> curve(std::string_view id, std::string_view label, ImVec4 bezier_def);
+    // Radio buttons under the label, one per option (component::Radio).
+    Ref<int> radio(std::string_view id, std::string_view label, std::vector<std::string> options, int def = 0);
+    // Pills that each turn an option on or off, wrapping under the label (component::Chips); value is
+    // a bitmask like multi().
+    Ref<uint64_t> chips(std::string_view id, std::string_view label, std::vector<std::string> options, uint64_t def = 0);
+    // A whole number between - and + buttons (component::Stepper).
+    Ref<int> stepper(std::string_view id, std::string_view label, int min, int max, int def, int step = 1, const char* fmt = "%d");
+    // A date field with a calendar (component::DatePicker); value is days since 1970-01-01
+    // (component::date_days). def < first: today.
+    Ref<int> date(std::string_view id, std::string_view label, int def, int first = -719162, int last = 2932896);
+    // A span of dates with quick ranges (component::DateRange); value is (first day, last day) as
+    // component::date_days() numbers. from < first or from > to: the last 7 days.
+    Ref<ImVec2> date_range(std::string_view id, std::string_view label, int from, int to, int first = -719162, int last = 2932896);
+    // A code editor (component::Code): highlighted with language (ui::CodeLanguage::lua(), cpp(),
+    // python(), json(); nullptr: plain), lines tall, with a button that opens it in a modal.
+    Ref<std::string> code(std::string_view id, std::string_view label, std::string def = {}, const ui::CodeLanguage* language = nullptr, int lines = 8);
+    // A multi-line text field (component::TextArea).
+    Ref<std::string> textarea(std::string_view id, std::string_view label, std::string def = {}, std::string hint = {}, int lines = 4);
     // A switch in the card header that enables or disables the whole group.
     Ref<bool> header_toggle(std::string_view id, bool def = true);
 
@@ -62,6 +80,14 @@ public:
     Group& text(std::string_view text);                 // muted paragraph
     Group& separator();                                 // a thin line between rows
     Group& custom(std::function<void(float width)> fn);  // raw ImGui inside the card
+    // Several buttons sharing a row, equally wide (component::Buttons).
+    Group& buttons(std::vector<component::ButtonItem> items);
+    // A tinted callout: icon, bold title, wrapping body (component::Alert).
+    Group& alert(std::string_view title, std::string_view body, component::Tone tone = component::Tone::Info, const char* icon = nullptr);
+    // A progress bar; value() returns 0..1, or < 0 while unknown (component::Progress).
+    Group& progress(std::string_view label, std::function<float()> value, const char* fmt = "%.0f%%");
+    // A read-only value beside the label, read every frame (component::Info).
+    Group& info(std::string_view label, std::function<std::string()> value, const char* icon = nullptr);
     // A row of any component, built-in or yours, editing a setting at this group's path + id with
     // default `def`; args go to C's constructor. The row gets the label (search highlight, modified
     // dot, badge), tooltip, right-click reset / copy / paste (and value binds when C::bindable()),
@@ -101,7 +127,8 @@ public:
 
     // --- for drawing a shell (the built-in one uses these) ---
     const std::string& label() const;   // its title as shown (translated)
-    int column() const;                 // 0 left, 1 right, -1 whichever is shorter
+    int column() const;                 // 0 left, 1 right, -1 whichever is shorter, 2 full width
+    bool actions() const;               // it offers reset / copy / paste: made with actions and has settings
     Var<bool> header() const;           // its header switch (header_toggle), or an invalid Var
     Subtab& subtab() const;             // the page it's on
     std::vector<RowView> rows() const;  // its rows, in order
@@ -125,14 +152,20 @@ protected:
 // A page of a tab (the pills under the top bar), holding groups in two columns.
 class Subtab {
 public:
-    // The group with this name, made on first use. column: 0 = left, 1 = right, -1 = whichever is shorter.
-    Group& group(std::string_view name, int column = -1);
+    // The group with this name, made on first use. column: 0 = left, 1 = right, -1 = whichever is
+    // shorter, 2 = the full width of the page (under everything above it). actions: the card's
+    // reset / copy / paste menu ("..." in its header, right-click), and whether the page's and
+    // tab's reset / copy / paste include it. Turn it off for cards where that means nothing (a
+    // list of files, a status card); a card without settings never shows it. Set when the group
+    // is made: later calls return the group as it is.
+    Group& group(std::string_view name, int column = -1, bool actions = true);
     // The name the subtab was created with.
     const std::string& name() const;
 
     // --- for drawing a shell ---
     const std::string& label() const;       // as shown (translated); "" for a tab's implicit page
     std::vector<Group*> groups() const;     // in order
+    bool actions() const;                   // a group on it offers reset / copy / paste
     Tab& tab() const;                       // the tab it's in
     // --- everything in it at once (the scope menus: reset / copy / paste a card, page or tab) ---
     int modified() const;        // its settings that differ from their defaults
@@ -156,10 +189,16 @@ class Tab {
 public:
     // The subtab with this name, made on first use.
     Subtab& subtab(std::string_view name);
-    // Shortcut for tabs without subtabs: a group on the tab's only page.
-    Group& group(std::string_view name, int column = -1);
+    // Shortcut for tabs without subtabs: a group on the tab's only page (see Subtab::group).
+    Group& group(std::string_view name, int column = -1, bool actions = true);
     // A small pill after the tab's name in the sidebar ("NEW"); "" removes it.
     Tab& badge(std::string_view text);
+    // Keep the tab at the bottom of the sidebar, under the others (the Configs and Scripts tabs
+    // live there): for tabs about the app itself rather than its features.
+    Tab& bottom(bool at_bottom = true);
+    // A warning dot on the tab's icon while `when` returns true (the Configs tab: unsaved changes),
+    // with `tooltip` on hover. Checked every frame, so keep it cheap.
+    Tab& indicator(std::function<bool()> when, std::string tooltip = {});
     // The name the tab was created with.
     const std::string& name() const;
 
@@ -167,7 +206,11 @@ public:
     const std::string& label() const;        // as shown (translated)
     const std::string& icon() const;         // TS_ICON_* ("" without one)
     const std::string& badge_text() const;   // as shown (translated); "" without one
+    bool at_bottom() const;                  // bottom()
+    bool indicated() const;                  // indicator() holds now
+    const std::string& indicator_tooltip() const;
     std::vector<Subtab*> subtabs() const;    // in order (a tab without subtabs has one, named "")
+    bool actions() const;                    // a group in it offers reset / copy / paste
     int current() const;                     // the open subtab
     void set_current(int index);
     // --- everything in it at once (the scope menus: reset / copy / paste a card, page or tab) ---
@@ -237,6 +280,10 @@ struct Options {
     std::string user_status = "Free plan";  // the line under it ("" hides it)
     ImTextureID avatar = ImTextureID_Invalid;   // optional profile picture (your backend's texture)
     bool start_open = true;            // the menu is open on the first frame
+    // Built-in screens. Each is opt-in to what it shows; the APIs behind them (ts::config,
+    // ts::theme...) work either way.
+    bool configs = true;               // the Configs tab (saved configs, import / export) and Ctrl+S
+    bool settings = true;              // the Settings screen (gear and profile menu): theme, interface, overlays
     // Built-in overlays. Settings > Overlays only appears while at least one listed overlay exists
     // (these, or your own overlay::graph / custom / spectators).
     bool watermark = true;             // false: no watermark overlay, no setting, no row in Settings > Overlays
@@ -269,12 +316,21 @@ void toggle();
 bool select(std::string_view tab, int subtab = 0);
 void set_search(std::string_view text);
 const char* search();                  // the menu's search text ("" when not searching)
-// The pages, for drawing a shell: every tab in sidebar order (Tessera's Settings tab last), that
-// Settings tab, and the open one (nullptr before the first tab exists).
+// The pages, for drawing a shell: the sidebar's tabs in order (bottom() ones last), the Settings
+// screen's tab (not in tabs()), and the open one (nullptr before the first tab exists).
 std::vector<Tab*> tabs();
 Tab* settings_tab();
 Tab* current_tab();
 void open(Tab& tab);                   // make it the open tab and clear the search
+// The Settings screen: open it (on a subtab, -1: where it was), go back to the tab that was open
+// before it, and whether it's showing.
+void open_settings(int subtab = -1);
+void close_settings();
+bool settings_open();
+// Add your own entries to the profile menu (a click on the profile at the bottom of the sidebar),
+// after the built-in ones: draw ui::menu_item()s in fn. One function; calling again replaces it.
+void profile_menu(std::function<void()> fn);
+const std::function<void()>& profile_menu_items();   // what profile_menu() set (for drawing a shell)
 // Profile shown at the bottom of the sidebar. Without an avatar texture, initials are shown.
 void set_user(std::string_view name, std::string_view status = {}, ImTextureID avatar = ImTextureID_Invalid);
 void set_user(std::string_view name, const i18n::Text& status, ImTextureID avatar = ImTextureID_Invalid);

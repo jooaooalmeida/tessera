@@ -21,7 +21,7 @@ static bool topbar_button(const char* id, ImVec2 p, float s, const char* icon, c
     float pr = animation::anim(ImGui::GetID("p"), ImGui::IsItemActive() && enabled ? 1.f : 0.f, 30.f);
     float en = animation::anim(ImGui::GetID("en"), enabled ? 1.f : 0.f, 16.f);
     ImVec2 in(pr, pr);
-    dl->AddRectFilled(p + in, p + ImVec2(s, s) - in, style::col(style::mix(t.raised, t.hover, hv)), 9_dp);
+    draw::fill(Box(p + in, p + ImVec2(s, s) - in), style::mix(t.raised, t.hover, hv), 9_dp, 1.f, dl);
     draw::icon_at(p + ImVec2(s * 0.5f, s * 0.5f), icon, {.color = style::mix(t.muted, t.text, hv), .alpha = 0.35f + 0.65f * en, .px = 16_dp, .dl = dl});
     ui::tooltip(ImGui::IsItemHovered(), id, hint);
     return clicked;
@@ -40,9 +40,14 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
     const draw::TextOpts body{.dl = dl};
     const draw::TextOpts control{.size = style::TextSize::Control, .dl = dl};
     const float h = 62_dp, bs = 34_dp, sh = 32_dp, pad = 3_dp;
-    const float x0 = a.x + 24_dp;
+    float x0 = a.x + 24_dp;
     float right = a.x + w - 20_dp;
     ImVec2 tb(std::round(right - bs), std::round(a.y + (h - bs) * 0.5f));
+    // the Settings screen: a way back to where you were (Esc does the same)
+    if (shell::settings_open()) {
+        if (topbar_button("##back", ImVec2(std::round(x0 - 6_dp), tb.y), bs, TS_ICON_ARROW_LEFT, i18n::builtin("ui.back"))) shell::close_settings();
+        x0 += bs + 6_dp;
+    }
     float limit = tb.x - 8_dp;   // everything else lives between x0 and here (undo / redo are Ctrl+Z / Ctrl+Shift+Z)
 
     // --- layout: try roomy first, then give things up one at a time -----------------------------
@@ -108,7 +113,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         for (auto* s : subs) widths.push_back(std::round(draw::text_size(s->label().c_str(), control).x + tab_pad));
         float subs_w = subs_width(tab_pad);
         ImVec2 sa(std::round(x), std::round(a.y + (h - sh) * 0.5f));
-        dl->AddRectFilled(sa, sa + ImVec2(subs_w, sh), style::col(t.raised), 9_dp);
+        draw::fill(Box(sa, sa + ImVec2(subs_w, sh)), t.raised, 9_dp, 1.f, dl);
         float sx = sa.x + pad;
         ImDrawListSplitter split;
         split.Split(dl, 2);
@@ -148,7 +153,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         ImVec2 pa(sa.x + ind_x, sa.y + pad), pb(pa.x + ind_w, sa.y + sh - pad);
         bool dark = style::dark();
         if (!dark) dl->AddRectFilled(pa + ImVec2(0, 1_dp), pb + ImVec2(0, 1.5_dp), style::col(t.shadow, 0.6f), 7_dp);
-        dl->AddRectFilled(pa, pb, style::col(dark ? t.hover : t.surface), 7_dp);
+        draw::fill(Box(pa, pb), dark ? t.hover : t.surface, 7_dp, 1.f, dl);
         split.Merge(dl);
         subs_end = sa.x + subs_w;
     } else if (show_subs) {

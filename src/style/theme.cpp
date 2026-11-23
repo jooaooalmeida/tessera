@@ -63,6 +63,9 @@ Theme make_theme(const Palette& p, bool dark, ImVec4 a, bool hc) {
         t.border = with_alpha(dark ? hex(0xFFFFFF) : hex(0x000000), dark ? 0.24f : 0.32f);
         t.hover = mix(t.hover, ink, 0.06f);
         t.accent_text = mix(a, ink, 0.32f);
+        t.edge = with_alpha(ink, dark ? 0.42f : 0.55f);
+    } else {
+        t.edge = with_alpha(t.border, 0.f);
     }
     return t;
 }

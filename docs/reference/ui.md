@@ -47,6 +47,21 @@ bool keybind(const char* label, Var<Keybind> k);
 void badge(const char* text);  // a small accent pill ("NEW") at the cursor
 ```
 
+Month calendars (the date pickers' popovers), on days as component::date_days() counts them. The calendar remembers the month it shows; each time it appears it starts on the picked date's.
+
+```cpp
+struct CalendarOpts {
+    int first = -719162;  // the earliest date that can be picked (0001-01-01)
+    int last = 2932896;  // the latest (9999-12-31)
+    bool today_button = true;  // a "Today" button under the grid (single-date calendars)
+};
+// Pick one date: true when a day (or Today) was clicked, so a popover can close.
+bool calendar(const char* id, int* day, const CalendarOpts& o = {});
+// Pick a range with two clicks (first and last day, in either order; hovering previews it): true
+// once the second click sets both. Until then *from and *to are unchanged.
+bool calendar_range(const char* id, int* from, int* to, const CalendarOpts& o = {});
+```
+
 Tessera's tooltip (short delay, fade, wraps) for the last item, like ImGui::SetItemTooltip.
 
 ```cpp
@@ -82,6 +97,59 @@ void end_popover();
 void open_context_menu(const char* id);
 bool begin_context_menu(const char* id, float width = 0.f);
 void end_context_menu();
+```
+
+Modals: a card over the menu (over the whole screen while the menu is hidden) with a dimmed backdrop, for work that needs room and focus: an editor, a form, a confirmation. One at a time; popovers opened inside it stack above it. Unlike popover ids, modal ids are global (not tied to the ImGui id stack), so open_modal() works from anywhere. Open it, then draw it every frame: if (ui::button("Edit")) ui::open_modal("editor"); if (ui::begin_modal("editor", {.title = "main.lua", .icon = TS_ICON_CODE})) { ...; ui::end_modal(); }
+
+```cpp
+struct ModalOpts {
+    const char* title = nullptr;  // the header's bold line
+    const char* subtitle = nullptr;  // a muted line beside it (a path, a status)
+    const char* icon = nullptr;  // TS_ICON_* before the title
+    ImVec2 size = ImVec2(0, 0);  // design px; 0 on an axis: 88% of the menu (or screen) that way
+    float padding = 16.f;  // design px around the content
+    bool dismissable = true;  // the X, Esc and a click on the backdrop close it
+    // Asked before one of those closes it: return false to keep it open (unsaved changes...).
+    std::function<bool()> on_close = nullptr;
+};
+void open_modal(const char* id);
+// Close it (nullptr: the modal being drawn). Unlike the X, this skips on_close.
+void close_modal(const char* id = nullptr);
+bool modal_open(const char* id);
+// True while the modal is visible (also while it fades out): draw its content, then end_modal().
+// The content area starts at the cursor; ImGui::GetContentRegionAvail() is its size.
+bool begin_modal(const char* id, const ModalOpts& o = {});
+void end_modal();
+```
+
+Syntax highlighting rules for code_editor(). The built-in languages cover the usual cases; make your own by filling the fields (an empty list or string turns that rule off).
+
+```cpp
+struct CodeLanguage {
+    std::string name;  // shown by editors ("Lua")
+    std::vector<std::string> keywords;  // control words: if, for, return...
+    std::vector<std::string> types;  // type names and constants: int, true, nil...
+    std::vector<std::string> builtins;  // library names: print, ipairs, std...
+    std::string line_comment;  // "--", "//", "#"
+    std::string block_comment_start, block_comment_end;  // "--[[" "]]", "/*" "*/"
+    std::string block_string_start, block_string_end;  // multi-line strings: "[[" "]]", "\"\"\"" "\"\"\""
+    std::string quotes = "\"'";  // characters that start and end a string
+    std::string preprocessor;  // a line starting with this is a directive ("#")
+    // A line ending with one of these indents the next one (Enter keeps the indentation otherwise).
+    std::vector<std::string> indent_after = {"{", "(", "["};
+struct CodeEditorOpts {
+    const CodeLanguage* language = nullptr;  // nullptr: plain text
+    float height = 0.f;  // design px; 0: the rest of the content region
+    bool line_numbers = true;
+    bool read_only = false;
+    int tab_size = 4;  // spaces Tab inserts (Shift+Tab removes them)
+    int* cursor_line = nullptr;  // out: the cursor's line and column, from 1 (status bars)
+    int* cursor_column = nullptr;
+};
+// A code editor in the content region's width (or set_next_width): monospace, highlighted, line
+// numbers, auto-indent, Tab / Shift+Tab, and ImGui's text editing (undo, selection, clipboard).
+// True in frames where the text changed.
+bool code_editor(const char* id, std::string* text, const CodeEditorOpts& o = {});
 ```
 
 Menu content (inside a popover or context menu).

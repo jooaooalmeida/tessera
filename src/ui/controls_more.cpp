@@ -18,7 +18,7 @@ int segment_control(const char* id, const char* const* labels, int n, int sel, I
     ImGui::PushID(id);
     const float pad = 3_dp;
     pos = ImVec2(std::round(pos.x), std::round(pos.y));
-    dl->AddRectFilled(pos, pos + size, col(T().raised), 8_dp);
+    fill_rect(dl, pos, pos + size, col(T().raised), 8_dp);
     float sw = (size.x - pad * 2.f) / std::max(1, n);
     // highlight first (under the labels), eased toward the selection
     // the highlight is kept as a fraction (selection index), so a width change never animates it;

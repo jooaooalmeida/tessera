@@ -82,6 +82,20 @@ static const UiString kUi[] = {
     {"ui.list_empty", "No entries yet"},
     {"ui.list_add", "Add"},
     {"ui.list_add_hint", "Add an entry"},
+    // dates (component::DatePicker)
+    {"ui.months", "January | February | March | April | May | June | July | August | September | October | November | December"},
+    {"ui.weekdays", "Mo | Tu | We | Th | Fr | Sa | Su"},
+    {"ui.today", "Today"},
+    {"ui.prev_month", "Previous month"},
+    {"ui.next_month", "Next month"},
+    {"ui.range_today", "Today"},
+    {"ui.range_7d", "Last 7 days"},
+    {"ui.range_30d", "Last 30 days"},
+    {"ui.range_month", "This month"},
+    {"ui.range_last_month", "Last month"},
+    {"ui.range_year", "This year"},
+    {"ui.range_pick_start", "Click the first day"},
+    {"ui.range_pick_end", "Now click the last day"},
     // keys
     {"ui.key_none", "None"},
     {"ui.key_always", "Always"},
@@ -119,7 +133,36 @@ static const UiString kUi[] = {
     {"ui.hold_shift", "Hold Shift to snap to the grid"},
     {"ui.snapping", "Snapping to the grid"},
     // configs
-    {"ui.no_configs", "No configs yet. Name one below."},
+    {"ui.close", "Close"},
+    {"ui.back", "Back"},
+    {"ui.settings", "Settings"},
+    {"ui.dark_mode", "Dark mode"},
+    {"ui.compact_sidebar", "Compact sidebar"},
+    {"ui.more", "More"},
+    {"ui.edit", "Edit"},
+    {"ui.rename", "Rename"},
+    {"ui.revert", "Revert"},
+    {"ui.code", "Code"},
+    {"ui.open_editor", "Open in the editor"},
+    {"ui.line_column", "Ln %d, Col %d"},
+    {"ui.loaded", "Loaded"},
+    {"ui.unsaved", "Unsaved"},
+    {"ui.save_here", "Save current settings here"},
+    {"ui.no_configs_title", "No configs yet"},
+    {"ui.confirm_reset", "Click again to reset"},
+    {"ui.config_folder", "Configs are files in the %s folder."},
+    {"ui.new_script_hint", "New script name"},
+    {"ui.new_script", "New script"},
+    {"ui.script_create_failed", "Couldn't create the script"},
+    {"ui.no_scripts_title", "No scripts yet"},
+    {"ui.no_scripts", "Name one above to start writing."},
+    {"ui.script_turn_on", "Turn on"},
+    {"ui.script_turn_off", "Turn off"},
+    {"ui.script_saved", "Saved"},
+    {"ui.script_save_failed", "Couldn't save the script"},
+    {"ui.unsaved_script", "Unsaved changes"},
+    {"ui.unsaved_script_body", "Close again to discard them, or press Ctrl+S to save."},
+    {"ui.no_configs", "Name one above and press Create."},
     {"ui.new_config_hint", "New config name"},
     {"ui.create", "Create"},
     {"ui.selected", "Selected"},
@@ -334,6 +377,7 @@ void apply_language() {
     for (auto& tab : c.tabs) {
         tab->label_ = lookup(tab->slug_, tab->name_);
         if (!tab->badge_src_.empty()) tab->badge_ = lookup(tab->slug_ + ".badge", tab->badge_src_);
+        if (!tab->indicator_tip_src_.empty()) tab->indicator_tip_ = tab->builtin_ ? std::string(ui_text(tab->indicator_tip_src_.c_str())) : lookup(tab->slug_ + ".indicator", tab->indicator_tip_src_);
         for (auto& sub : tab->subs_) {
             if (!sub->slug_.empty()) sub->label_ = lookup(tab->slug_ + "." + sub->slug_, sub->name_);
             for (auto& g : sub->groups_) {
@@ -465,6 +509,7 @@ bool i18n::export_template(const char* path) {
         f << "\n# " << tab->name_ << "\n";
         line(tab->slug_, tab->name_);
         if (!tab->badge_src_.empty()) line(tab->slug_ + ".badge", tab->badge_src_);
+        if (!tab->indicator_tip_src_.empty() && !tab->builtin_) line(tab->slug_ + ".indicator", tab->indicator_tip_src_);
         for (auto& sub : tab->subs_) {
             if (!sub->slug_.empty()) line(tab->slug_ + "." + sub->slug_, sub->name_);
             for (auto& g : sub->groups_) {

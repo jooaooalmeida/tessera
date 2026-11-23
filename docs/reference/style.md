@@ -12,6 +12,10 @@ struct Colors {
     ImVec4 text, muted, faint;  // text levels
     ImVec4 accent, accent_text, on_accent;  // accent, accent readable as text, ink drawn on the accent
     ImVec4 shadow, danger, warning, success, info;  // shadows, and status colours (destructive, caution, done, neutral)
+    // The outline High contrast gives every filled shape (tracks, pills, swatches, buttons): a strong
+    // border colour while High contrast is on, transparent otherwise. draw::fill() and draw::field()
+    // apply it for you, so a component drawn with them follows the setting without checking it.
+    ImVec4 edge;
 };
 // The current theme: light / dark, the user's palette, accent and High contrast. Animated while it
 // transitions, so read it every frame instead of keeping a copy.
@@ -20,6 +24,9 @@ const Colors& colors();
 // a point on a gradient (0..1).
 ImVec4 accent(float along = 0.f);
 bool dark();
+// The user's High contrast setting (Settings > Interface). Drawing with the theme's tokens and
+// draw::fill() already follows it; check this only for something the tokens can't express.
+bool high_contrast();
 // Colour for an ImDrawList call, with the current fade and disabled dimming applied. ts::draw does
 // this for you.
 ImU32 col(const ImVec4& c, float alpha = 1.f);

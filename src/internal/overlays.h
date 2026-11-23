@@ -22,6 +22,20 @@ struct OverlayAccess {
 } // namespace detail
 
 // Animated popups (widgets.cpp): plain windows with their own open state.
+// A control whose text changes (a click-to-confirm "Delete" -> "Click again to delete"): the old
+// text and icon fade and slide out while the new ones come in.
+struct LabelSwap {
+    std::string now, prev;
+    std::string now_icon, prev_icon;
+    float t = 1.f;                   // 0 -> 1 since the last change
+};
+// A modal (ui::begin_modal): its open state and fade.
+struct ModalState {
+    bool open = false;
+    float t = 0.f;
+    int opened_frame = -1;
+    int drawn_frame = -1;            // the last frame begin_modal ran for it
+};
 struct PopupState {
     bool open = false;
     float t = 0.f;

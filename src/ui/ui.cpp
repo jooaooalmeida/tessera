@@ -110,7 +110,7 @@ bool icon_button(const char* id, const char* icon, const IconButtonOpts& o) {
     float rounding = o.round ? s * 0.5f : 9_dp;
     ImVec4 base = o.flat ? with_alpha(t.hover, t.hover.w * hv) : mix(t.raised, t.hover, hv);
     ImVec4 bg = mix(base, with_alpha(t.accent, 0.16f + 0.08f * hv), lit);
-    if (bg.w > 0.f) dl->AddRectFilled(p + in, p + ImVec2(s, s) - in, col(bg), rounding);
+    if (!o.flat || hv > 0.f || lit > 0.f) fill_rect(dl, p + in, p + ImVec2(s, s) - in, col(bg), rounding, o.flat ? std::max(hv, lit) : 1.f);
     icon_centered(dl, p + ImVec2(s * 0.5f, s * 0.5f), std::round(s * 0.5f), col(mix(mix(t.muted, t.text, hv), t.accent_text, lit)), icon);
     if (o.tooltip) tip(hov, (const void*)(uintptr_t)iid, o.tooltip);
     return clicked;

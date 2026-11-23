@@ -120,6 +120,10 @@ bool menu_row(const char* id, const char* icon, const char* label, const char* h
 void label_text(ImDrawList* dl, Row& it, ImVec2 p, float h, float hover, float max_w = 1e9f);
 // a colour setting's swatch at a (opens its picker); the right-click menu targets it when it's the row's attached colour
 void color_button(Row* it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 size, bool alpha);
+// A filled rect plus the theme's edge (an outline only in High contrast): draw::fill().
+void fill_rect(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 fill, float rounding, float alpha = 1.f);
+bool modals_visible();
+void modals_close_all();
 void field_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover, float active, float rounding = -1.f);
 void key_chip_text(const Keybind& kb, const void* id, char* buf, size_t n);
 float key_chip_ex(Keybind& kb, const void* id, ImVec2 right_top, float h, bool compact, bool* changed, float max_w = 0.f);
@@ -173,6 +177,7 @@ void history_frame();
 // config.cpp
 void build_settings_tab();
 void config_frame();
+void scripts_frame();   // runtime/scripts.cpp: callbacks for scripts switched on / off
 void config_first_frame();
 // settings registered after the first frame (lazy overlays): apply their saved values
 void config_load_late(const std::vector<Setting*>& fresh);
@@ -206,9 +211,13 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w);
 void scope_menu_frame();
 void shell_ui_reset();   // Tessera shut down: the shell forgets its pages
 // the Settings pages' widgets (Group::custom rows built by build_settings_tab)
-void config_list_ui(float w);
-void new_config_ui(float w);
-void actions_ui(float w);
+// A full-width row drawn by fn, as tall as fn returns (pixels): pages whose content animates its
+// own height (shell/configs_page.cpp)
+std::unique_ptr<component::Base> page_row(float (*fn)(float width));
+float configs_page_ui(float w);    // the Configs tab: the library; returns its height
+void configs_footer_ui(float w);   // and its reset / folder line
+float scripts_page_ui(float w);    // the Scripts tab (scripts::enable); returns its height
+void scripts_open_editor(std::string_view name);   // scripts::edit: the page's editor modal
 void presets_ui(float w);
 void accent_presets_ui(float w);
 void theme_files_ui(float w);

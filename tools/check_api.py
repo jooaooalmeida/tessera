@@ -58,7 +58,7 @@ MODULE_TITLES = {   # header -> what its page is about
     "core.h": "ts (core vocabulary types)", "animation.h": "ts::animation", "component.h": "ts::component",
     "config.h": "ts::config", "draw.h": "ts::draw", "font.h": "ts::font", "i18n.h": "ts::i18n", "input.h": "ts::input",
     "overlay.h": "ts::overlay", "settings.h": "ts::settings", "shell.h": "ts::shell", "style.h": "ts::style",
-    "theme.h": "ts::theme", "ui.h": "ts::ui",
+    "theme.h": "ts::theme", "ui.h": "ts::ui", "scripts.h": "ts::scripts",
 }
 
 

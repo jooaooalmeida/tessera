@@ -22,5 +22,9 @@ void toolkit_host(const ts::shell::Options& o);
 void component_test(const ts::shell::Options& o);
 // an overlay of the host's own, through the public Overlay API (overlay_test.cpp)
 void overlay_test(const ts::shell::Options& o);
+// the built-in radio, chips, stepper, progress, alert, info, buttons, date and textarea rows (library_test.cpp)
+void library_test(const ts::shell::Options& o);
+// the reworked shell: settings screen, configs and scripts tabs, modals, code editor, high contrast (shell_test.cpp)
+void shell_test(const ts::shell::Options& o);
 
 #define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); g_fail++; } } while (0)

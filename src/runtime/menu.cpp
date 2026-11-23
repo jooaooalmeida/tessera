@@ -67,7 +67,7 @@ static void draw_menu() {
     // A click on the menu focuses it at the end of the frame, which would raise it above a popup
     // that already put itself on top this frame: the popup vanished for one frame (a flicker) when
     // closed by clicking elsewhere. Popups are separate windows, so keep the menu from rising.
-    if (popups_visible()) flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
+    if (popups_visible() || modals_visible()) flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
     if (!c.open || c.dragging) flags |= ImGuiWindowFlags_NoInputs;
     ImGui::Begin("##tessera", nullptr, flags);
     c.in_menu = true;
@@ -79,6 +79,7 @@ static void draw_menu() {
     }
     wp = ImVec2(std::round(wp.x), std::round(wp.y));
     ImVec2 ws = ImGui::GetWindowSize();
+    c.menu_rect = Box(wp, wp + ws);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
     int dl_vtx0 = dl->VtxBuffer.Size, bg_vtx0 = bg->VtxBuffer.Size;
@@ -226,15 +227,17 @@ void shell::render() {
 
     bool was_open = c.open;
     if (!c.capture_id && detail::key_pressed(c.menu_key.setting())) c.open = !c.open;
-    if (was_open && !c.open) popups_close_all();
+    if (was_open && !c.open) { popups_close_all(); modals_close_all(); }
     process_keybinds();
     value_binds_frame();
     bool typing = io.WantTextInput;
-    if (c.open && !typing) {
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) {
+    if (c.open && !typing && !modals_visible()) {
+        if (c.opt.configs && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) {
             if (!c.config_name.empty()) config::save(c.config_name);
-            else { notify(ui_text("ui.no_config_to_save"), ui_text("ui.no_config_to_save_body"), Toast::Warning); select("settings"); }
+            else { notify(ui_text("ui.no_config_to_save"), ui_text("ui.no_config_to_save_body"), Toast::Warning); if (c.configs_tab) shell::open(*c.configs_tab); }
         }
+        // Esc leaves the Settings screen (when nothing else wants it: a popover closes first)
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && c.active_tab == c.settings_tab && !popups_visible() && !c.capture_id && !c.search[0]) shell::close_settings();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_Repeat)) undo();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_Repeat) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_Repeat)) redo();
     }
@@ -260,6 +263,7 @@ void shell::render() {
     toasts_frame();
     tips_frame();
     config_frame();
+    scripts_frame();
     history_frame();
     c.in_render = false;
     pop_style();

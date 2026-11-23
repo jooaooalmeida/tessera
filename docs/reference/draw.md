@@ -43,6 +43,10 @@ void card(const Box& b, float alpha = 1.f, float rounding = -1.f, ImDrawList* dl
 void shadow(const Box& b, float rounding, float alpha = 1.f, float spread = 1.f, ImDrawList* dl = nullptr);
 // The frame of a field (combo, input, key chip): hover and active are 0..1.
 void field(const Box& b, float hover, float active, float rounding = -1.f, ImDrawList* dl = nullptr);
+// A filled rounded rectangle with the theme's edge around it (style::Colors::edge: an outline in
+// High contrast, nothing otherwise). Use it for any filled shape a user has to see the bounds of:
+// tracks, pills, chips, swatches, buttons. rounding < 0: style::rounding(Shape::Control).
+void fill(const Box& b, ImVec4 color, float rounding = -1.f, float alpha = 1.f, ImDrawList* dl = nullptr);
 // A small accent pill ("NEW") whose left edge is centred on left_center. Returns its width.
 float badge(ImVec2 left_center, const char* text, float alpha = 1.f, ImDrawList* dl = nullptr);
 // A true rounded rectangle with a linear gradient from c0 at p0 to c1 at p1.

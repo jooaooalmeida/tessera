@@ -33,6 +33,7 @@ struct ConfigState {
     std::string config_name;
     std::vector<uint8_t> config_snapshot;   // encoded state at last save/load
     std::vector<uint8_t> local_snapshot;
+    bool local_stale = false;               // a saved per-machine value was dropped (a missing language file): write the file even if the snapshot matches
     std::vector<uint8_t> local_blob;        // per-machine file as read at init
     bool first_frame = true;
     float dirty_timer = 0.f;
@@ -56,6 +57,7 @@ struct StyleState {
     Theme theme, target;
     ImFont* body = nullptr;
     ImFont* bold = nullptr;
+    ImFont* mono = nullptr;         // code (ui::code_editor); nullptr: the body font
     bool fonts_loaded = false;
     float fs = 14.f;                // scaled body size
     float scale = 1.f;
@@ -71,9 +73,22 @@ struct StyleState {
     int busy_frame = -1, render_frame = -1;
 };
 
+// runtime/scripts.cpp: the opt-in Scripts tab
+struct ScriptsState {
+    bool on = false;                            // scripts::enable() was called
+    scripts::Options opt;
+    Var<std::vector<std::string>> enabled;      // the names switched on (a setting: configs, undo)
+    std::vector<std::string> applied;           // what the callbacks were last told
+    std::unordered_map<std::string, std::string> errors;   // scripts::set_error
+    Tab* tab = nullptr;
+};
+
 // ui/*: popups, tooltips, control state, key capture
 struct UiState {
     std::unordered_map<ImGuiID, PopupState> popups;
+    std::unordered_map<ImGuiID, ModalState> modals;   // ui::begin_modal
+    std::unordered_map<ImGuiID, LabelSwap> label_swaps;   // buttons and menu rows whose text changed
+    ImGuiID current_modal = 0;       // the modal being drawn
     std::unordered_map<ImGuiID, UiControlState> control_states;   // ts::ui controls, by id
     ImGuiID current_popup = 0;
     Row* next_row = nullptr;         // component::Base::next_control_is_row(): the next ts::ui control's label
@@ -124,6 +139,9 @@ struct ShellState {
     std::vector<std::unique_ptr<Tab>> tabs;
     Tab* settings_tab = nullptr;
     Tab* active_tab = nullptr;
+    Tab* before_settings = nullptr; // the tab open before the Settings screen (its back button)
+    Tab* configs_tab = nullptr;     // Options::configs
+    std::function<void()> profile_menu;   // shell::profile_menu
     bool in_menu = false;           // drawing the menu window
     // search
     char search[96] = {};            // (the shell's own search state is in shell/shell_ui.h)
@@ -135,6 +153,7 @@ struct ShellState {
     Var<ImVec2> menu_size;          // fraction of the display x10000 per axis, (-1,-1) = Options::size
     Var<ImVec2> menu_pos;           // fraction of the free space x10000, (-1,-1) = centred
     bool menu_moving = false;
+    Box menu_rect;                  // where the menu window was drawn last (modals cover it)
     int resize_axes = 0;
     ImVec2 resize_px;               // menu size in pixels while it's being resized
     float sidebar_t = 0.f;
@@ -156,7 +175,9 @@ struct ShellState {
     Setting* pal[2][PAL_Count] = {}; // [light, dark] palettes
 };
 
-struct Context : SettingsState, ConfigState, I18nState, StyleState, UiState, OverlayState, ShellState {};
+struct Context : SettingsState, ConfigState, I18nState, StyleState, UiState, OverlayState, ShellState {
+    ScriptsState scripts;   // scripts::enable
+};
 
 
 extern Context* g_ctx;   // null outside init() .. shutdown()

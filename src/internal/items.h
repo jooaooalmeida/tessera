@@ -12,6 +12,7 @@ struct SliderState {
     bool editing = false;
     char edit_buf[32] = {};
     int handle = 0;           // range sliders: the dragged end (0 low, 1 high)
+    int end_step = 0;         // the press began on an end of the track: -1 steps down, +1 up (repeats while held)
 };
 // The colour picker's hue / saturation / value per gradient stop (hue kept at grey) and edited stop.
 struct ColorState {

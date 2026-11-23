@@ -45,7 +45,7 @@ void list_header(ImDrawList* dl, ImVec2 p, float w, float head, const char* icon
     snprintf(n, sizeof n, "%d", count);
     float cw = std::max(18_dp, std::round(draw::text_size(n, {.size = style::TextSize::Tiny}).x + 12_dp));
     Box badge = header.take_right(cw, 8_dp).right(cw, 18_dp);
-    dl->AddRectFilled(badge.min, badge.max, style::col(t.raised), 9_dp);
+    draw::fill(badge, t.raised, 9_dp, 1.f, dl);
     draw::text_in(badge, n, {.color = t.muted, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = dl});
     draw::icon_in(header.take_left(16_dp, 8_dp), icon, {.color = t.accent_text, .px = 15_dp, .dl = dl});
     draw::text_in(header, title, {.color = t.text, .size = style::TextSize::Control, .weight = style::Weight::Bold, .dl = dl});

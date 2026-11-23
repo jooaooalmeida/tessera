@@ -24,6 +24,8 @@ namespace fonts {
 // ---------------------------------------------------------------------------------------------
 void font::set(ImFont* b, ImFont* bd) { ctx().body = b; ctx().bold = bd ? bd : b; }
 ImFont* font::get(style::Weight w) { return w == style::Weight::Bold ? ctx().bold : ctx().body; }
+void font::set_mono(ImFont* f) { ctx().mono = f; }
+ImFont* font::mono() { return ctx().mono ? ctx().mono : ctx().body; }
 
 static ImFont* add_font(const unsigned char* data, unsigned int size, float px) {
     ImGuiIO& io = ImGui::GetIO();
@@ -61,6 +63,7 @@ void shell::init(const Options& o) {
     if (o.load_fonts) {
         c.body = add_font(fonts::font_inter_medium_compressed_data, fonts::font_inter_medium_compressed_size, o.font_size);
         c.bold = add_font(fonts::font_inter_semibold_compressed_data, fonts::font_inter_semibold_compressed_size, o.font_size);
+        c.mono = ImGui::GetIO().Fonts->AddFontDefaultVector();   // ImGui's embedded monospace font, for code
         ImGui::GetIO().FontDefault = c.body;
         c.fonts_loaded = true;
     }
@@ -79,7 +82,7 @@ void shell::shutdown() {
     // fonts we added go with us, so init() again doesn't stack a second copy in the atlas
     if (g_ctx->fonts_loaded && ImGui::GetCurrentContext()) {
         ImGuiIO& io = ImGui::GetIO();
-        for (ImFont* f : {g_ctx->body, g_ctx->bold}) {
+        for (ImFont* f : {g_ctx->body, g_ctx->bold, g_ctx->mono}) {
             // another ImGui context may be current (multi-context hosts, a recreated context):
             // only touch fonts that live in this atlas
             if (!f || f->OwnerAtlas != io.Fonts || !io.Fonts->Fonts.contains(f)) continue;

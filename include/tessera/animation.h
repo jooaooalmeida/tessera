@@ -24,6 +24,8 @@ float ease_out(float t);         // cubic, t in 0..1
 float distance(float px);        // px, or 0 with Reduce motion: use for slides and nudges
 bool reduced();
 float dt();                      // this frame's animation delta in seconds (clamped)
+float speed();                   // the user's Animation speed (1 = normal): divide timed animations' lengths by it
+float ease_in_out(float t);      // smooth start and end (smoothstep), t in 0..1: for timed animations
 double time();                   // seconds since init
 // Evaluate a CSS-style cubic bezier (x1, y1, x2, y2) at x in 0..1. For curve settings use Curve::eval.
 float bezier(ImVec4 curve, float x);

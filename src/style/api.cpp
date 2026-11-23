@@ -18,6 +18,7 @@ namespace style {
 const Colors& colors() { return ctx().theme; }
 ImVec4 accent(float along) { return detail::live_color(ctx().accent.setting(), along); }
 bool dark() { return raw(ctx().dark); }
+bool high_contrast() { Context& c = ctx(); return c.high_contrast.valid() && raw(c.high_contrast); }
 ImU32 col(const ImVec4& c, float alpha) { return ts::col(c, alpha); }
 ImU32 panel_col(const ImVec4& c, float alpha) { return ts::panel_col(c, alpha); }
 void push_fade(float f) { ts::push_fade(f); }
@@ -65,6 +66,8 @@ float ease_out(float t) { return ts::ease_out(t); }
 float distance(float px) { return motion_px(px); }
 bool reduced() { return reduced_motion(); }
 float dt() { return ctx().dt; }
+float speed() { Context& c = ctx(); return c.anim_speed.valid() ? std::max(0.05f, raw(c.anim_speed)) : 1.f; }
+float ease_in_out(float t) { t = t < 0.f ? 0.f : t > 1.f ? 1.f : t; return t * t * (3.f - 2.f * t); }
 double time() { return ctx().time; }
 } // namespace animation
 
@@ -110,6 +113,7 @@ void shadow(const Box& b, float rounding, float alpha, float spread, ImDrawList*
 void polyline(const ImVec2* points, int n, ImVec4 color, float thickness, ImDrawList* dl) { ts::polyline(dl_or(dl), points, n, col(color), thickness); }
 void stroke(const Box& b, ImVec4 color, float rounding, float thickness, float alpha, ImDrawList* dl) { stroke_rect(dl_or(dl), b.min, b.max, col(color, alpha), rounding, thickness); }
 void scale_vertices(int vtx0, ImVec2 center, float scale, ImDrawList* dl) { scale_verts(dl_or(dl), vtx0, center, scale, false); }
+void fill(const Box& b, ImVec4 color, float rounding, float alpha, ImDrawList* dl) { fill_rect(dl_or(dl), b.min, b.max, col(color, alpha), rounding < 0.f ? 8_dp : rounding, alpha); }
 void field(const Box& b, float hover, float active, float rounding, ImDrawList* dl) { field_frame(dl_or(dl), b.min, b.max, hover, active, rounding); }
 float badge(ImVec2 lc, const char* text, float alpha, ImDrawList* dl) { return draw_badge(dl_or(dl), lc, text, alpha); }
 void gradient_rect(const Box& b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1, ImDrawList* dl) {

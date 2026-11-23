@@ -13,7 +13,7 @@ namespace fs = std::filesystem;
 
 // A Settings button: label, icon, pixel size (layouts here compute their own).
 static bool page_button(const char* id, const char* icon, const char* label, ImVec2 size, bool primary = false, bool danger = false) {
-    std::string full = std::string(label) + id;
+    std::string full = std::string(label) + "#" + id;   // "label###id": one id whatever the label says, so a change animates
     return ui::button(full.c_str(), {.icon = icon, .primary = primary, .danger = danger, .size_px = size});
 }
 
@@ -79,13 +79,6 @@ static int file_list(const char* id, std::vector<config::Info>& list, int& selec
     return dbl_index;
 }
 
-void config_list_ui(float w) {
-    shell_ui::State& st = shell_ui::state();
-    if (st.config_rescan.due()) st.config_list = config::list();
-    int dbl = file_list("##cfgs", st.config_list, st.config_selected, config::current(), config::dirty(), w, 6, i18n::builtin("ui.no_configs"), TS_ICON_FILE);
-    if (dbl >= 0) config::load(st.config_list[(size_t)dbl].name);
-}
-
 // name field + primary button on one row; returns true when submitted
 static bool name_row(const char* id, std::string& name, const char* hint, const char* btn, float w) {
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -102,61 +95,6 @@ static bool name_row(const char* id, std::string& name, const char* hint, const 
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, h));
     return go && !name.empty();
-}
-
-void new_config_ui(float w) {
-    shell_ui::State& st = shell_ui::state();
-    if (name_row("##newname", st.new_config_name, i18n::builtin("ui.new_config_hint"), i18n::builtin("ui.create"), w)) {
-        if (config::save(st.new_config_name)) { st.new_config_name.clear(); st.config_selected = 0; }
-    }
-}
-
-void actions_ui(float w) {
-    shell_ui::State& st = shell_ui::state();
-    const style::Colors& t = style::colors();
-    bool has_sel = st.config_selected >= 0 && st.config_selected < (int)st.config_list.size();
-    std::string sel = has_sel ? st.config_list[(size_t)st.config_selected].name : std::string();
-    const float h = 34_dp, gap = 8_dp;
-    float half = (w - gap) * 0.5f;
-    ImVec2 p = ImGui::GetCursorScreenPos();
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const char* target = has_sel ? sel.c_str() : i18n::builtin("ui.select_config");
-    Box sel_lines = Box::at(p, ImVec2(w, 36_dp));
-    draw::text_in(sel_lines.take_top(16_dp, 2_dp), i18n::builtin("ui.selected"), {.color = t.faint, .size = style::TextSize::Small, .dl = dl});
-    draw::text_in(sel_lines, target, {.color = has_sel ? t.text : t.faint, .weight = style::Weight::Bold, .dl = dl});
-    p.y += 46_dp;
-
-    if (!has_sel) ImGui::BeginDisabled();
-    ImGui::SetCursorScreenPos(p);
-    if (page_button("##load", TS_ICON_FOLDER_OPEN, i18n::builtin("ui.load"), ImVec2(half, h), true)) config::load(sel);
-    ImGui::SetCursorScreenPos(p + ImVec2(half + gap, 0));
-    if (page_button("##save", TS_ICON_SAVE, i18n::builtin("ui.save"), ImVec2(half, h))) config::save(sel);
-    p.y += h + gap;
-    st.delete_armed = std::max(0.f, st.delete_armed - animation::dt());
-    bool armed = st.delete_armed > 0.f;
-    ImGui::SetCursorScreenPos(p);
-    if (page_button("##del", TS_ICON_TRASH_2, armed ? i18n::builtin("ui.confirm_delete") : i18n::builtin("ui.delete"), ImVec2(w, h), false, armed)) {
-        if (armed) { config::remove(sel); st.config_selected = -1; st.delete_armed = 0.f; }
-        else st.delete_armed = 3.f;
-    }
-    if (!has_sel) ImGui::EndDisabled();
-    p.y += h + gap + 6_dp;
-
-    dl->AddLine(ImVec2(p.x, p.y - 4_dp), ImVec2(p.x + w, p.y - 4_dp), style::col(t.border));
-    p.y += 6_dp;
-    ImGui::SetCursorScreenPos(p);
-    if (page_button("##exp", TS_ICON_CLIPBOARD_COPY, i18n::builtin("ui.copy"), ImVec2(half, h))) config::export_clipboard();
-    ui::tooltip(ImGui::IsItemHovered(), "##exp", i18n::builtin("ui.copy_config_hint"));
-    ImGui::SetCursorScreenPos(p + ImVec2(half + gap, 0));
-    if (page_button("##imp", TS_ICON_CLIPBOARD_PASTE, i18n::builtin("ui.paste"), ImVec2(half, h))) config::import_clipboard();
-    ui::tooltip(ImGui::IsItemHovered(), "##imp", i18n::builtin("ui.paste_config_hint"));
-    p.y += h + gap;
-    ImGui::SetCursorScreenPos(p);
-    if (page_button("##reset", TS_ICON_ROTATE_CCW, i18n::builtin("ui.reset_all"), ImVec2(w, h))) { config::reset(); shell::notify(i18n::builtin("ui.settings_reset"), i18n::builtin("ui.settings_reset_body")); }
-    p.y += h;
-    ImGui::SetCursorScreenPos(p - ImVec2(0, 1));
-    ImGui::Dummy(ImVec2(w, 1));
 }
 
 // --- theme presets --------------------------------------------------------------------------

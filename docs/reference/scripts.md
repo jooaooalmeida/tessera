@@ -1,0 +1,67 @@
+# ts::scripts
+
+Header: `include/tessera/scripts.h` (generated from its comments by `tools/check_api.py --emit`).
+
+ts::scripts: an opt-in Scripts tab - script files in a folder, switched on and off, edited in a code editor over the menu. Tessera manages the files and the switches; running them is yours.
+
+```cpp
+ts::scripts::enable({.extension = ".lua",
+                     .on_enable = [](const ts::scripts::Script& s) { vm.run(s.path); },
+                     .on_disable = [](const ts::scripts::Script& s) { vm.stop(s.name); }});
+```
+
+A script file in the scripts folder.
+
+```cpp
+struct Script {
+    std::string name;  // the file name without its extension (what the tab shows)
+    std::string path;  // the file, relative to the working directory like Options::dir
+    bool enabled = false;  // switched on in the Scripts tab
+    int64_t modified = 0;  // last write, seconds since the epoch
+    size_t bytes = 0;  // file size
+    std::string error;  // the last error you reported (set_error), shown under it; "" when fine
+};
+```
+
+How the Scripts tab works (enable()).
+
+```cpp
+struct Options {
+    std::string dir = "scripts";  // the folder, made when the first script is saved
+    std::string extension = ".lua";  // files with it are scripts; new ones get it
+    const ui::CodeLanguage* language = nullptr;  // highlighting; nullptr: picked from the extension
+    std::string tab = "Scripts";  // the tab's name (translatable like any tab)
+    const char* icon = TS_ICON_FILE_CODE;  // the tab's icon
+    std::string new_script;  // the text a new script starts with
+    // Called when a script is switched on (also when a config switches it on, and at start for the
+    // ones that were on), switched off, and saved from the editor while on (so you can reload it).
+    std::function<void(const Script&)> on_enable = nullptr;
+    std::function<void(const Script&)> on_disable = nullptr;
+    std::function<void(const Script&)> on_save = nullptr;
+};
+```
+
+Add the Scripts tab (at the bottom of the sidebar, above Configs) after shell::init(). Which scripts are on is a setting, saved with configs. Calling it again replaces the options.
+
+```cpp
+void enable(const Options& options = {});
+bool enabled();  // enable() was called (since the last shell::init)
+// The options enable() was given, with language filled in from the extension when it was nullptr.
+const Options& options();
+// The scripts in the folder, by name.
+std::vector<Script> list();
+// Switch a script on or off (fires on_enable / on_disable, counts as an edit: undo, configs).
+// false: there's no such script.
+bool set_enabled(std::string_view name, bool on);
+bool is_enabled(std::string_view name);
+// A script's text ("" if missing) and saving it (made when missing; fires on_save when it's on).
+std::string read(std::string_view name);
+bool write(std::string_view name, std::string_view text);
+bool create(std::string_view name);  // a new script from Options::new_script; false if it exists
+bool remove(std::string_view name);  // delete the file (switching it off first)
+bool rename(std::string_view from, std::string_view to);
+// Show an error under a script in the tab (a failed run, a syntax error); "" clears it.
+void set_error(std::string_view name, std::string_view message);
+// Open the Scripts tab with the script in the editor.
+void edit(std::string_view name);
+```

@@ -99,10 +99,16 @@ static float quantize(float v, const std::string& fmt) {
     return std::round(v * m) / m;
 }
 
+void fill_rect(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 fill, float rounding, float alpha) {
+    dl->AddRectFilled(a, b, fill, rounding);
+    if (T().edge.w > 0.004f) stroke_rect(dl, a, b, col(T().edge, alpha), rounding, 1.f);
+}
+
 void field_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover, float active, float rounding) {
     if (rounding < 0.f) rounding = 8_dp;
     dl->AddRectFilled(a, b, col(mix(T().raised, T().hover, hover * 0.6f)), rounding);
-    dl->AddRect(a, b, col(mix(T().border, T().accent, active * 0.85f)), rounding);
+    ImVec4 edge = T().edge.w > T().border.w ? T().edge : T().border;   // High contrast: the stronger edge
+    dl->AddRect(a, b, col(mix(edge, T().accent, active * 0.85f)), rounding);
 }
 
 // A colour swatch showing what the colour does: animated colours animate, gradients show both stops.
@@ -110,7 +116,7 @@ static void swatch(ImDrawList* dl, ImVec2 a, ImVec2 b, ImVec4 c0, ImVec4 c1, boo
     if (c0.w < 0.999f || c1.w < 0.999f) checker(dl, a, b, rounding, 6_dp);
     if (gradient) gradient_rect(dl, a, b, rounding, a, ImVec2(b.x, a.y), with_alpha(c0, c0.w * style_alpha_for(c0)), with_alpha(c1, c1.w * style_alpha_for(c1)));
     else dl->AddRectFilled(a, b, col(c0), rounding);
-    dl->AddRect(a, b, col(mix(T().border, T().text, hover * 0.35f)), rounding);
+    dl->AddRect(a, b, col(mix(T().edge.w > T().border.w ? T().edge : T().border, T().text, hover * 0.35f)), rounding);
 }
 
 // Popups. ImGui's own popups close instantly, so these are plain windows kept on top with their
@@ -258,6 +264,45 @@ void end_popup_anim() {
     }
 }
 
+// The text a control shows, remembered per item so a change animates: returns the state, eased.
+static LabelSwap& label_swap(ImGuiID item, const char* label, const char* icon) {
+    auto& map = ctx().label_swaps;
+    auto found = map.find(item);
+    if (found == map.end()) {   // first sight: no animation
+        LabelSwap s;
+        s.now = label ? label : "";
+        s.now_icon = icon ? icon : "";
+        found = map.emplace(item, std::move(s)).first;
+    }
+    LabelSwap& s = found->second;
+    const char* l = label ? label : "";
+    const char* i = icon ? icon : "";
+    if (s.now != l || s.now_icon != i) {
+        s.prev = s.now; s.prev_icon = s.now_icon;
+        s.now = l; s.now_icon = i;
+        s.t = reduced_motion() ? 1.f : 0.f;
+    }
+    if (s.t < 1.f) {   // about a fifth of a second, at the user's animation speed
+        float speed = ctx().anim_speed.valid() ? raw(ctx().anim_speed) : 1.f;
+        s.t = std::min(1.f, s.t + ctx().dt * 5.f * speed);
+        keep_animating();
+    }
+    return s;
+}
+
+// Draw `draw(text, icon, alpha, dy)` once, or twice while the text is changing: the old one fading
+// out upwards, the new one fading in from below, inside clip.
+template <class F>
+static void draw_swapped(LabelSwap& s, ImDrawList* dl, Box clip, F draw) {
+    if (s.t >= 1.f) { draw(s.now.c_str(), s.now_icon.c_str(), 1.f, 0.f); return; }
+    float e = ease_out(s.t);
+    float d = motion_px(7_dp);
+    dl->PushClipRect(clip.min, clip.max, true);
+    draw(s.prev.c_str(), s.prev_icon.c_str(), 1.f - e, -d * e);
+    draw(s.now.c_str(), s.now_icon.c_str(), e, d * (1.f - e));
+    dl->PopClipRect();
+}
+
 bool small_button(const char* id, const char* icon, const char* label, ImVec2 size, bool primary, bool danger) {
     Context& c = ctx();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -269,26 +314,29 @@ bool small_button(const char* id, const char* icon, const char* label, ImVec2 si
     float press = anim(ImHashStr("p", 0, item), held ? 1.f : 0.f, 30.f);
     ImVec2 inset(press * 1_dp, press * 1_dp);
     ImVec2 b = a + size;
-    ImVec4 fg;
-    if (danger) {
-        dl->AddRectFilled(a + inset, b - inset, col(with_alpha(T().danger, 0.14f + 0.10f * h)), 8_dp);
-        dl->AddRect(a + inset, b - inset, col(with_alpha(T().danger, 0.45f)), 8_dp);
-        fg = T().danger;
-    } else if (primary) {
-        dl->AddRectFilled(a + inset, b - inset, col(mix(T().accent, ImVec4(1, 1, 1, 1), h * 0.12f)), 8_dp);
-        fg = T().on_accent;
-    } else {
-        field_frame(dl, a + inset, b - inset, h, 0.f);
-        fg = mix(T().muted, T().text, 0.55f + 0.45f * h);
-    }
-    // icon + label centred as one group
-    bool has_icon = icon && *icon, has_label = label && *label;
-    float iw = has_icon ? 16_dp : 0.f, gap = has_icon && has_label ? 7_dp : 0.f;
-    float lw = has_label ? text_w(c.body, c.fs - 0.5_dp, label) : 0.f;
-    float gw = std::min(iw + gap + lw, size.x - 12_dp);
-    Box group = Box::at(ImVec2(std::round(a.x + (size.x - gw) * 0.5f), a.y), ImVec2(gw, size.y));
-    if (has_icon) icon_in(dl, group.take_left(iw, gap), 15_dp, col(fg), icon);
-    if (has_label) text_in(dl, c.body, c.fs - 0.5_dp, group, col(fg), label);
+    // the kind (plain, primary, danger) blends, so arming a click-to-confirm button turns it red smoothly
+    float pm = anim(ImHashStr("pm", 0, item), primary ? 1.f : 0.f, 16.f);
+    float dg = anim(ImHashStr("dg", 0, item), danger ? 1.f : 0.f, 16.f);
+    const Theme& t = T();
+    ImVec4 edge = t.edge.w > t.border.w ? t.edge : t.border;
+    ImVec4 fill = mix(mix(t.raised, t.hover, h * 0.6f), mix(t.accent, ImVec4(1, 1, 1, 1), h * 0.12f), pm);
+    ImVec4 line = mix(edge, with_alpha(t.accent, 0.f), pm);
+    fill = mix(fill, with_alpha(t.danger, 0.14f + 0.10f * h), dg);
+    line = mix(line, with_alpha(t.danger, 0.45f), dg);
+    dl->AddRectFilled(a + inset, b - inset, col(fill), 8_dp);
+    if (line.w > 0.004f) stroke_rect(dl, a + inset, b - inset, col(line), 8_dp, 1.f);
+    ImVec4 fg = mix(mix(mix(t.muted, t.text, 0.55f + 0.45f * h), t.on_accent, pm), t.danger, dg);
+    // icon + label centred as one group; a change of text slides the new one in
+    LabelSwap& sw = label_swap(item, label, icon);
+    draw_swapped(sw, dl, Box(a, b), [&](const char* lb, const char* ic, float alpha, float dy) {
+        bool has_icon = ic && *ic, has_label = lb && *lb;
+        float iw = has_icon ? 16_dp : 0.f, gap = has_icon && has_label ? 7_dp : 0.f;
+        float lw = has_label ? text_w(c.body, c.fs - 0.5_dp, lb) : 0.f;
+        float gw = std::min(iw + gap + lw, size.x - 12_dp);
+        Box group = Box::at(ImVec2(std::round(a.x + (size.x - gw) * 0.5f), std::round(a.y + dy)), ImVec2(gw, size.y));
+        if (has_icon) icon_in(dl, group.take_left(iw, gap), 15_dp, col(fg, alpha), ic);
+        if (has_label) text_in(dl, c.body, c.fs - 0.5_dp, group, col(fg, alpha), lb);
+    });
     return clicked;
 }
 
@@ -316,14 +364,21 @@ bool menu_item_ex(const char* id, const char* icon, const char* label, const cha
     if (hv > 0.f) dl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(danger ? with_alpha(T().danger, 0.12f) : T().hover, danger ? hv : hv * 0.7f), 6_dp);
     ImVec4 fg = !enabled ? T().faint : danger ? T().danger : mix(mix(T().muted, T().text, 0.7f), T().text, hv);
     if (checked && !danger && enabled) fg = T().accent_text;
-    if (has_icon) icon_centered(dl, ra + ImVec2(16_dp, rh * 0.5f), 14_dp, col(fg), icon);
     Box rb(ra + ImVec2(lead, 0.f), ra + ImVec2(rw - 10_dp, rh));
     if (reserve_check) {
         Box ck = rb.take_right(20_dp, 6_dp);
         if (checked) draw_check(dl, ImVec2(ck.min.x + 2_dp, ra.y + 7_dp), 16_dp, 1.f, col(T().accent_text), 1.75f);
     }
     if (has_hint) text_in(dl, c.body, c.fs - 2_dp, rb.take_right(hint_w - 8_dp, 8_dp), col(T().faint), hint, AlignRight);
-    text_in(dl, c.body, c.fs - 0.5_dp, rb, col(fg), label);
+    // a change of text (a confirm step) slides in like a button's
+    LabelSwap& sw = label_swap(ImGui::GetItemID(), label, icon);
+    draw_swapped(sw, dl, Box(ra, ra + ImVec2(rw, rh)), [&](const char* lb, const char* ic, float alpha, float dy) {
+        if (ic && *ic) icon_centered(dl, ra + ImVec2(16_dp, rh * 0.5f + dy), 14_dp, col(fg, alpha), ic);
+        Box tb = rb;
+        tb.min.y += dy; tb.max.y += dy;
+        text_in(dl, c.body, c.fs - 0.5_dp, tb, col(fg, alpha), lb);
+    });
+    (void)has_icon;
     return clicked && enabled;
 }
 
@@ -524,7 +579,7 @@ static bool mini_slider(const char* id, const char* label, float* v, float mn, f
     float hv = anim(ImGui::GetID(id), (hov || act) ? 1.f : 0.f, 18.f);
     text_in(dl, c.body, c.fs - 1_dp, Box::at(p, ImVec2(lw, h)), col(T().muted), label);
     float cy = std::round(p.y + h * 0.5f), f = saturate((*v - mn) / (mx - mn));
-    dl->AddRectFilled(ImVec2(tx0, cy - 2_dp), ImVec2(tx1, cy + 2_dp), col(raw(c.dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), 2_dp);
+    fill_rect(dl, ImVec2(tx0, cy - 2_dp), ImVec2(tx1, cy + 2_dp), col(raw(c.dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), 2_dp);
     dl->AddRectFilled(ImVec2(tx0, cy - 2_dp), ImVec2(tx0 + (tx1 - tx0) * f, cy + 2_dp), col(T().accent), 2_dp);
     ImVec2 kc(tx0 + (tx1 - tx0) * f, cy);
     dl->AddCircleFilled(kc, 6_dp + hv, col(T().accent));
@@ -817,7 +872,7 @@ bool toggle_core(const RowSpec& rs, bool* vp, float w, bool checkbox, float rese
         const float th = 20_dp;
         ImVec2 ta(right - sw_w, std::round(p.y + (K_ROW - th) * 0.5f)), tb = ta + ImVec2(sw_w, th);
         ImVec4 off = raw(ctx().dark) ? mix(T().hover, T().faint, hv * 0.35f) : mix(ImVec4(0.82f, 0.84f, 0.87f, 1.f), ImVec4(0.74f, 0.76f, 0.80f, 1.f), hv);
-        dl->AddRectFilled(ta, tb, col(mix(off, T().accent, on)), th * 0.5f);
+        fill_rect(dl, ta, tb, col(mix(off, T().accent, on)), th * 0.5f);
         float kr = 7_dp;
         float stretch = pr * 4_dp;
         float kx0 = ta.x + 3_dp + (sw_w - 6_dp - kr * 2.f - stretch) * on;
@@ -831,7 +886,7 @@ bool toggle_core(const RowSpec& rs, bool* vp, float w, bool checkbox, float rese
 static void slider_track(ImDrawList* dl, ImVec2 a, float w, float f0, float f1) {
     const float th = 4_dp;
     ImVec2 ta(a.x, a.y - th * 0.5f), tb(a.x + w, a.y + th * 0.5f);
-    dl->AddRectFilled(ta, tb, col(raw(ctx().dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), th * 0.5f);
+    fill_rect(dl, ta, tb, col(raw(ctx().dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), th * 0.5f);
     if (f1 > f0) dl->AddRectFilled(ImVec2(a.x + w * f0, ta.y), ImVec2(a.x + w * f1, tb.y), col(T().accent), th * 0.5f);
 }
 
@@ -848,6 +903,17 @@ static float slider_step(int kind, const char* fmt, float mn, float mx) {
     if (kind == SliderInt) return 1.f;
     int d = fmt_decimals(fmt);
     return d >= 0 ? std::pow(10.f, (float)-d) : (mx - mn) / 100.f;
+}
+
+// The step of a click on an end of the track or a notch of the mouse wheel: the format's precision,
+// but no finer than a hundredth of the range, so a wheel crosses a slider in a sensible number of notches.
+static float slider_nudge(int kind, const char* fmt, float mn, float mx) {
+    float step = slider_step(kind, fmt, mn, mx);
+    float hundredth = (mx - mn) / 100.f;
+    if (step >= hundredth) return step;
+    float q = std::ceil(hundredth / step - 1e-4f) * step;   // a whole number of steps
+    if (kind == SliderInt) q = std::max(1.f, std::round(q));
+    return q;
 }
 
 // Slider row: label and value on top (click the value to type one), track below. Range sliders
@@ -918,8 +984,45 @@ bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const
         st.handle = std::fabs(mouse_v - rv->x) <= std::fabs(mouse_v - rv->y) ? 0 : 1;
         if (rv->x == rv->y) st.handle = mouse_v > rv->y ? 1 : 0;
     }
-    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !is_range) begin_edit();
-    if (act) {
+    // the ends of the track step the value (holding repeats) instead of jumping to the end; a press
+    // on a knob that sits there still drags it
+    float nudge = slider_nudge(kind, fmt, mn, mx) * (ImGui::GetIO().KeyShift ? 10.f : 1.f);
+    auto knob_x = [&](float v) { return p.x + pad + tw * saturate((v - mn) / (mx - mn)); };
+    auto end_zone = [&](float x) { return x < p.x + pad + 9_dp ? -1 : x > p.x + w - pad - 9_dp ? 1 : 0; };
+    auto step_by = [&](int dir, int handle) {
+        if (is_range) {
+            ImVec2& rr = *rv;
+            if (handle == 0) { float nv = clampf(quantize(rr.x + dir * nudge, fmt), mn, rr.y); changed |= nv != rr.x; rr.x = nv; }
+            else { float nv = clampf(quantize(rr.y + dir * nudge, fmt), rr.x, mx); changed |= nv != rr.y; rr.y = nv; }
+        } else commit((is_int ? (float)*iv : *fv) + dir * nudge);
+    };
+    float mx_now = ImGui::GetIO().MousePos.x;
+    if (ImGui::IsItemActivated()) {
+        st.end_step = end_zone(mx_now);
+        float kr = 9_dp;
+        if (st.end_step != 0) {
+            bool on_knob = is_range ? (std::fabs(mx_now - knob_x(rv->x)) < kr || std::fabs(mx_now - knob_x(rv->y)) < kr)
+                                    : std::fabs(mx_now - knob_x(is_int ? (float)*iv : *fv)) < kr;
+            if (on_knob) st.end_step = 0;
+        }
+        if (st.end_step != 0) step_by(st.end_step, st.end_step < 0 ? 0 : 1);
+    } else if (act && st.end_step != 0 && end_zone(mx_now) == st.end_step && ImGui::IsMouseClicked(ImGuiMouseButton_Left, true)) {
+        step_by(st.end_step, st.end_step < 0 ? 0 : 1);
+    }
+    if (!act) st.end_step = 0;
+    // the mouse wheel steps a hovered slider (and keeps the page from scrolling under it)
+    if (ImGui::IsItemHovered() && !st.editing) {
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+        float wheel = ImGui::GetIO().MouseWheel;
+        if (wheel != 0.f) {
+            int dir = wheel > 0.f ? 1 : -1;
+            int handle = is_range ? (std::fabs(mx_now - knob_x(rv->x)) <= std::fabs(mx_now - knob_x(rv->y)) ? 0 : 1) : 0;
+            if (is_range && rv->x == rv->y) handle = dir > 0 ? 1 : 0;
+            step_by(dir, handle);
+        }
+    }
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !is_range && st.end_step == 0) begin_edit();
+    if (act && st.end_step == 0) {
         if (is_range) {
             ImVec2& rr = *rv;
             float q = quantize(mouse_v, fmt);

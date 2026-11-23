@@ -133,8 +133,8 @@ translations, so pick them once and keep them. The full path is `tab.subtab.id`,
 `scene.radius`.
 
 Available widgets: `toggle`, `checkbox`, `slider` (float or int), `range`, `combo`, `multi`,
-`select`, `segmented`, `color`, `keybind`, `input`, `list`, `curve`, `button`, `text`,
-`separator`, `preview`, `custom` (raw ImGui inside a card), plus `header_toggle` for a switch in
+`select`, `segmented`, `radio`, `chips`, `stepper`, `date`, `color`, `keybind`, `input`, `textarea`,
+`list`, `curve`, `button`, `buttons`, `alert`, `progress`, `info`, `text`, `separator`, `preview`, `custom` (raw ImGui inside a card), plus `header_toggle` for a switch in
 a card's header. Each is a component (`ts::component::Slider`...): `g.add<C>(...)` adds those and
 your own (section 9). Icons are `TS_ICON_*` constants (every [Lucide](https://lucide.dev/icons) icon,
 named in upper case with underscores).
@@ -223,8 +223,9 @@ subtab part:
 | the colour attached to a row with `.color()` | `scene.show.color` |
 
 `T` must match the widget: `bool` for toggles and checkboxes, `float` or `int` for sliders (as
-created), `int` for combos, selects and segmented, `uint64_t` for multi, `ImVec2` for range,
-`ImVec4` for colours, `ts::Keybind` for keybinds, `std::string` for inputs,
+created), `int` for combos, selects, segmented, radio, steppers and dates (days since 1970-01-01, see
+`ts::component::date_days`), `uint64_t` for multi and chips, `ImVec2` for range,
+`ImVec4` for colours, `ts::Keybind` for keybinds, `std::string` for inputs and text areas,
 `std::vector<std::string>` for lists and `ts::Curve` for curves. A wrong path or type gives an
 invalid handle: check `valid()`, because reading an invalid one asserts.
 
@@ -292,9 +293,10 @@ an idle stretch still animates instead of jumping to the end.
 
 | what | where | when |
 |---|---|---|
-| configs users save | `configs/*.tcfg` | Settings > Configs |
+| configs users save | `configs/*.tcfg` | the Configs tab |
 | per-machine settings: theme, scale, menu key, positions, the last config | `configs/.interface` | automatically, shortly after a change |
 | saved themes | `configs/themes/*.ttheme` | Settings > Theme |
+| scripts (with `ts::scripts::enable`) | `scripts/*.lua` (your `dir` and `extension`) | the Scripts tab |
 
 Paths are relative to the working directory. Set `opt.config_dir` to put them elsewhere, for
 example in the user's app-data folder. Translations are read from `opt.language_dir` (`lang/` by
@@ -302,7 +304,7 @@ default); see the README's Translations section.
 
 On start, Tessera loads the config used last time, so users pick up where they left off. That
 replaces any values your code set before the first frame. Set `opt.load_last_config = false` to
-start from the defaults instead; users can also turn it off in Settings > Configs.
+start from the defaults instead; users can also turn it off in the Configs tab.
 
 Tessera doesn't use ImGui's `imgui.ini`: its windows aren't saved there, and the menu's size and
 position live in `configs/.interface`. ImGui still writes the file by default. Unless your own
@@ -577,6 +579,49 @@ The shell is built from public calls too, so a host can draw its own: `ts::shell
 [shell reference](reference/shell.md).
 
 ## Optional extras
+
+### Which built-in screens you get
+
+The menu's own screens are opt-in, so an app only shows what it uses. The APIs behind them work
+either way: `ts::config::save()` still saves when there is no Configs tab.
+
+| screen | how to get it | without it |
+|---|---|---|
+| Configs tab (bottom of the sidebar) | on by default | `opt.configs = false`: no tab, no Ctrl+S |
+| Settings screen (gear beside the profile, profile menu) | on by default | `opt.settings = false`: no gear or menu entry |
+| Scripts tab | `ts::scripts::enable({...})` after `init()` | not shown unless you call it |
+| watermark, keybind list | `opt.watermark`, `opt.keybind_list` | see Overlays above |
+
+A video player, for example, keeps Settings for the theme but has no use for configs:
+
+```cpp
+ts::shell::Options opt;
+opt.configs = false;
+ts::shell::init(opt);
+ts::shell::profile_menu([] {   // your own entries under the built-in ones
+    if (ts::ui::menu_item("Sign out", {.icon = TS_ICON_LOG_OUT})) sign_out();
+});
+```
+
+### Scripts
+
+`ts::scripts` gives users a Scripts tab: the files with one extension in a folder, a switch for
+each one, and a code editor that opens over the menu. Tessera handles the files, the switches
+(saved with configs and undoable) and the editor. Running a script is your app's job, and Tessera
+tells you when to do it:
+
+```cpp
+ts::scripts::enable({
+    .dir = "scripts", .extension = ".lua",   // highlighting follows the extension
+    .on_enable  = [](const ts::scripts::Script& s) { if (!vm.run(s.path)) ts::scripts::set_error(s.name, vm.error()); },
+    .on_disable = [](const ts::scripts::Script& s) { vm.stop(s.name); },
+    .on_save    = [](const ts::scripts::Script& s) { vm.reload(s.path); },   // saved while on
+});
+```
+
+The callbacks run however a switch changes: a click, undo, or loading a config. The editor itself
+is `ts::ui::code_editor()` inside `ts::ui::begin_modal()`, and both work in your own windows too.
+`Group::code()` is the same editor as a row.
 
 ### Sharper text with FreeType
 
