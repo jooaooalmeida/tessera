@@ -4,14 +4,14 @@ The state of the work in progress, so a new session can pick it up without the h
 one. **Update this file at the end of every task** (see CONTRIBUTING.md, rule 11). Keep it short:
 what's done, what's next, and anything a newcomer would trip over.
 
-Last updated: 2026-11-23, phase 7 done except the merge.
+Last updated: 2026-11-23, phase 7 merged; phase 8 in progress.
 
 ## Current work: the component library refactor
 
 - **Plan:** [`docs/proposals/architecture.md`](docs/proposals/architecture.md). Read its *Ground rules*
   and *Phases* sections first, then CONTRIBUTING.md.
-- **Branch:** `refactor/components`, cut from `main` at `9e932c8`. All refactor work happens here;
-  `main` stays untouched until the branch merges in one go (version 0.3.0). Nothing is pushed.
+- **Branches:** the refactor (phases 0-7) was done on `refactor/components` and merged into `main`
+  as 0.3.0 (`3ce9c8a`). Phase 8 is on `skill/tessera-extend`, cut from `main`. Nothing is pushed.
 - **No migrations:** nobody uses Tessera yet, so names, namespaces, setting paths and formats change
   freely. No migration guides, no deprecation aliases.
 - **Commits:** SSH-signed, no attribution lines. If signing fails because Git for Windows can't
@@ -30,8 +30,8 @@ Last updated: 2026-11-23, phase 7 done except the merge.
 | 4: attachments | done | `e822d58` (attachments on any row, `attachment_line()`, slider tests) |
 | 5: Overlay API | done | `a0d3086` (Overlay API, built-ins ported, host in `src/shell/`, overlay test) |
 | 6: shell on public layers | done | `431e02f` (runtime moved to `src/runtime/`), `5a4ae7e` (shell UI from public headers only) |
-| 7: reference, docs, demo | **merge pending** | `72dd47d` (API docs complete, `api_docs` ctest), `db401fc` (`docs/reference/` generated), `039c37b` (demo: own component and overlay, listed player bar), `d0ec153` (README and guide rewritten). Left: merge into `main` + 0.3.0, on the user's go-ahead |
-| 8: agent skill (with the skill-creator skill) | to do | |
+| 7: reference, docs, demo | done | `72dd47d` (API docs complete, `api_docs` ctest), `db401fc` (`docs/reference/` generated), `039c37b` (demo: own component and overlay, listed player bar), `d0ec153` (README and guide rewritten). `48d4909` (0.3.0), merged into `main` as `3ce9c8a` |
+| 8: agent skill (with the skill-creator skill) | **in progress** | |
 
 ## Where things are now
 
@@ -129,16 +129,14 @@ Last updated: 2026-11-23, phase 7 done except the merge.
   overlay class, listed in Settings > Overlays with a "Show playback time" option.
 - `TESSERA_VERSION` is "0.3.0" (bumped for the merge into `main`). `TESSERA_API_LEVEL` is 3.
 
-## Next step
+## Next step (phase 8: the agent skill)
 
-1. **Merge `refactor/components` into `main` (ask the user first).** Bump `TESSERA_VERSION` to
-   "0.3.0" in `include/tessera/core.h` (and `project(... VERSION ...)` in CMakeLists.txt) as the
-   last commit on the branch; the sidebar draws the version, so render-diff shows every page
-   changed by that commit only. Then merge into `main` (a merge commit keeps the phase history) and
-   leave pushing to the user.
-2. **Phase 8: the agent skill** (`.claude/skills/tessera-extend/`), made with the skill-creator
-   skill, from the plan's two authoring guides updated to the final API (component, overlay,
-   verification references and templates). See the plan's phase 8 for the test prompts.
+From the plan: `.claude/skills/tessera-extend/SKILL.md`, made with the skill-creator skill (draft,
+test prompts, review, iterate). It triggers when someone asks for a new Tessera component, a new
+overlay, or a change to a built-in one, and bundles `references/component.md`,
+`references/overlay.md`, `references/verification.md` and templates for a component file, an
+overlay file and their public tests. Done when its runs follow the ground rules (public-only,
+render-diff clean, tests added) where baseline runs without it don't.
 
 ## Verifying a change
 
