@@ -1,5 +1,5 @@
-// Shared by the smoke test's two translation units: smoke_test.cpp (which compiles Tessera's
-// implementation and may poke at internals) and toolkit_host.cpp (public header only).
+// Shared by the smoke test's translation units: smoke_test.cpp (which compiles Tessera's
+// implementation and may poke at internals), toolkit_host.cpp and component_test.cpp (public header only).
 #pragma once
 #include "tessera.h"
 
@@ -18,5 +18,7 @@ void frame(int n = 1, float dt = 1.f / 60.f);
 void click(ImVec2 p, int button = 0);
 // a host that uses only the public UI toolkit
 void toolkit_host(const ts::shell::Options& o);
+// a component of the host's own, through the public Component API (component_test.cpp)
+void component_test(const ts::shell::Options& o);
 
 #define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); g_fail++; } } while (0)

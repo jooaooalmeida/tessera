@@ -16,14 +16,14 @@ struct CardSpec {
     Group* group = nullptr;     // null for search cards
     std::string title, crumb;   // search cards: tab label, subtab label
     const char* icon = nullptr;
-    std::vector<Item*> items;
+    std::vector<Row*> items;
     float* height;
     int column;
     Tab* jump_tab = nullptr;    // search results: click the title to jump
     int jump_sub = 0;
 };
 
-void jump_to(Item* it) {
+void jump_to(Row* it) {
     Context& c = ctx();
     Group* g = it->group;
     Tab* tab = g->parent_->parent_;
@@ -132,7 +132,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
     }
     const float inner = w - pad * 2.f;
     if (!group_on) ImGui::BeginDisabled();
-    for (Item* it : card.items) {
+    for (Row* it : card.items) {
         // rows shown and hidden by visible_if grow / shrink and fade instead of popping; the rows
         // below (and the card's height) follow, since y advances by the revealed height
         bool shown = item_visible(*it);
@@ -203,9 +203,10 @@ static void draw_groups(std::vector<CardSpec>& cards, float w) {
 
 static bool has_word(const std::string& hay_lower, const std::string& w) { return hay_lower.find(w) != std::string::npos; }
 
-static bool item_matches(Item& it, Group& g, Subtab& sub, Tab& tab, const std::vector<std::string>& words) {
+static bool item_matches(Row& it, Group& g, Subtab& sub, Tab& tab, const std::vector<std::string>& words) {
     std::string hay = lower_utf8(it.label + " " + it.label_src + " " + it.id + " " + it.tooltip + " " + g.label_ + " " + sub.label_ + " " + tab.label_);
     for (auto& o : it.options) hay += " " + lower_utf8(o);
+    if (it.comp) hay += " " + lower_utf8(it.comp->search_text());
     for (auto& w : words) if (!has_word(hay, w)) return false;
     return true;
 }
@@ -226,7 +227,7 @@ void draw_content(float w) {
                 card.icon = tab->icon_.c_str();
                 for (auto& g : sub.groups_)
                     for (auto& it : g->items_) {
-                        if (it->type == IT_Text || it->type == IT_Separator || it->type == IT_Custom || it->type == IT_Preview || (it->type == IT_Control && !it->s)) continue;
+                        if (!it->s) continue;   // display-only rows
                         if (!item_visible(*it)) continue;
                         if (item_matches(*it, *g, sub, *tab, words)) card.items.push_back(it.get());
                     }
@@ -238,7 +239,7 @@ void draw_content(float w) {
                 cards.push_back(std::move(card));
             }
         }
-        for (auto& card : cards) for (Item* it : card.items) c.search_items.push_back(it);
+        for (auto& card : cards) for (Row* it : card.items) c.search_items.push_back(it);
         c.search_count = (int)c.search_items.size();
         if (c.search_sel >= c.search_count) c.search_sel = std::max(0, c.search_count - 1);
         if (cards.empty()) {

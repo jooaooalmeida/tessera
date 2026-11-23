@@ -349,9 +349,7 @@ static void register_overlay(Overlay* o, std::string_view id, std::string_view n
     o->opts.listed = listed;
     if (!listed) return;
     // a toggle for it in Settings > Overlays
-    Item* it = overlays_group()->add(IT_Toggle, id, name);
-    it->s = en;
-    en->owner = it;
+    Row* it = add_row_for(overlays_group(), id, name, std::make_unique<component::Toggle>(), en);
     pos->owner = it;
     pos->role = "position";
     if (!ctx().first_frame) apply_language();   // registered after the language was applied

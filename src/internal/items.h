@@ -6,10 +6,11 @@ namespace ts {
 // ---------------------------------------------------------------------------------------------
 // Items
 // ---------------------------------------------------------------------------------------------
+// Rows not yet ported to components (phase 3 removes this). IT_Component rows draw through
+// Row::comp; IT_Header is the hidden row that owns a group's header switch.
 enum ItemType {
-    IT_Toggle, IT_Checkbox, IT_SliderF, IT_SliderI, IT_Range, IT_Combo, IT_Multi, IT_Select,
-    IT_Color, IT_Key, IT_Input, IT_Button, IT_Text, IT_Separator, IT_Custom,
-    IT_Segmented, IT_Curve, IT_List, IT_Preview, IT_ComboText, IT_Control
+    IT_Component, IT_Header, IT_SliderF, IT_SliderI, IT_Range, IT_Combo, IT_Multi, IT_Select,
+    IT_Color, IT_Key, IT_Input, IT_Segmented, IT_Curve, IT_List, IT_ComboText
 };
 
 // A cached folder listing. Rescanned when it comes back into view, when the app regains focus, or
@@ -37,7 +38,8 @@ struct ControlState {
     int handle = 0;
 };
 
-struct Item {
+namespace detail {
+struct Row {
     ItemType type;
     std::string id, label, tooltip, fmt, hint, badge, reason;
     std::string label_src, tooltip_src, badge_src;  // as written in code (translations map from these)
@@ -52,25 +54,20 @@ struct Item {
     float fmin = 0, fmax = 1;
     int imin = 0, imax = 1;
     int rows = 4;
-    float height = 0.f;         // preview height (100% scale)
-    std::function<void()> action;
-    std::function<void(float)> custom;
-    std::function<void(ImDrawList*, ImVec2, ImVec2)> draw;
     std::function<bool()> visible, enabled;
-    std::string icon;
-    bool primary = false;
     ImGuiID uid = 0;
+    std::unique_ptr<component::Base> comp;   // IT_Component: what the row is
 
     // runtime
     ControlState cs;            // slider editor, colour picker
-    // IT_Control: the host draws the control (value: the setting's value, or nullptr for custom_row)
-    std::function<bool(ControlCtx&, void*)> control_fn;
-    ControlOpts control_opts;
+    // where the label was drawn this frame (component::Base::draw_label), for the modified dot
+    int label_frame = -1;
+    ImVec2 label_at;
+    float label_h = 0.f, label_end = 0.f;
     // rows of the host's own in the right-click menu (Ref::menu_item)
     struct MenuEntry { std::string label, icon; std::function<void()> fn; };
     std::vector<MenuEntry> menu;
     int handle = 0;             // curve: which point is dragged
-    float last_h = 24.f;        // custom items: measured height
     // list editor (runtime): rows animate in, out and between places by entry
     struct ListRow { std::string key; int dup = 0; float y = 0.f, t = 0.f, lift = 0.f, order = 0.f; bool alive = true; };
     std::string add_buf;        // new entry
@@ -83,5 +80,11 @@ struct Item {
     ImVec2 swatch_min, swatch_max;   // attached colour swatch this frame (empty when not drawn)
     bool ctx_color = false;     // the right-click menu was opened on the swatch: it acts on the colour
 };
+
+// Tessera's side of component::Base: the private link from a component to its row.
+struct RowAccess {
+    static void attach(component::Base& c, Row* r) { c.row_ = r; }
+};
+} // namespace detail
 
 } // namespace ts

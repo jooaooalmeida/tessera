@@ -11,17 +11,17 @@
 namespace ts {
 
 
-bool bindable(Item& it) {
+bool bindable(Row& it) {
+    if (it.comp) return it.s && it.comp->bindable_erased();
     switch (it.type) {
-    case IT_Toggle: case IT_Checkbox: case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Combo: case IT_Multi:
+    case IT_SliderF: case IT_SliderI: case IT_Range: case IT_Combo: case IT_Multi:
     case IT_Select: case IT_Segmented: case IT_Color: return true;
-    case IT_Control: return it.s && (it.s->kind == Kind::Bool || it.s->kind == Kind::Int || it.s->kind == Kind::Float);
     default: return false;
     }
 }
 
-static bool has_options(Item& it) { return it.type == IT_Combo || it.type == IT_Select || it.type == IT_Segmented; }
-static bool is_bool(Item& it) { return it.type == IT_Toggle || it.type == IT_Checkbox || (it.type == IT_Control && it.s && it.s->kind == Kind::Bool); }
+static bool has_options(Row& it) { return it.type == IT_Combo || it.type == IT_Select || it.type == IT_Segmented; }
+static bool is_bool(Row& it) { return it.comp && it.s && it.s->kind == Kind::Bool; }
 
 std::string vb_serialize(const std::vector<ValueBind>& binds) {
     std::string r;
@@ -76,7 +76,7 @@ static void vb_store(Setting* s, const std::vector<ValueBind>& binds) {
 }
 
 namespace detail {
-void item_hotkey(Item* it, Keybind k, const void* value) {
+void row_hotkey(Row* it, Keybind k, const void* value) {
     Setting* s = it->s;
     if (!s || !s->vb) return;
     ValueBind b;
@@ -147,7 +147,11 @@ void value_binds_frame() {
     }
 }
 
-std::string format_value(Item& it, const Value& v) {
+std::string format_value(Row& it, const Value& v) {
+    if (it.comp && it.s && v.kind == it.s->kind) {   // the component's own text, if it has one
+        std::string own = it.comp->format_erased(const_cast<Value&>(v).ptr());
+        if (!own.empty()) return own;
+    }
     char b[64];
     switch (v.kind) {
     case Kind::Bool: return v.b ? ui_text("ui.on") : ui_text("ui.off");
@@ -179,13 +183,13 @@ void open_value_binds(ImVec2 at) {
     popup_open("##vbinds", false);
 }
 
-static const char* action_name(Item& it, int a) {
+static const char* action_name(Row& it, int a) {
     if (a == VB_Hold) return ui_text("ui.vb_hold");
     if (a == VB_Toggle) return ui_text("ui.vb_toggle");
     return is_bool(it) ? ui_text("ui.vb_flip") : ui_text("ui.vb_next");
 }
 
-void value_binds_popup(Item& it) {
+void value_binds_popup(Row& it) {
     Context& c = ctx();
     Setting* s = it.s;
     if (!s || !s->vb) return;

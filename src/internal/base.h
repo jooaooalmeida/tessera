@@ -24,6 +24,7 @@ using i18n::Text;
 using i18n::tr;
 using ControlCtx = component::Ctx;
 using ControlOpts = component::Opts;
+using detail::Row;   // a row in a group (internal/items.h)
 
 // Tessera's own access to a handle's value: readable and writable, without firing on_change
 // (the public API only offers value() and set()).

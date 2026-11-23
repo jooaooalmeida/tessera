@@ -75,10 +75,10 @@ bool search_words(std::vector<std::string>& out);
 void highlight_matches(ImDrawList* dl, ImFont* f, float size, const Box& text_box, const char* text);
 
 // widgets.cpp
-float item_height(Item& it, float width);
-void draw_item(Item& it, float width);
-bool item_visible(Item& it);
-bool item_modified(Item& it);
+float item_height(Row& it, float width);
+void draw_item(Row& it, float width);
+bool item_visible(Row& it);
+bool item_modified(Row& it);
 void key_label(const Keybind& k, char* buf, size_t n);
 void process_keybinds();
 bool key_down(const Keybind& k);
@@ -104,15 +104,17 @@ void end_popup_anim();
 bool small_button(const char* id, const char* icon, const char* label, ImVec2 size, bool primary = false, bool danger = false);
 // context-menu row inside a popup; returns true when clicked
 bool menu_row(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float width);
-void label_text(ImDrawList* dl, Item& it, ImVec2 p, float h, float hover, float max_w = 1e9f);
+void label_text(ImDrawList* dl, Row& it, ImVec2 p, float h, float hover, float max_w = 1e9f);
+// a colour setting's swatch at a (opens its picker); the right-click menu targets it when it's the row's attached colour
+void color_button(Row& it, Setting* s, ImVec2 a, ImVec2 size, bool alpha);
 void field_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover, float active, float rounding = -1.f);
 float key_chip_ex(Keybind& kb, const void* id, ImVec2 right_top, float h, bool compact, bool* changed);
 // value binds
 void value_binds_frame();
-void value_binds_popup(Item& it);
+void value_binds_popup(Row& it);
 void open_value_binds(ImVec2 at);
-std::string format_value(Item& it, const Value& v);
-bool bindable(Item& it);
+std::string format_value(Row& it, const Value& v);
+bool bindable(Row& it);
 std::string vb_serialize(const std::vector<ValueBind>& binds);
 void vb_parse(Setting* s, const std::string& text, std::vector<ValueBind>& out);
 void vb_sync(Setting* s);
@@ -122,10 +124,11 @@ struct RowSpec {
     const char* label = "";      // "": no label
     const char* tooltip = "";    // the row's tooltip (and its info icon)
     const void* key = nullptr;   // tooltip key
-    Item* item = nullptr;        // built-in items: badge, binds icon, search highlight
+    Row* item = nullptr;        // built-in items: badge, binds icon, search highlight
     bool lit = false;            // a value bind is holding the value
 };
 void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover, float max_w);
+RowSpec item_row(Row& it);   // a group row's label, tooltip and decorations
 bool toggle_core(const RowSpec& r, bool* v, float w, bool checkbox, float reserved = 0.f);
 enum { SliderFloat = 0, SliderInt = 1, SliderRange = 2 };
 bool slider_core(const RowSpec& r, int kind, void* v, float mn, float mx, const char* fmt, ControlState& st, float w, bool compact);
@@ -147,12 +150,11 @@ struct ColorEdit {
 int color_button_core(ColorEdit& e, ControlState& cs, const void* id, ImVec2 a, ImVec2 size);
 // more widgets (widgets_more.cpp)
 int segment_control(const char* id, const char* const* labels, int n, int sel, ImVec2 pos, ImVec2 size, float font_size);
-void draw_segmented(Item& it, float w);
-float segmented_height(Item& it, float w);
-void draw_curve(Item& it, float w);
-void draw_list(Item& it, float w);
-float list_height(Item& it);
-void draw_preview(Item& it, float w);
+void draw_segmented(Row& it, float w);
+float segmented_height(Row& it, float w);
+void draw_curve(Row& it, float w);
+void draw_list(Row& it, float w);
+float list_height(Row& it);
 
 // history.cpp
 void history_init();
@@ -185,10 +187,12 @@ std::string tr_key_for(Group* g, const std::string& text);
 std::string language_display_name(const std::string& path);
 
 // cross-file helpers of the shell (shell/*.cpp)
+// a component row showing a setting Tessera made itself (no value binds), e.g. an overlay's toggle
+Row* add_row_for(Group* g, std::string_view id, std::string_view label, std::unique_ptr<component::Base> comp, Setting* s);
 void draw_content(float w);
 void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw);
 void draw_topbar(ImDrawList* dl, ImVec2 a, float w);
-void jump_to(Item* it);
+void jump_to(Row* it);
 void group_menu(Group* g, ImVec2 at);
 void request_scope_menu(Tab* tab, Subtab* sub);
 void scope_menu_frame();

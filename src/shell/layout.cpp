@@ -64,9 +64,9 @@ std::string Group::path(std::string_view id) const {
 
 std::string Group::key() const { return path(slug_); }
 
-Item* Group::add(int type, std::string_view id, std::string_view label) {
-    items_.emplace_back(new Item());
-    Item* it = items_.back().get();
+Row* Group::new_row(int type, std::string_view id, std::string_view label) {
+    items_.emplace_back(new Row());
+    Row* it = items_.back().get();
     it->type = (ItemType)type;
     it->id = std::string(id);
     it->label = it->label_src = std::string(label);
@@ -76,7 +76,7 @@ Item* Group::add(int type, std::string_view id, std::string_view label) {
     return it;
 }
 
-static void add_value_binds(Item* it) {
+static void add_value_binds(Row* it) {
     if (!bindable(*it)) return;   // value binds ("hold Alt: FOV = 10") live in a companion
     it->s->vb = make_setting(it->s->path + ".vb", Kind::Text);
     it->s->vb->owner = it;
@@ -84,7 +84,7 @@ static void add_value_binds(Item* it) {
 }
 
 template <class T> static Ref<T> make_ref(Group* g, int type, std::string_view id, std::string_view label, const T& def) {
-    Item* it = g->add(type, id, label);
+    Row* it = g->new_row(type, id, label);
     it->s = make_setting(g->path(id), kind_of<T>::value);
     *(T*)it->s->ptr() = def;
     it->s->def = it->s->cur;
@@ -110,10 +110,10 @@ static void assign_value(Kind kind, void* dst, const void* src) {
 }
 
 namespace detail {
-Item* item_control(Group* g, std::string_view id, std::string_view label, Kind kind, const void* def, std::function<bool(ControlCtx&, void*)> fn, const ControlOpts& o) {
-    Item* it = g->add(IT_Control, id, label);
-    it->control_fn = std::move(fn);
-    it->control_opts = o;
+Row* add_row(Group* g, std::string_view id, std::string_view label, Kind kind, const void* def, std::unique_ptr<component::Base> comp) {
+    Row* it = g->new_row(IT_Component, id, label);
+    RowAccess::attach(*comp, it);
+    it->comp = std::move(comp);
     if (def) {
         it->s = make_setting(g->path(id), kind);
         assign_value(kind, it->s->ptr(), def);
@@ -123,61 +123,66 @@ Item* item_control(Group* g, std::string_view id, std::string_view label, Kind k
     }
     return it;
 }
-Setting* item_setting(Item* it) { return it->s; }
-void item_menu(Item* it, std::string_view label, const char* icon, std::function<void()> fn) {
+Setting* row_setting(Row* it) { return it->s; }
+} // namespace detail
+
+Row* add_row_for(Group* g, std::string_view id, std::string_view label, std::unique_ptr<component::Base> comp, Setting* s) {
+    Row* it = detail::add_row(g, id, label, s->kind, nullptr, std::move(comp));
+    it->s = s;
+    s->owner = it;
+    return it;
+}
+
+namespace detail {
+void row_menu(Row* it, std::string_view label, const char* icon, std::function<void()> fn) {
     it->menu.push_back({std::string(label), icon ? std::string(icon) : std::string(), std::move(fn)});
 }
 } // namespace detail
 
-Group& Group::custom_row(std::function<void(ControlCtx&)> fn, ControlOpts o) {
-    detail::item_control(this, {}, {}, Kind::Bool, nullptr, [fn = std::move(fn)](ControlCtx& c, void*) { if (fn) fn(c); return false; }, o);
-    return *this;
-}
-
-Ref<bool> Group::toggle(std::string_view id, std::string_view label, bool def) { return make_ref<bool>(this, IT_Toggle, id, label, def); }
-Ref<bool> Group::checkbox(std::string_view id, std::string_view label, bool def) { return make_ref<bool>(this, IT_Checkbox, id, label, def); }
+Ref<bool> Group::toggle(std::string_view id, std::string_view label, bool def) { return add<component::Toggle>(id, label, def); }
+Ref<bool> Group::checkbox(std::string_view id, std::string_view label, bool def) { return add<component::Checkbox>(id, label, def); }
 Ref<float> Group::slider(std::string_view id, std::string_view label, float mn, float mx, float def, const char* fmt) {
     auto r = make_ref<float>(this, IT_SliderF, id, label, def);
-    r.item()->fmin = mn; r.item()->fmax = mx; r.item()->fmt = fmt;
+    r.row()->fmin = mn; r.row()->fmax = mx; r.row()->fmt = fmt;
     return r;
 }
 Ref<int> Group::slider(std::string_view id, std::string_view label, int mn, int mx, int def, const char* fmt) {
     auto r = make_ref<int>(this, IT_SliderI, id, label, def);
-    r.item()->imin = mn; r.item()->imax = mx; r.item()->fmt = fmt;
+    r.row()->imin = mn; r.row()->imax = mx; r.row()->fmt = fmt;
     return r;
 }
 Ref<ImVec2> Group::range(std::string_view id, std::string_view label, float mn, float mx, float lo, float hi, const char* fmt) {
     auto r = make_ref<ImVec2>(this, IT_Range, id, label, ImVec2(lo, hi));
-    r.item()->fmin = mn; r.item()->fmax = mx; r.item()->fmt = fmt;
+    r.row()->fmin = mn; r.row()->fmax = mx; r.row()->fmt = fmt;
     return r;
 }
-static void set_options(Item* it, std::vector<std::string> o) { it->options = o; it->options_src = std::move(o); }
+static void set_options(Row* it, std::vector<std::string> o) { it->options = o; it->options_src = std::move(o); }
 Ref<int> Group::combo(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {
     auto r = make_ref<int>(this, IT_Combo, id, label, def);
-    set_options(r.item(), std::move(o));
+    set_options(r.row(), std::move(o));
     return r;
 }
 Ref<uint64_t> Group::multi(std::string_view id, std::string_view label, std::vector<std::string> o, uint64_t def) {
     IM_ASSERT(o.size() <= 60);
     auto r = make_ref<uint64_t>(this, IT_Multi, id, label, def);
-    set_options(r.item(), std::move(o));
+    set_options(r.row(), std::move(o));
     return r;
 }
 Ref<int> Group::select(std::string_view id, std::string_view label, std::vector<std::string> o, int def, int rows) {
     auto r = make_ref<int>(this, IT_Select, id, label, def);
-    set_options(r.item(), std::move(o));
-    r.item()->rows = rows;
+    set_options(r.row(), std::move(o));
+    r.row()->rows = rows;
     return r;
 }
 Ref<int> Group::segmented(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {
     auto r = make_ref<int>(this, IT_Segmented, id, label, def);
-    set_options(r.item(), std::move(o));
+    set_options(r.row(), std::move(o));
     return r;
 }
 Ref<ImVec4> Group::color(std::string_view id, std::string_view label, ImVec4 def, bool alpha) {
     auto r = make_ref<ImVec4>(this, IT_Color, id, label, def);
-    r.item()->alpha = alpha;
-    detail::color_companion(r.item()->s);
+    r.row()->alpha = alpha;
+    detail::color_companion(r.row()->s);
     return r;
 }
 Ref<Keybind> Group::keybind(std::string_view id, std::string_view label, ImGuiKeyChord def, BindMode mode) {
@@ -185,12 +190,12 @@ Ref<Keybind> Group::keybind(std::string_view id, std::string_view label, ImGuiKe
 }
 Ref<std::string> Group::input(std::string_view id, std::string_view label, std::string def, std::string hint) {
     auto r = make_ref<std::string>(this, IT_Input, id, label, def);
-    r.item()->hint = std::move(hint);
+    r.row()->hint = std::move(hint);
     return r;
 }
 Ref<std::vector<std::string>> Group::list(std::string_view id, std::string_view label, std::vector<std::string> def, std::string hint) {
     auto r = make_ref<std::vector<std::string>>(this, IT_List, id, label, def);
-    r.item()->hint = std::move(hint);
+    r.row()->hint = std::move(hint);
     return r;
 }
 Ref<Curve> Group::curve(std::string_view id, std::string_view label, Curve def) {
@@ -204,27 +209,18 @@ Ref<bool> Group::header_toggle(std::string_view id, bool def) {
     header_ = make_setting(path(id), Kind::Bool);
     header_->cur.b = header_->def.b = def;
     // an invisible item owns it, so search, undo labels and translations see a name
-    Item* it = add(IT_Custom, id, label_);
+    Row* it = new_row(IT_Header, id, label_);
     it->s = header_;
     it->visible = [] { return false; };
     header_->owner = it;
     return Ref<bool>(it, header_);
 }
 Group& Group::button(std::string_view label, std::function<void()> fn, const char* icon, bool primary) {
-    Item* it = add(IT_Button, {}, label);
-    it->action = std::move(fn);
-    it->icon = icon ? icon : "";
-    it->primary = primary;
-    return *this;
+    return add<component::Button>(label, std::move(fn), icon, primary);
 }
-Group& Group::text(std::string_view t) { add(IT_Text, {}, t); return *this; }
-Group& Group::separator() { add(IT_Separator, {}, {}); return *this; }
-Group& Group::custom(std::function<void(float)> fn) { add(IT_Custom, {}, {})->custom = std::move(fn); return *this; }
-Group& Group::preview(float height, std::function<void(ImDrawList*, ImVec2, ImVec2)> fn) {
-    Item* it = add(IT_Preview, {}, {});
-    it->height = height;
-    it->draw = std::move(fn);
-    return *this;
-}
+Group& Group::text(std::string_view t) { return add<component::Text>(t); }
+Group& Group::separator() { return add<component::Separator>({}); }
+Group& Group::custom(std::function<void(float)> fn) { return add<component::Custom>({}, std::move(fn)); }
+Group& Group::preview(float height, std::function<void(ImDrawList*, ImVec2, ImVec2)> fn) { return add<component::Preview>({}, height, std::move(fn)); }
 
 } // namespace ts

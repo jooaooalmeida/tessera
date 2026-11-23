@@ -432,7 +432,7 @@ bool i18n::export_template(const char* path) {
                 for (auto& it : g->items_) {
                     if (it->label_src.empty()) continue;
                     std::string key = it->id.empty() ? tr_key_for(g.get(), it->label_src) : g->path(it->id);
-                    if (it->visible && it->type == IT_Custom) continue;   // header toggles reuse the group name
+                    if (it->type == IT_Header) continue;   // header toggles reuse the group name
                     line(key, it->label_src);
                     if (!it->tooltip_src.empty()) line(key + ".tooltip", it->tooltip_src);
                     if (!it->badge_src.empty()) line(key + ".badge", it->badge_src);

@@ -101,7 +101,7 @@ bool segmented_core(const RowSpec& r, int* vp, const std::vector<std::string>& o
     return changed;
 }
 
-static RowSpec seg_row(Item& it) {
+static RowSpec seg_row(Row& it) {
     RowSpec r;
     r.label = it.label.c_str();
     r.tooltip = it.tooltip.c_str();
@@ -109,8 +109,8 @@ static RowSpec seg_row(Item& it) {
     r.item = &it;
     return r;
 }
-float segmented_height(Item& it, float w) { return segmented_core_height(seg_row(it), it.options, w); }
-void draw_segmented(Item& it, float w) {
+float segmented_height(Row& it, float w) { return segmented_core_height(seg_row(it), it.options, w); }
+void draw_segmented(Row& it, float w) {
     if (segmented_core(seg_row(it), (int*)it.s->ptr(), it.options, w)) fire_changed(it.s);
 }
 
@@ -118,7 +118,7 @@ void draw_segmented(Item& it, float w) {
 // Curve editor: points joined by a smooth monotone line. Click empty space to add a point, drag a
 // point to move it, double-click (or hover + Delete) to remove it. The end points only move up and down.
 // ---------------------------------------------------------------------------------------------
-void draw_curve(Item& it, float w) {
+void draw_curve(Row& it, float w) {
     Context& c = ctx();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -263,7 +263,7 @@ void draw_curve(Item& it, float w) {
 // ---------------------------------------------------------------------------------------------
 static const float kListRow = 30.f;
 
-float list_height(Item& it) {
+float list_height(Row& it) {
     return 20_dp + 4_dp + std::max(1.f, it.list_rows_shown) * dp(kListRow) + 6_dp + 6_dp + 32_dp;
 }
 
@@ -277,16 +277,16 @@ static int add_cb(ImGuiInputTextCallbackData* d) {
 }
 
 // match the animated rows to the entries (by text; repeated entries by occurrence)
-static void list_sync(Item& it, const std::vector<std::string>& v) {
-    std::vector<Item::ListRow>& rows = it.list_rows;
+static void list_sync(Row& it, const std::vector<std::string>& v) {
+    std::vector<Row::ListRow>& rows = it.list_rows;
     for (auto& r : rows) if (r.alive) { r.alive = false; r.order -= 0.5f; }   // leaving rows hold their spot
     std::unordered_map<std::string, int> seen;
     for (size_t i = 0; i < v.size(); i++) {
         int dup = seen[v[i]]++;
-        Item::ListRow* row = nullptr;
+        Row::ListRow* row = nullptr;
         for (auto& r : rows) if (!r.alive && r.key == v[i] && r.dup == dup && r.t > 0.f) { row = &r; break; }
         if (!row) {
-            Item::ListRow n;
+            Row::ListRow n;
             n.key = v[i]; n.dup = dup;
             n.t = it.list_init ? 0.f : 1.f;   // the first time the list is shown, rows are just there
             n.y = (float)i;
@@ -297,10 +297,10 @@ static void list_sync(Item& it, const std::vector<std::string>& v) {
         row->order = (float)i;
     }
     it.list_init = true;
-    std::stable_sort(rows.begin(), rows.end(), [](const Item::ListRow& a, const Item::ListRow& b) { return a.order < b.order; });
+    std::stable_sort(rows.begin(), rows.end(), [](const Row::ListRow& a, const Row::ListRow& b) { return a.order < b.order; });
 }
 
-void draw_list(Item& it, float w) {
+void draw_list(Row& it, float w) {
     Context& c = ctx();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -315,12 +315,12 @@ void draw_list(Item& it, float w) {
     text_in(dl, c.body, c.fs - 2.5_dp, badge, col(T().muted), n, AlignCenter);
 
     list_sync(it, v);
-    std::vector<Item::ListRow>& rows = it.list_rows;
+    std::vector<Row::ListRow>& rows = it.list_rows;
     float k = anim_k(18.f), ky = reduced_motion() ? 1.f : anim_k(22.f);
     // the box is as tall as the rows it shows (in row units, eased)
     float shown = 0.f;
     for (auto& r : rows) { ease_toward(r.t, r.alive ? 1.f : 0.f, k); shown += r.t; }
-    rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Item::ListRow& r) { return !r.alive && r.t <= 0.f; }), rows.end());   // done leaving
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Row::ListRow& r) { return !r.alive && r.t <= 0.f; }), rows.end());   // done leaving
     it.list_rows_shown = shown;
     float box_rows = std::max(1.f, shown);
     ImVec2 la(p.x, p.y + 24_dp), lb(p.x + w, la.y + box_rows * rstep + 6_dp);
@@ -370,7 +370,7 @@ void draw_list(Item& it, float w) {
     };
     dl->PushClipRect(la, lb, true);
     for (size_t ri = 0; ri < rows.size(); ri++) {
-        Item::ListRow& r = rows[ri];
+        Row::ListRow& r = rows[ri];
         if (r.t <= 0.f) continue;
         int i = r.alive ? (int)r.order : -1;
         float ry = y0 + r.y * rstep;
@@ -457,26 +457,6 @@ void draw_list(Item& it, float w) {
     if (changed) fire_changed(it.s);
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, list_height(it)));
-}
-
-// ---------------------------------------------------------------------------------------------
-// Preview: an inset canvas with a faint dot grid; the app draws into it.
-// ---------------------------------------------------------------------------------------------
-void draw_preview(Item& it, float w) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    float h = dp(it.height);
-    ImVec2 b = p + ImVec2(w, h);
-    dl->AddRectFilled(p, b, col(raw(ctx().dark) ? mix(T().bg, T().sidebar, 0.5f) : T().raised), 8_dp);
-    const float step = 14_dp;
-    for (float y = p.y + step; y < b.y - 2_dp; y += step)
-        for (float x = p.x + step; x < b.x - 2_dp; x += step)
-            dl->AddRectFilled(ImVec2(x, y), ImVec2(x + 1_dp, y + 1_dp), col(T().faint, 0.35f));
-    dl->PushClipRect(p + ImVec2(1, 1), b - ImVec2(1, 1), true);
-    if (it.draw) it.draw(dl, p, b);
-    dl->PopClipRect();
-    dl->AddRect(p, b, col(T().border), 8_dp);
-    ImGui::Dummy(ImVec2(w, h));
 }
 
 } // namespace ts

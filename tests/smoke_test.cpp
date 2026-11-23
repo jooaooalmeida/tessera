@@ -249,17 +249,17 @@ int main() {
     CHECK(ts::i18n::load_text("aim = Mira\naim.general.fov = Campo de visão\nui.results = %d resultados\n"));
     frame(2);
     CHECK(ts::ctx().tabs[0]->label_ == "Mira");
-    CHECK(fov.item()->label == "Campo de visão");
+    CHECK(fov.row()->label == "Campo de visão");
     CHECK(!ts::i18n::load_text("ui.results = %s broken\n") || strcmp(ts::ui_text("ui.results"), "%d results") == 0);   // placeholder mismatch is ignored
     ts::i18n::reset();
-    CHECK(fov.item()->label == "Field of view");
+    CHECK(fov.row()->label == "Field of view");
     // list rows that finished leaving are dropped (nothing piles up over a session)
     {
         ts::shell::select("Aim");
         frame(5);
         for (int i = 0; i < 20; i++) { ts::raw(names).push_back("n" + std::to_string(i)); frame(); ts::raw(names).pop_back(); frame(); }
         frame(90);
-        CHECK(names.item()->list_rows.size() == names.value().size());
+        CHECK(names.row()->list_rows.size() == names.value().size());
     }
 
     // the curve editor: undo sees point edits
@@ -451,6 +451,8 @@ int main() {
 
     // a host built only from the public UI toolkit (tests/toolkit_host.cpp sees just the public header)
     toolkit_host(o);
+    // a user component gets undo, configs, clamping, value binds, the right-click menu and search
+    component_test(o);
 
     ts::shell::shutdown();
     ImGui::DestroyContext();

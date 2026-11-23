@@ -135,11 +135,11 @@ struct ShellState {
     std::string last_search;
     int search_sel = 0;             // keyboard-selected result
     int search_count = 0;
-    std::vector<Item*> search_items;
+    std::vector<Row*> search_items;
     std::unordered_map<std::string, float> search_heights;
     bool search_open = false;       // compact topbar: field expanded over the subtabs
     bool search_focus = false;      // focus the field next frame
-    Item* flash_item = nullptr;     // jumped-to setting: pulses and scrolls into view
+    Row* flash_item = nullptr;     // jumped-to setting: pulses and scrolls into view
     float flash_t = 0.f;
     bool flash_scroll = false;
     // profile

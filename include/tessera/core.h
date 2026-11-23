@@ -74,9 +74,8 @@ template <> struct kind_of<Curve>       { static constexpr Kind value = Kind::Cu
 
 // Private types the handles point at.
 struct Setting;
-struct Item;
+namespace detail { struct Row; }
 namespace shell { class Group; }
-namespace component { struct Ctx; struct Opts; }
 
 namespace detail {
 void* value(Setting* s);
@@ -84,23 +83,22 @@ void changed(Setting* s);
 Setting* lookup(std::string_view path, Kind kind);
 void bind(Setting* s, void* external);
 void set_local(Setting* s);
-void item_tooltip(Item* it, std::string_view text);
-void item_badge(Item* it, std::string_view text);
-void item_visible(Item* it, std::function<bool()> fn);
-void item_enabled(Item* it, std::function<bool()> fn, std::string_view reason);
-void item_on_change(Item* it, std::function<void()> fn);
-Setting* item_color(Item* it, ImVec4 def, bool alpha);
-Setting* item_keybind(Item* it, Keybind k);
-Setting* item_color_setting(Item* it);
-Setting* item_keybind_setting(Item* it);
-void item_hotkey(Item* it, Keybind k, const void* value);
+void row_tooltip(Row* it, std::string_view text);
+void row_badge(Row* it, std::string_view text);
+void row_visible(Row* it, std::function<bool()> fn);
+void row_enabled(Row* it, std::function<bool()> fn, std::string_view reason);
+void row_on_change(Row* it, std::function<void()> fn);
+Setting* row_color(Row* it, ImVec4 def, bool alpha);
+Setting* row_keybind(Row* it, Keybind k);
+Setting* row_color_setting(Row* it);
+Setting* row_keybind_setting(Row* it);
+void row_hotkey(Row* it, Keybind k, const void* value);
 bool active(Setting* s);
 bool key_active(Setting* s);
 bool key_pressed(Setting* s);
 ImVec4 live_color(Setting* s, float along);
-Item* item_control(shell::Group* g, std::string_view id, std::string_view label, Kind kind, const void* def, std::function<bool(component::Ctx&, void*)> fn, const component::Opts& o);
-Setting* item_setting(Item* it);
-void item_menu(Item* it, std::string_view label, const char* icon, std::function<void()> fn);
+Setting* row_setting(Row* it);
+void row_menu(Row* it, std::string_view label, const char* icon, std::function<void()> fn);
 } // namespace detail
 
 // A stable handle to a value owned by Tessera (or bound to one of yours). Cheap to copy;
@@ -140,17 +138,18 @@ protected:
 // What builders return: a Var plus chainable options for the widget that owns it.
 template <class T> class Ref : public Var<T> {
 public:
-    Ref(Item* it, Setting* s) : Var<T>(s), item_(it) {}
+    // Made by Group builders; `row` is the row that shows the setting.
+    Ref(detail::Row* row, Setting* s) : Var<T>(s), row_(row) {}
 
-    Ref& tooltip(std::string_view text) { detail::item_tooltip(item_, text); return *this; }
+    Ref& tooltip(std::string_view text) { detail::row_tooltip(row_, text); return *this; }
     // Small pill after the label ("NEW", "BETA").
-    Ref& badge(std::string_view text) { detail::item_badge(item_, text); return *this; }
-    Ref& visible_if(std::function<bool()> fn) { detail::item_visible(item_, std::move(fn)); return *this; }
+    Ref& badge(std::string_view text) { detail::row_badge(row_, text); return *this; }
+    Ref& visible_if(std::function<bool()> fn) { detail::row_visible(row_, std::move(fn)); return *this; }
     // Greyed out while fn() is false. reason is shown when the disabled row is hovered.
-    Ref& enabled_if(std::function<bool()> fn, std::string_view reason = {}) { detail::item_enabled(item_, std::move(fn), reason); return *this; }
+    Ref& enabled_if(std::function<bool()> fn, std::string_view reason = {}) { detail::row_enabled(row_, std::move(fn), reason); return *this; }
     Ref& on_change(std::function<void(const T&)> fn) {
         Var<T> self(this->s_);
-        detail::item_on_change(item_, [self, fn] { fn(self.value()); });
+        detail::row_on_change(row_, [self, fn] { fn(self.value()); });
         return *this;
     }
     // Store the value in your own variable. Its current value becomes the default.
@@ -160,31 +159,32 @@ public:
     // A default value bind: while the key is held (or toggled on), the setting takes `value`.
     // Users add their own from the right-click menu. Toggles, sliders, combos and segmented controls.
     Ref& hotkey(ImGuiKeyChord key, const T& value, BindMode mode = BindMode::Hold) {
-        detail::item_hotkey(item_, Keybind(key, mode), &value); return *this;
+        detail::row_hotkey(row_, Keybind(key, mode), &value); return *this;
     }
     // A row of your own in this setting's right-click menu, after Reset / Copy / Paste
     // ("Pick file...", "Detect automatically"). icon: TS_ICON_*.
-    Ref& menu_item(std::string_view label, const char* icon, std::function<void()> fn) { detail::item_menu(item_, label, icon, std::move(fn)); return *this; }
+    Ref& menu_item(std::string_view label, const char* icon, std::function<void()> fn) { detail::row_menu(row_, label, icon, std::move(fn)); return *this; }
     Ref& menu_item(std::string_view label, std::function<void()> fn) { return menu_item(label, nullptr, std::move(fn)); }
 
     // --- toggles / checkboxes only ---
     // Attach a colour swatch to the row (stored as "<path>.color").
     Ref& color(ImVec4 def = ImVec4(0.063f, 0.725f, 0.506f, 1.f), bool alpha = true) {
         static_assert(std::is_same<T, bool>::value, "color() attaches to toggles");
-        detail::item_color(item_, def, alpha); return *this;
+        detail::row_color(row_, def, alpha); return *this;
     }
     // Attach a keybind to the row (stored as "<path>.key"). active() then also checks the key.
     Ref& keybind(ImGuiKeyChord key = ImGuiKey_None, BindMode mode = BindMode::Hold) {
         static_assert(std::is_same<T, bool>::value, "keybind() attaches to toggles");
-        detail::item_keybind(item_, Keybind(key, mode)); return *this;
+        detail::row_keybind(row_, Keybind(key, mode)); return *this;
     }
-    Var<ImVec4> color_var() const { return Var<ImVec4>(detail::item_color_setting(item_)); }
-    Var<Keybind> keybind_var() const { return Var<Keybind>(detail::item_keybind_setting(item_)); }
+    Var<ImVec4> color_var() const { return Var<ImVec4>(detail::row_color_setting(row_)); }
+    Var<Keybind> keybind_var() const { return Var<Keybind>(detail::row_keybind_setting(row_)); }
 
-    Item* item() const { return item_; }
+    // The row that shows this setting (opaque; Tessera's own tests look inside).
+    detail::Row* row() const { return row_; }
 
 private:
-    Item* item_;
+    detail::Row* row_;
 };
 
 // A rectangle you carve pieces off: rows are built as "take the control from the right, the label

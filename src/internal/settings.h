@@ -50,7 +50,7 @@ struct Setting {
     std::vector<std::function<void()>> on_change;
     bool latch = false;        // keybind toggle state (runtime)
     bool loaded = false;       // local value already applied from disk at init
-    Item* owner = nullptr;     // widget showing it (labels for undo toasts)
+    Row* owner = nullptr;     // widget showing it (labels for undo toasts)
     const char* role = nullptr;// "colour" / "key" for attachments
 
     // companions: colour animation and value binds, stored as compact text

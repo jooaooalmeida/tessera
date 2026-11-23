@@ -330,7 +330,7 @@ static void theme_files_ui(float w) {
 static void palette_row(Group& g, bool dark, int idx, const char* id, const char* label) {
     Context& c = ctx();
     std::string full = std::string(dark ? "dark_" : "light_") + id;
-    Item* it = g.add(IT_Color, full, label);
+    Row* it = g.new_row(IT_Color, full, label);
     it->s = make_setting(g.path(full), Kind::Color);
     it->s->cur.c = it->s->def.c = palette_default(dark).c[idx];
     it->s->owner = it;
@@ -414,7 +414,7 @@ void build_settings_tab() {
     c.anim_speed = look.slider("anim_speed", "Animation speed", 0.5f, 2.f, 1.f, "%.2fx").local();
     c.sidebar_collapsed = look.toggle("sidebar_collapsed", "Compact sidebar", false).local();
     {
-        Item* li = look.add(IT_ComboText, "language", "Language");
+        Row* li = look.new_row(IT_ComboText, "language", "Language");
         li->s = make_setting(look.path("language"), Kind::Text);
         li->s->owner = li;
         li->s->local = true;

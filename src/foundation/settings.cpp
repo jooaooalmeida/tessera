@@ -451,11 +451,11 @@ void set_local(Setting* s) {
     if (s->fx) s->fx->local = true;
     if (s->vb) s->vb->local = true;
 }
-void item_tooltip(Item* it, std::string_view t) { it->tooltip = it->tooltip_src = std::string(t); }
-void item_badge(Item* it, std::string_view t) { it->badge = it->badge_src = std::string(t); }
-void item_visible(Item* it, std::function<bool()> fn) { it->visible = std::move(fn); }
-void item_enabled(Item* it, std::function<bool()> fn, std::string_view reason) { it->enabled = std::move(fn); it->reason = std::string(reason); }
-void item_on_change(Item* it, std::function<void()> fn) { if (it->s) it->s->on_change.push_back(std::move(fn)); }
+void row_tooltip(Row* it, std::string_view t) { it->tooltip = it->tooltip_src = std::string(t); }
+void row_badge(Row* it, std::string_view t) { it->badge = it->badge_src = std::string(t); }
+void row_visible(Row* it, std::function<bool()> fn) { it->visible = std::move(fn); }
+void row_enabled(Row* it, std::function<bool()> fn, std::string_view reason) { it->enabled = std::move(fn); it->reason = std::string(reason); }
+void row_on_change(Row* it, std::function<void()> fn) { if (it->s) it->s->on_change.push_back(std::move(fn)); }
 Setting* color_companion(Setting* s) {
     s->fx = make_setting(s->path + ".fx", Kind::Text);
     s->fx->owner = s->owner;
@@ -463,7 +463,7 @@ Setting* color_companion(Setting* s) {
     s->fx->local = s->local;
     return s->fx;
 }
-Setting* item_color(Item* it, ImVec4 def, bool alpha) {
+Setting* row_color(Row* it, ImVec4 def, bool alpha) {
     it->color = make_setting(it->s->path + ".color", Kind::Color);
     it->color->cur.c = it->color->def.c = def;
     it->color->owner = it;
@@ -472,19 +472,19 @@ Setting* item_color(Item* it, ImVec4 def, bool alpha) {
     color_companion(it->color);
     return it->color;
 }
-Setting* item_keybind(Item* it, Keybind k) {
+Setting* row_keybind(Row* it, Keybind k) {
     it->bind = make_setting(it->s->path + ".key", Kind::Key);
     it->bind->cur.k = it->bind->def.k = k;
     it->bind->owner = it;
     it->bind->role = "key";
     return it->bind;
 }
-Setting* item_color_setting(Item* it) { return it->color; }
-Setting* item_keybind_setting(Item* it) { return it->bind; }
+Setting* row_color_setting(Row* it) { return it->color; }
+Setting* row_keybind_setting(Row* it) { return it->bind; }
 // Var::active(): in effect right now, i.e. what the menu shows as on and usable.
 bool active(Setting* s) {
     IM_ASSERT(s && "invalid ts::Var");
-    Item* it = s->owner;
+    Row* it = s->owner;
     if (!it) return s->kind == Kind::Bool ? *(bool*)s->ptr() : s->kind == Kind::Key ? key_active(s) : true;
     Group* g = it->group;
     if (g && g->header_ == s) return *(bool*)s->ptr();   // a group's header switch is never greyed out itself

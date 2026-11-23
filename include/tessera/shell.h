@@ -16,6 +16,16 @@ namespace shell {
 // ---------------------------------------------------------------------------------------------
 class Subtab;
 class Tab;
+class Group;
+} // namespace shell
+
+namespace detail {
+// Adds a row showing component `comp` to group g. With def (a value of `kind`) it gets a setting
+// at the group's path + id; display-only rows pass nullptr. Group::add calls this.
+Row* add_row(shell::Group* g, std::string_view id, std::string_view label, Kind kind, const void* def, std::unique_ptr<component::Base> comp);
+} // namespace detail
+
+namespace shell {
 
 class Group {
 public:
@@ -49,20 +59,37 @@ public:
     Group& text(std::string_view text);                 // muted paragraph
     Group& separator();
     Group& custom(std::function<void(float width)> fn);  // raw ImGui inside the card
-    // A row whose control you draw with the UI toolkit, and that otherwise behaves like a built-in
-    // item: label (search highlight, modified dot, badge), tooltip, right-click reset / copy / paste
-    // (and value binds for bool, int and float), enabled_if greying, undo, configs. T is any value
-    // type Tessera stores (bool, int, float, ImVec4, ImVec2, Keybind, uint64_t, std::string,
-    // std::vector<std::string>, Curve); write control<std::string> for text.
+    // A row of any component, built-in or yours, editing a setting at this group's path + id with
+    // default `def`; args go to C's constructor. The row gets the label (search highlight, modified
+    // dot, badge), tooltip, right-click reset / copy / paste (and value binds when C::bindable()),
+    // enabled_if greying, undo and configs.
+    //   auto rating = g.add<Stars>("rating", "Rating", 3);
+    template <class C, class... Args>
+        requires(!std::is_void_v<typename C::Value>)
+    Ref<typename C::Value> add(std::string_view id, std::string_view label, typename C::Value def, Args&&... args) {
+        using V = typename C::Value;
+        detail::Row* r = detail::add_row(this, id, label, kind_of<V>::value, &def, std::make_unique<C>(std::forward<Args>(args)...));
+        return Ref<V>(r, detail::row_setting(r));
+    }
+    // A display-only row (C::Value is void): no setting, no right-click menu. label is the row's
+    // text where C shows one (Text, Button), translated like any label; args go to C's constructor.
+    template <class C, class... Args>
+        requires std::is_void_v<typename C::Value>
+    Group& add(std::string_view label, Args&&... args) {
+        detail::add_row(this, {}, label, Kind::Bool, nullptr, std::make_unique<C>(std::forward<Args>(args)...));
+        return *this;
+    }
+    // A row whose control you draw with the UI toolkit (component::Lambda), and that otherwise
+    // behaves like a built-in row. T is any value type Tessera stores (bool, int, float, ImVec4,
+    // ImVec2, Keybind, uint64_t, std::string, std::vector<std::string>, Curve); write
+    // control<std::string> for text.
     //   g.control<int>("crf", "Quality", 23, [](ts::component::Ctx& c, int& v) { ... return changed; });
     template <class T>
     Ref<T> control(std::string_view id, std::string_view label, T def, std::type_identity_t<component::Fn<T>> draw, component::Opts o = {}) {
-        auto fn = [draw = std::move(draw)](component::Ctx& c, void* v) { return draw(c, *static_cast<T*>(v)); };
-        Item* it = detail::item_control(this, id, label, kind_of<T>::value, &def, std::move(fn), o);
-        return Ref<T>(it, detail::item_setting(it));
+        return add<component::Lambda<T>>(id, label, std::move(def), std::move(draw), o);
     }
     // The same row box and colours for display-only content (no value).
-    Group& custom_row(std::function<void(component::Ctx&)> fn, component::Opts o = {});
+    Group& custom_row(std::function<void(component::Ctx&)> fn, component::Opts o = {}) { return add<component::Lambda<void>>({}, std::move(fn), o); }
     // An inset canvas you draw into, e.g. a live preview of the settings around it.
     Group& preview(float height, std::function<void(ImDrawList*, ImVec2 min, ImVec2 max)> draw);
 
@@ -76,8 +103,8 @@ public:
     int column_;
     float height_ = 0.f;
     Setting* header_ = nullptr;
-    std::vector<std::unique_ptr<Item>> items_;
-    Item* add(int type, std::string_view id, std::string_view label);
+    std::vector<std::unique_ptr<detail::Row>> items_;
+    detail::Row* new_row(int type, std::string_view id, std::string_view label);
     std::string path(std::string_view id) const;
     std::string key() const;   // translation key of the group itself
 };
