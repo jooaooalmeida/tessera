@@ -10,7 +10,37 @@
 #include "ui.h"
 
 namespace ts {
-namespace detail { struct Row; struct RowAccess; }
+namespace detail { struct Row; struct RowAccess; struct StringsAccess; }
+namespace detail {
+// Per-row state of built-in components (see component::Slider, Color, List...). Private: the
+// fields may change at any time.
+struct SliderState {
+    bool editing = false;     // the inline value editor is open
+    char edit_buf[32] = {};   // its text
+    int handle = 0;           // range sliders: the dragged end (0 low, 1 high)
+};
+struct ColorState {
+    float hsv[2][3] = {{0, 0, 0}, {0, 0, 0}};   // hue / saturation / value per gradient stop (hue kept at grey)
+    int stop = 0;                                 // the stop being edited
+};
+struct ListState {
+    // a row: animates in, out and between places by entry text (repeated entries by occurrence)
+    struct Entry { std::string key; int dup = 0; float y = 0.f, t = 0.f, lift = 0.f, order = 0.f; bool alive = true; };
+    std::vector<Entry> rows;     // entries, including ones animating out
+    std::string add_buf;         // the add field
+    bool init = false;           // rows were synced once (the first ones don't animate in)
+    float shown = 1.f;           // rows the box is tall enough for (eased)
+    int drag_row = -1;           // entry being dragged
+    float drag_grab = 0.f;       // where in the row it was grabbed (pixels)
+};
+// A cached folder listing, rescanned when it comes back into view, when the app regains focus or
+// after Tessera changes the folder itself, never on a timer (scans can stall on slow drives).
+struct Rescan {
+    int epoch = -1, frame = -2;  // files epoch and frame of the last check
+    bool due(int files_epoch);   // whether to rescan now (records this check)
+};
+} // namespace detail
+
 namespace component {
 
 // What Tessera hands a component each frame. Boxes are screen pixels.
@@ -30,6 +60,26 @@ enum class Layout : uint8_t {
     Full,    // no label column: the control spans the row and draws the label itself if it has one (draw_label)
 };
 
+// Translatable text a component shows besides its label and tooltip (option names, units).
+// Tessera hands one to Base::strings() when it applies a language and when it writes the
+// language template; the component names each text and says where its translation goes.
+class Strings {
+public:
+    // One text. suffix names it in language files ("<row key>.<suffix>"), source is the text as
+    // written in code, shown receives the translation (source when the language has none).
+    void text(const char* suffix, const std::string& source, std::string& shown);
+    // A list of texts (option names): one line in language files, items joined with " | ".
+    // shown receives the translated list (source unless the line has as many items).
+    void list(const char* suffix, const std::vector<std::string>& source, std::vector<std::string>& shown);
+
+private:
+    friend struct detail::StringsAccess;
+    Strings() = default;
+    std::string key_;   // the row's translation key
+    std::function<void(const std::string& key, const std::string& source, std::string& shown)> text_;
+    std::function<void(const std::string& key, const std::vector<std::string>& source, std::vector<std::string>& shown)> list_;
+};
+
 // The part of a component Tessera stores and calls without knowing its value type. Derive from
 // Component<T> (or Component<void> for display-only rows), not from this.
 class Base {
@@ -45,6 +95,11 @@ public:
     virtual float control_width(float width) const;
     // Extra words the menu's search matches besides the label and tooltip (option names). Default: none.
     virtual std::string search_text() const { return {}; }
+    // For int values that pick one of n options: n, so value binds can step to the next option.
+    // Default: 0 (not a choice).
+    virtual int options() const { return 0; }
+    // Name the component's translatable text (see Strings). Default: none.
+    virtual void strings(Strings& s) { (void)s; }
 
     // Type-erased entry points, implemented by Component<T>.
     virtual bool has_value() const = 0;                         // false for display-only rows
@@ -127,6 +182,213 @@ protected:
 class Checkbox : public Toggle {
 public:
     Checkbox() { checkbox_ = true; }
+};
+
+// A slider row (Group::slider): label and value on top (click the value to type one), the track
+// below. Arrow keys nudge a hovered slider (Shift: 10 steps).
+class Slider : public Component<float> {
+public:
+    // min, max: the range. fmt: printf format of the value, which also sets the precision values
+    // are rounded to ("%.1f").
+    Slider(float min, float max, std::string fmt = "%.1f") : min_(min), max_(max), fmt_(std::move(fmt)) {}
+    float height(float width) const override;   // style::metrics().slider
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, float& value) override;
+    void clamp(float& value) const override;     // into [min, max]
+    std::string format(const float& value) const override;
+
+private:
+    float min_, max_;                // the range
+    std::string fmt_;                // printf format
+    detail::SliderState state_;      // inline value editor
+};
+
+// The same for whole numbers (Group::slider with ints).
+class IntSlider : public Component<int> {
+public:
+    // min, max: the range. fmt: printf format of the value ("%d", "%d%%").
+    IntSlider(int min, int max, std::string fmt = "%d") : min_(min), max_(max), fmt_(std::move(fmt)) {}
+    float height(float width) const override;   // style::metrics().slider
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, int& value) override;
+    void clamp(int& value) const override;       // into [min, max]
+    std::string format(const int& value) const override;
+
+private:
+    int min_, max_;                  // the range
+    std::string fmt_;                // printf format
+    detail::SliderState state_;      // inline value editor
+};
+
+// A two-handle slider (Group::range); the value is (low, high).
+class Range : public Component<ImVec2> {
+public:
+    // min, max: the range. fmt: printf format of each end ("%.0f").
+    Range(float min, float max, std::string fmt = "%.0f") : min_(min), max_(max), fmt_(std::move(fmt)) {}
+    float height(float width) const override;   // style::metrics().slider
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, ImVec2& value) override;
+    void clamp(ImVec2& value) const override;    // both ends into [min, max], low <= high
+    bool bindable() const override { return true; }
+    std::string format(const ImVec2& value) const override;
+
+private:
+    float min_, max_;                // the range
+    std::string fmt_;                // printf format of each end
+    detail::SliderState state_;      // which handle is dragged
+};
+
+// A field that opens a list of options (Group::combo); the value is the option's index.
+class Combo : public Component<int> {
+public:
+    // options: their names as written in code (translated through the language file).
+    explicit Combo(std::vector<std::string> options) : source_(options), shown_(std::move(options)) {}
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, int& value) override;
+    void clamp(int& value) const override;       // a valid index
+    std::string format(const int& value) const override;   // the option's name
+    std::string search_text() const override;    // the option names
+    int options() const override { return (int)source_.size(); }
+    void strings(Strings& s) override { s.list("options", source_, shown_); }
+
+private:
+    std::vector<std::string> source_, shown_;   // option names as written / translated
+};
+
+// A combo whose options come and go (files in a folder): the value is the picked option's stored
+// text. Settings > Interface > Language uses it.
+class FileCombo : public Component<std::string> {
+public:
+    // refresh fills the option names and the value stored for each. It runs when the row comes
+    // back into view, when the app regains focus and when the list is opened, never on a timer.
+    using Refresh = std::function<void(std::vector<std::string>& names, std::vector<std::string>& values)>;
+    explicit FileCombo(Refresh refresh) : refresh_(std::move(refresh)) {}
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, std::string& value) override;
+    std::string search_text() const override;    // the option names
+
+private:
+    Refresh refresh_;                            // lists the options
+    std::vector<std::string> names_, values_;    // shown names, stored values
+    detail::Rescan rescan_;                      // when to call refresh_
+};
+
+// A combo with a check box per option (Group::multi); the value is a bitmask (bit i = option i,
+// up to 60 options).
+class Multi : public Component<uint64_t> {
+public:
+    // options: their names as written in code.
+    explicit Multi(std::vector<std::string> options) : source_(options), shown_(std::move(options)) {}
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, uint64_t& value) override;
+    void clamp(uint64_t& value) const override;  // only bits of existing options
+    bool bindable() const override { return true; }
+    std::string format(const uint64_t& value) const override;   // the picked names
+    std::string search_text() const override;    // the option names
+    void strings(Strings& s) override { s.list("options", source_, shown_); }
+
+private:
+    std::vector<std::string> source_, shown_;   // option names as written / translated
+};
+
+// An always-visible list of options (Group::select); the value is the option's index.
+class Select : public Component<int> {
+public:
+    // options: their names as written in code. rows: how many show before the list scrolls.
+    Select(std::vector<std::string> options, int rows = 4) : source_(options), shown_(std::move(options)), rows_(rows) {}
+    float height(float width) const override;   // the label and the visible rows
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, int& value) override;
+    void clamp(int& value) const override;       // a valid index
+    std::string format(const int& value) const override;   // the option's name
+    std::string search_text() const override;    // the option names
+    int options() const override { return (int)source_.size(); }
+    void strings(Strings& s) override { s.list("options", source_, shown_); }
+
+private:
+    std::vector<std::string> source_, shown_;   // option names as written / translated
+    int rows_;                                  // visible rows
+};
+
+// 2-5 options in a pill with a sliding highlight (Group::segmented), beside the label or under it
+// when the row is narrow; the value is the option's index.
+class Segmented : public Component<int> {
+public:
+    // options: their names as written in code.
+    explicit Segmented(std::vector<std::string> options) : source_(options), shown_(std::move(options)) {}
+    float height(float width) const override;   // one field row, or two when it wraps
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, int& value) override;
+    void clamp(int& value) const override;       // a valid index
+    std::string format(const int& value) const override;   // the option's name
+    std::string search_text() const override;    // the option names
+    int options() const override { return (int)source_.size(); }
+    void strings(Strings& s) override { s.list("options", source_, shown_); }
+
+private:
+    std::vector<std::string> source_, shown_;   // option names as written / translated
+};
+
+// A colour swatch that opens a picker (Group::color). Users can animate the colour (rainbow,
+// pulse, gradient); read it with Var::live().
+class Color : public Component<ImVec4> {
+public:
+    // alpha: the picker edits opacity too.
+    explicit Color(bool alpha = true) : alpha_(alpha) {}
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, ImVec4& value) override;
+    void clamp(ImVec4& value) const override;    // channels into 0..1
+    bool bindable() const override { return true; }
+
+private:
+    bool alpha_;                     // opacity is editable
+    detail::ColorState state_;       // the picker's hue and edited stop
+};
+
+// A key chip (Group::keybind): click to capture, right-click for hold / toggle / always.
+class KeybindRow : public Component<Keybind> {
+public:
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, Keybind& value) override;
+};
+
+// A text field (Group::input).
+class Input : public Component<std::string> {
+public:
+    // hint: grey text while the field is empty.
+    explicit Input(std::string hint = {}) : hint_(std::move(hint)) {}
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, std::string& value) override;
+
+private:
+    std::string hint_;               // shown while empty
+};
+
+// An editable list of strings (Group::list): add, remove, drag to reorder.
+class List : public Component<std::vector<std::string>> {
+public:
+    // hint: grey text in the add field while it's empty ("" : "Add an entry").
+    explicit List(std::string hint = {}) : hint_(std::move(hint)) {}
+    float height(float width) const override;   // grows and shrinks with its rows
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, std::vector<std::string>& value) override;
+
+private:
+    std::string hint_;               // add field hint
+    detail::ListState state_;        // row animations, drag and the add field
+};
+
+// A smoothing curve editor (Group::curve): click to add a point, drag to move it, double-click a
+// point to remove it.
+class CurveEditor : public Component<Curve> {
+public:
+    float height(float width) const override;   // label row and a 132 design px canvas
+    Layout layout() const override { return Layout::Full; }
+    bool draw(Ctx& c, Curve& value) override;
+    void clamp(Curve& value) const override;     // sorted, inside the unit square, ends at x = 0 and 1
+
+private:
+    int handle_ = -1;                // the point being dragged
 };
 
 // A muted paragraph that wraps to the row (Group::text). Its text is the row's label.

@@ -276,6 +276,50 @@ static std::string conversions(const std::string& s) {
     return r;
 }
 
+// "a | b | c" -> {"a", "b", "c"} (items trimmed); "" -> {}
+static std::vector<std::string> split_list(const std::string& text) {
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while (!text.empty() && start <= text.size()) {
+        size_t bar = text.find('|', start);
+        std::string part = text.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
+        while (!part.empty() && part.front() == ' ') part.erase(part.begin());
+        while (!part.empty() && part.back() == ' ') part.pop_back();
+        parts.push_back(part);
+        if (bar == std::string::npos) break;
+        start = bar + 1;
+    }
+    return parts;
+}
+
+static std::string join_list(const std::vector<std::string>& items) {
+    std::string o;
+    for (size_t i = 0; i < items.size(); i++) o += (i ? " | " : "") + items[i];
+    return o;
+}
+
+namespace detail {
+// Builds the component::Strings a component names its text through.
+struct StringsAccess {
+    using TextFn = std::function<void(const std::string&, const std::string&, std::string&)>;
+    using ListFn = std::function<void(const std::string&, const std::vector<std::string>&, std::vector<std::string>&)>;
+    static component::Strings make(const std::string& key, TextFn text, ListFn list) {
+        component::Strings s;
+        s.key_ = key;
+        s.text_ = std::move(text);
+        s.list_ = std::move(list);
+        return s;
+    }
+};
+} // namespace detail
+
+void component::Strings::text(const char* suffix, const std::string& source, std::string& shown) {
+    if (text_) text_(key_ + "." + suffix, source, shown);
+}
+void component::Strings::list(const char* suffix, const std::vector<std::string>& source, std::vector<std::string>& shown) {
+    if (list_) list_(key_ + "." + suffix, source, shown);
+}
+
 void apply_language() {
     Context& c = ctx();
     // overlay graphs: title by the same key as their toggle in Settings > Overlays
@@ -299,19 +343,17 @@ void apply_language() {
                     it->tooltip = lookup(key + ".tooltip", it->tooltip_src);
                     if (!it->badge_src.empty()) it->badge = lookup(key + ".badge", it->badge_src);
                     if (!it->options_src.empty()) {
-                        std::string opts = lookup(key + ".options", "");
-                        std::vector<std::string> parts;
-                        size_t start = 0;
-                        while (!opts.empty() && start <= opts.size()) {
-                            size_t bar = opts.find('|', start);
-                            std::string part = opts.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
-                            while (!part.empty() && part.front() == ' ') part.erase(part.begin());
-                            while (!part.empty() && part.back() == ' ') part.pop_back();
-                            parts.push_back(part);
-                            if (bar == std::string::npos) break;
-                            start = bar + 1;
-                        }
+                        std::vector<std::string> parts = split_list(lookup(key + ".options", ""));
                         it->options = parts.size() == it->options_src.size() ? parts : it->options_src;
+                    }
+                    if (it->comp) {
+                        component::Strings s = detail::StringsAccess::make(key,
+                            [](const std::string& k, const std::string& src, std::string& shown) { shown = lookup(k, src); },
+                            [](const std::string& k, const std::vector<std::string>& src, std::vector<std::string>& shown) {
+                                std::vector<std::string> parts = split_list(lookup(k, ""));
+                                shown = parts.size() == src.size() ? parts : src;
+                            });
+                        it->comp->strings(s);
                     }
                 }
             }
@@ -436,10 +478,12 @@ bool i18n::export_template(const char* path) {
                     line(key, it->label_src);
                     if (!it->tooltip_src.empty()) line(key + ".tooltip", it->tooltip_src);
                     if (!it->badge_src.empty()) line(key + ".badge", it->badge_src);
-                    if (!it->options_src.empty()) {
-                        std::string o;
-                        for (size_t i = 0; i < it->options_src.size(); i++) o += (i ? " | " : "") + it->options_src[i];
-                        line(key + ".options", o);
+                    if (!it->options_src.empty()) line(key + ".options", join_list(it->options_src));
+                    if (it->comp) {
+                        component::Strings s = detail::StringsAccess::make(key,
+                            [&](const std::string& k, const std::string& src, std::string&) { if (!src.empty()) line(k, src); },
+                            [&](const std::string& k, const std::vector<std::string>& src, std::vector<std::string>&) { if (!src.empty()) line(k, join_list(src)); });
+                        it->comp->strings(s);
                     }
                 }
             }

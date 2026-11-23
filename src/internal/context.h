@@ -84,7 +84,7 @@ struct StyleState {
 // ui/*: popups, tooltips, control state, key capture
 struct UiState {
     std::unordered_map<ImGuiID, PopupState> popups;
-    std::unordered_map<ImGuiID, ControlState> control_states;   // ts::ui controls, by id
+    std::unordered_map<ImGuiID, UiControlState> control_states;   // ts::ui controls, by id
     ImGuiID current_popup = 0;
     bool in_render = false;          // Tessera's style and font are pushed (inside ts::shell::render())
     int right_consumed_frame = -1;   // a widget used this frame's right click (keybind mode menu)

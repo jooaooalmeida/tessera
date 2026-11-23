@@ -13,29 +13,11 @@ enum ItemType {
     IT_Color, IT_Key, IT_Input, IT_Segmented, IT_Curve, IT_List, IT_ComboText
 };
 
-// A cached folder listing. Rescanned when it comes back into view, when the app regains focus, or
-// after Tessera changes the folder itself (files_epoch), never on a timer: scanning a folder on the
-// UI thread can stall on slow or network drives and under antivirus scans.
-struct Rescan {
-    int epoch = -1, frame = -2;
-    bool due(int files_epoch) {
-        int f = ImGui::GetFrameCount();
-        bool d = epoch != files_epoch || frame < f - 1;
-        epoch = files_epoch;
-        frame = f;
-        return d;
-    }
-};
-
-// Runtime state of one control: the slider's inline editor and dragged knob, the colour picker's
-// hue (kept when saturation or value hit 0, per gradient stop) and edited stop. Items keep one each;
-// ts::ui controls keep theirs in the context, by id.
-struct ControlState {
-    float hsv[2][3] = {{0, 0, 0}, {0, 0, 0}};
-    int stop = 0;
-    bool editing = false;
-    char edit_buf[32] = {};
-    int handle = 0;
+// What a ts::ui control keeps between frames (in the context, by id): the slider's inline
+// editor and dragged knob, the colour picker's hue and edited stop.
+struct UiControlState {
+    detail::SliderState slider;
+    detail::ColorState color;
 };
 
 namespace detail {
@@ -59,7 +41,8 @@ struct Row {
     std::unique_ptr<component::Base> comp;   // IT_Component: what the row is
 
     // runtime
-    ControlState cs;            // slider editor, colour picker
+    detail::SliderState slider_state;   // sliders (until phase 3 moves them into components)
+    detail::ColorState color_state;     // colour rows and the attached swatch (phase 4: attachments)
     // where the label was drawn this frame (component::Base::draw_label), for the modified dot
     int label_frame = -1;
     ImVec2 label_at;

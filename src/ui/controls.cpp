@@ -523,7 +523,7 @@ static bool mini_slider(const char* id, const char* label, float* v, float mn, f
 }
 
 // Returns ColorEdit::Value when the colour changed, ColorEdit::Fx when its animation did.
-static int picker(ColorEdit& e, ControlState& cs) {
+static int picker(ColorEdit& e, detail::ColorState& cs) {
     Context& c = ctx();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float w = 216_dp;
@@ -679,7 +679,7 @@ static int picker(ColorEdit& e, ControlState& cs) {
 }
 
 // A swatch that opens the picker. id scopes the picker popup.
-int color_button_core(ColorEdit& e, ControlState& cs, const void* id, ImVec2 a, ImVec2 size) {
+int color_button_core(ColorEdit& e, detail::ColorState& cs, const void* id, ImVec2 a, ImVec2 size) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGui::SetCursorScreenPos(a);
     ImGui::PushID(id);
@@ -709,7 +709,7 @@ int color_button_core(ColorEdit& e, ControlState& cs, const void* id, ImVec2 a, 
 }
 
 // A colour setting's swatch: animated colours show live, edits go to the setting and its animation.
-void color_button(Row& it, Setting* s, ImVec2 a, ImVec2 size, bool alpha) {
+void color_button(Row& it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 size, bool alpha) {
     if (s == it.color) { it.swatch_min = a; it.swatch_max = a + size; }   // the right-click menu targets it
     ColorFx fx = color_fx(s);
     ColorEdit e;
@@ -720,7 +720,7 @@ void color_button(Row& it, Setting* s, ImVec2 a, ImVec2 size, bool alpha) {
     e.gradient = fx.mode == 3;
     e.show1 = e.gradient ? detail::live_color(s, 1.f) : e.show0;
     e.alpha = alpha;
-    int changed = color_button_core(e, it.cs, s, a, size);
+    int changed = color_button_core(e, cs, s, a, size);
     if (changed & ColorEdit::Fx) set_color_fx(s, fx);
     if (changed & ColorEdit::Value) fire_changed(s);
 }
@@ -819,7 +819,7 @@ static float slider_step(int kind, const char* fmt, float mn, float mx) {
 
 // Slider row: label and value on top (click the value to type one), track below. Range sliders
 // have two knobs. compact: no label row, just the track (the value shows as a tooltip).
-bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const char* fmt, ControlState& st, float w, bool compact) {
+bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const char* fmt, detail::SliderState& st, float w, bool compact) {
     Context& c = ctx();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -965,7 +965,7 @@ bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const
 static void draw_slider(Row& it, float w) {
     int kind = it.type == IT_SliderI ? SliderInt : it.type == IT_Range ? SliderRange : SliderFloat;
     float mn = kind == SliderInt ? (float)it.imin : it.fmin, mx = kind == SliderInt ? (float)it.imax : it.fmax;
-    if (slider_core(item_row(it), kind, it.s->ptr(), mn, mx, it.fmt.c_str(), it.cs, w, false)) fire_changed(it.s);
+    if (slider_core(item_row(it), kind, it.s->ptr(), mn, mx, it.fmt.c_str(), it.slider_state, w, false)) fire_changed(it.s);
 }
 
 static std::string multi_summary(const std::vector<std::string>& options, uint64_t m) {
@@ -1121,7 +1121,7 @@ static void draw_color_row(Row& it, float w) {
     bool hov = ImGui::IsItemHovered();
     tooltip_for(it, hov);
     label_text(dl, it, p, K_FIELD, hov ? 1.f : 0.f, w - 48_dp);
-    color_button(it, it.s, ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp), it.alpha);
+    color_button(it, it.s, it.color_state, ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp), it.alpha);
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, K_FIELD));
 }
@@ -1194,7 +1194,12 @@ static void draw_input(Row& it, float w) {
 void clamp_value(Setting* s, Value& v) {
     Row* it = s ? s->owner : nullptr;
     if (!it || it->s != s || v.kind != s->kind) return;   // companions (colour, key, binds) have no range
-    if (it->comp) { it->comp->clamp_erased(v.ptr()); return; }
+    if (it->comp) {   // values that aren't numbers fall back to the default, the rest to the component
+        if (v.kind == Kind::Float && !std::isfinite(v.f)) v.f = s->def.f;
+        if (v.kind == Kind::Vec2 && (!std::isfinite(v.v.x) || !std::isfinite(v.v.y))) v.v = s->def.v;
+        it->comp->clamp_erased(v.ptr());
+        return;
+    }
     auto opt_count = [&] { return (int)it->options.size(); };
     switch (it->type) {
     case IT_SliderF: {

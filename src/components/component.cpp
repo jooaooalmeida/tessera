@@ -4,6 +4,15 @@
 #include <algorithm>
 
 namespace ts {
+
+bool detail::Rescan::due(int files_epoch) {
+    int f = ImGui::GetFrameCount();
+    bool d = epoch != files_epoch || frame < f - 1;
+    epoch = files_epoch;
+    frame = f;
+    return d;
+}
+
 namespace component {
 
 float Base::height(float width) const {

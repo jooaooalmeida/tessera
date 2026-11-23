@@ -156,19 +156,13 @@ void row_menu(Row* it, std::string_view label, const char* icon, std::function<v
 Ref<bool> shell::Group::toggle(std::string_view id, std::string_view label, bool def) { return add<component::Toggle>(id, label, def); }
 Ref<bool> shell::Group::checkbox(std::string_view id, std::string_view label, bool def) { return add<component::Checkbox>(id, label, def); }
 Ref<float> shell::Group::slider(std::string_view id, std::string_view label, float mn, float mx, float def, const char* fmt) {
-    auto r = make_ref<float>(detail::state(this), IT_SliderF, id, label, def);
-    r.row()->fmin = mn; r.row()->fmax = mx; r.row()->fmt = fmt;
-    return r;
+    return add<component::Slider>(id, label, def, mn, mx, fmt);
 }
 Ref<int> shell::Group::slider(std::string_view id, std::string_view label, int mn, int mx, int def, const char* fmt) {
-    auto r = make_ref<int>(detail::state(this), IT_SliderI, id, label, def);
-    r.row()->imin = mn; r.row()->imax = mx; r.row()->fmt = fmt;
-    return r;
+    return add<component::IntSlider>(id, label, def, mn, mx, fmt);
 }
 Ref<ImVec2> shell::Group::range(std::string_view id, std::string_view label, float mn, float mx, float lo, float hi, const char* fmt) {
-    auto r = make_ref<ImVec2>(detail::state(this), IT_Range, id, label, ImVec2(lo, hi));
-    r.row()->fmin = mn; r.row()->fmax = mx; r.row()->fmt = fmt;
-    return r;
+    return add<component::Range>(id, label, ImVec2(lo, hi), mn, mx, fmt);
 }
 static void set_options(Row* it, std::vector<std::string> o) { it->options = o; it->options_src = std::move(o); }
 Ref<int> shell::Group::combo(std::string_view id, std::string_view label, std::vector<std::string> o, int def) {

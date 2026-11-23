@@ -42,7 +42,7 @@ struct Scope {
     Scope& operator=(const Scope&) = delete;
 };
 
-static ControlState& state(ImGuiID id) { return ctx().control_states[id]; }
+static UiControlState& state(ImGuiID id) { return ctx().control_states[id]; }
 
 // A labelled control spans the content region; a bare one has its natural width (or ImGui's item
 // width). SetNextItemWidth() wins over both.
@@ -108,17 +108,17 @@ bool checkbox(const char* label, bool* v) {
 }
 bool slider(const char* label, float* v, float min, float max, const char* fmt) {
     return control(label, [&](RowSpec& r, bool labelled) {
-        return slider_core(r, SliderFloat, v, min, max, fmt, state(ImGui::GetID("##st")), row_width(labelled, 0.f), !labelled);
+        return slider_core(r, SliderFloat, v, min, max, fmt, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
     });
 }
 bool slider(const char* label, int* v, int min, int max, const char* fmt) {
     return control(label, [&](RowSpec& r, bool labelled) {
-        return slider_core(r, SliderInt, v, (float)min, (float)max, fmt, state(ImGui::GetID("##st")), row_width(labelled, 0.f), !labelled);
+        return slider_core(r, SliderInt, v, (float)min, (float)max, fmt, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
     });
 }
 bool range(const char* label, ImVec2* lo_hi, float min, float max, const char* fmt) {
     return control(label, [&](RowSpec& r, bool labelled) {
-        return slider_core(r, SliderRange, lo_hi, min, max, fmt, state(ImGui::GetID("##st")), row_width(labelled, 0.f), !labelled);
+        return slider_core(r, SliderRange, lo_hi, min, max, fmt, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
     });
 }
 bool segmented(const char* label, int* sel, const std::vector<std::string>& options) {
@@ -150,7 +150,7 @@ bool color(const char* label, ImVec4* c, bool alpha) {
         e.v = c;
         e.c2_default = e.show0 = e.show1 = *c;
         e.alpha = alpha;
-        int changed = color_button_core(e, state(ImGui::GetID("##st")), "##color", ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp));
+        int changed = color_button_core(e, state(ImGui::GetID("##st")).color, "##color", ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp));
         ImGui::SetCursorScreenPos(p);
         ImGui::Dummy(ImVec2(w, 32_dp));
         return (changed & ColorEdit::Value) != 0;

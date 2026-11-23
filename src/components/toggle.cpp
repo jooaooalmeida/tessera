@@ -18,7 +18,7 @@ bool Toggle::draw(Ctx& c, bool& value) {
     if (it.color) {   // the swatch first: it takes its own clicks
         float sw_w = checkbox_ ? 0.f : 36_dp;
         float ax = p.x + w - sw_w - (sw_w > 0.f ? 10_dp : 0.f) - 24_dp;
-        color_button(it, it.color, ImVec2(ax, p.y + 6_dp), ImVec2(24_dp, 18_dp), it.color_alpha);
+        color_button(it, it.color, it.color_state, ImVec2(ax, p.y + 6_dp), ImVec2(24_dp, 18_dp), it.color_alpha);
         reserved = 30_dp;
         ImGui::SetCursorScreenPos(p);
     }
