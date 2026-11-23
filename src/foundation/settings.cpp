@@ -171,6 +171,8 @@ uint32_t path_key(std::string_view p) {
     return ((h >> 21) ^ h) & 0x1FFFFFu;
 }
 
+void Curve::normalize() { normalize_curve(*this); }
+
 void* Setting::ptr() { return external ? external : cur.ptr(); }
 
 Value get_value(Setting* s) {

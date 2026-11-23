@@ -37,9 +37,8 @@ template <class T> T& raw(const Var<T>& v) { return *static_cast<T*>(detail::val
 // Scale. Every layout length is written in 100%-scale units with the _dp suffix (30_dp), so the
 // whole interface follows the user's scale setting. Fonts are re-rasterised at the scaled size.
 // ---------------------------------------------------------------------------------------------
-extern float g_dp;
-inline float operator""_dp(long double v) { return (float)v * g_dp; }
-inline float operator""_dp(unsigned long long v) { return (float)v * g_dp; }
+using detail::g_dp;
+using namespace style::literals;   // 30_dp
 inline float dp(float v) { return v * g_dp; }
 
 } // namespace ts

@@ -6,6 +6,20 @@ namespace ts {
 // ---------------------------------------------------------------------------------------------
 // Items
 // ---------------------------------------------------------------------------------------------
+namespace detail {
+// The slider's inline editor and dragged knob.
+struct SliderState {
+    bool editing = false;
+    char edit_buf[32] = {};
+    int handle = 0;           // range sliders: the dragged end (0 low, 1 high)
+};
+// The colour picker's hue / saturation / value per gradient stop (hue kept at grey) and edited stop.
+struct ColorState {
+    float hsv[2][3] = {{0, 0, 0}, {0, 0, 0}};
+    int stop = 0;
+};
+} // namespace detail
+
 // What a ts::ui control keeps between frames (in the context, by id): the slider's inline
 // editor and dragged knob, the colour picker's hue and edited stop.
 struct UiControlState {

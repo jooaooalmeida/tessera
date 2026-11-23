@@ -50,14 +50,21 @@ endif()
 # sources by module; tools/amalgamate.py walks the same directories
 file(GLOB _ts_lib_sources CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/foundation/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/style/*.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/components/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/overlays/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/shell/*.cpp)
-add_library(tessera STATIC ${_ts_lib_sources})
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/overlays/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/shell/*.cpp)
+# Built-in components are written like user code (ground rule 2): they compile with the public
+# headers only, so reaching for an internal doesn't build.
+file(GLOB _ts_component_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/components/*.cpp)
+add_library(tessera_public_only OBJECT ${_ts_component_sources})
+target_include_directories(tessera_public_only PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(tessera_public_only PRIVATE imgui)
+add_library(tessera STATIC ${_ts_lib_sources} $<TARGET_OBJECTS:tessera_public_only>)
 target_include_directories(tessera
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/third_party ${IMGUI_DIR})
 target_link_libraries(tessera PUBLIC imgui)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(tessera PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_compile_options(tessera_public_only PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
 # --- Tests ------------------------------------------------------------------------------------

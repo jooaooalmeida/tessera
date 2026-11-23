@@ -86,6 +86,9 @@ struct UiState {
     std::unordered_map<ImGuiID, PopupState> popups;
     std::unordered_map<ImGuiID, UiControlState> control_states;   // ts::ui controls, by id
     ImGuiID current_popup = 0;
+    Row* next_row = nullptr;         // component::Base::next_control_is_row(): the next ts::ui control's label
+    float next_row_width = 0.f;      // and its width (pixels)
+    float row_width_now = 0.f;       // the width of the ts::ui control being drawn for a row (0: none)
     bool in_render = false;          // Tessera's style and font are pushed (inside ts::shell::render())
     int right_consumed_frame = -1;   // a widget used this frame's right click (keybind mode menu)
     // tooltips

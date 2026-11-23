@@ -1,17 +1,21 @@
 // component::Text: a muted paragraph that wraps to the row.
-#include "internal.h"
+#ifndef IMGUI_DEFINE_MATH_OPERATORS
+#define IMGUI_DEFINE_MATH_OPERATORS
+#endif
+#include "tessera/tessera.h"
 
 #include <cfloat>
 
 namespace ts {
 namespace component {
+using namespace style::literals;
 
 float Text::height(float width) const {
-    return font::get()->CalcTextSizeA(style::text_size(style::TextSize::Small), FLT_MAX, width, label()).y + style::dp(2.f);
+    return font::get()->CalcTextSizeA(style::text_size(style::TextSize::Small), FLT_MAX, width, label()).y + 2_dp;
 }
 
 void Text::draw(Ctx& c) {
-    add_text(c.dl, font::get(), style::text_size(style::TextSize::Small), c.row.min, style::col(style::colors().muted), label(), nullptr, c.row.w());
+    draw::text(c.row.min, label(), {.color = style::colors().muted, .size = style::TextSize::Small, .dl = c.dl}, c.row.w());
 }
 
 } // namespace component

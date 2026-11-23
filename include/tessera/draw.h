@@ -46,6 +46,13 @@ void gradient_rect(const Box& b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0
 void checker(const Box& b, float rounding, float cell = 5.f, ImDrawList* dl = nullptr);
 // The animated tick of checkboxes: t 0..1 draws it in. size and thickness in pixels / design pixels.
 void check_mark(ImVec2 top_left, float size, float t, ImVec4 color, float thickness = 2.f, ImDrawList* dl = nullptr);
+// An open line through n points; thickness in pixels.
+void polyline(const ImVec2* points, int n, ImVec4 color, float thickness, ImDrawList* dl = nullptr);
+// A rounded rectangle's outline; thickness in pixels, alpha multiplies the colour's.
+void stroke(const Box& b, ImVec4 color, float rounding, float thickness = 1.f, float alpha = 1.f, ImDrawList* dl = nullptr);
+// Scale everything drawn since vertex vtx0 (dl->VtxBuffer.Size before drawing it) about center,
+// e.g. a lifted card that comes forward.
+void scale_vertices(int vtx0, ImVec2 center, float scale, ImDrawList* dl = nullptr);
 // A circular arc from angle a0 to a1 (radians, 0 = right, clockwise on screen).
 void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl = nullptr);
 } // namespace draw

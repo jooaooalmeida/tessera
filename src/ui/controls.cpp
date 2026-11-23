@@ -709,8 +709,8 @@ int color_button_core(ColorEdit& e, detail::ColorState& cs, const void* id, ImVe
 }
 
 // A colour setting's swatch: animated colours show live, edits go to the setting and its animation.
-void color_button(Row& it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 size, bool alpha) {
-    if (s == it.color) { it.swatch_min = a; it.swatch_max = a + size; }   // the right-click menu targets it
+void color_button(Row* it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 size, bool alpha) {
+    if (it && s == it->color) { it->swatch_min = a; it->swatch_max = a + size; }   // the right-click menu targets it
     ColorFx fx = color_fx(s);
     ColorEdit e;
     e.v = (ImVec4*)s->ptr();
@@ -1071,7 +1071,7 @@ static int input_resize(ImGuiInputTextCallbackData* d) {
 }
 
 // Text field row: label on the left (if any), the field on the right; without a label the field spans the row.
-bool input_core(const RowSpec& r, std::string* sp, const char* hint, float w) {
+bool input_core(const RowSpec& r, std::string* sp, const char* hint, float w, bool on_enter) {
     Context& c = ctx();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1087,7 +1087,8 @@ bool input_core(const RowSpec& r, std::string* sp, const char* hint, float w) {
     ImGui::SetCursorScreenPos(ImVec2(fa.x + 1_dp, text_top_for(c.body, c.fs, fa.y + K_FIELD * 0.5f) - 7_dp));
     ImGui::SetNextItemWidth(fw - 2_dp);
     push_text_colors(T().text, T().faint);
-    bool changed = ImGui::InputTextWithHint("##in", hint ? hint : "", (char*)s.c_str(), s.capacity() + 1, ImGuiInputTextFlags_CallbackResize, input_resize, &s);
+    ImGuiInputTextFlags flags = ImGuiInputTextFlags_CallbackResize | (on_enter ? ImGuiInputTextFlags_EnterReturnsTrue : 0);
+    bool changed = ImGui::InputTextWithHint("##in", hint ? hint : "", (char*)s.c_str(), s.capacity() + 1, flags, input_resize, &s);
     ImGui::PopStyleColor(2);
     row_tip(r, ImGui::IsItemHovered());
     ImGui::SetCursorScreenPos(p);

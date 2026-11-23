@@ -106,7 +106,7 @@ bool small_button(const char* id, const char* icon, const char* label, ImVec2 si
 bool menu_row(const char* id, const char* icon, const char* label, const char* hint, bool enabled, float width);
 void label_text(ImDrawList* dl, Row& it, ImVec2 p, float h, float hover, float max_w = 1e9f);
 // a colour setting's swatch at a (opens its picker); the right-click menu targets it when it's the row's attached colour
-void color_button(Row& it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 size, bool alpha);
+void color_button(Row* it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 size, bool alpha);
 void field_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover, float active, float rounding = -1.f);
 float key_chip_ex(Keybind& kb, const void* id, ImVec2 right_top, float h, bool compact, bool* changed);
 // value binds
@@ -133,7 +133,7 @@ bool toggle_core(const RowSpec& r, bool* v, float w, bool checkbox, float reserv
 enum { SliderFloat = 0, SliderInt = 1, SliderRange = 2 };
 bool slider_core(const RowSpec& r, int kind, void* v, float mn, float mx, const char* fmt, detail::SliderState& st, float w, bool compact);
 bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<std::string>& options, float w, bool field_only, bool* opened = nullptr);
-bool input_core(const RowSpec& r, std::string* s, const char* hint, float w);
+bool input_core(const RowSpec& r, std::string* s, const char* hint, float w, bool on_enter = false);
 bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w);
 bool segmented_core(const RowSpec& r, int* v, const std::vector<std::string>& options, float w);
 float segmented_core_height(const RowSpec& r, const std::vector<std::string>& options, float w);

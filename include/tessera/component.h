@@ -12,17 +12,8 @@
 namespace ts {
 namespace detail { struct Row; struct RowAccess; struct StringsAccess; }
 namespace detail {
-// Per-row state of built-in components (see component::Slider, Color, List...). Private: the
-// fields may change at any time.
-struct SliderState {
-    bool editing = false;     // the inline value editor is open
-    char edit_buf[32] = {};   // its text
-    int handle = 0;           // range sliders: the dragged end (0 low, 1 high)
-};
-struct ColorState {
-    float hsv[2][3] = {{0, 0, 0}, {0, 0, 0}};   // hue / saturation / value per gradient stop (hue kept at grey)
-    int stop = 0;                                 // the stop being edited
-};
+// Per-row state of built-in components (component::List, FileCombo). Private: the fields may
+// change at any time.
 struct ListState {
     // a row: animates in, out and between places by entry text (repeated entries by occurrence)
     struct Entry { std::string key; int dup = 0; float y = 0.f, t = 0.f, lift = 0.f, order = 0.f; bool alive = true; };
@@ -37,7 +28,7 @@ struct ListState {
 // after Tessera changes the folder itself, never on a timer (scans can stall on slow drives).
 struct Rescan {
     int epoch = -1, frame = -2;  // files epoch and frame of the last check
-    bool due(int files_epoch);   // whether to rescan now (records this check)
+    bool due();                  // whether to rescan now (records this check)
 };
 } // namespace detail
 
@@ -117,6 +108,19 @@ protected:
     void draw_label(const Ctx& c, ImVec2 pos, float height, float hover, float max_width) const;
     // The row's tooltip, while `hovered` is true (call every frame).
     void tooltip(bool hovered) const;
+    // The row's tooltip and badge as shown (translated); "" without one.
+    const char* tooltip_text() const;
+    const char* badge_text() const;
+    // The next ts::ui control drawn is this row's control: it spans the row (c.row's width, exactly)
+    // and takes the row's label, tooltip and decorations (search highlight, info and binds icons,
+    // badge, the modified dot) instead of its label argument's, always drawing as labelled. Call it
+    // right before that control:
+    //   next_control_is_row(c); return ui::slider(label(), &v, 0.f, 10.f);
+    void next_control_is_row(const Ctx& c) const;
+    // Draw the row's attachments (the colour swatch of Ref::color()) so they end at x = right
+    // (screen pixels), 6 design px below the row's top. Returns the width they take with the gap
+    // after them (pixels; 0 without attachments): leave it free, e.g. ui::toggle's reserve.
+    float draw_attachments(const Ctx& c, float right) const;
     // The row this component draws (opaque).
     detail::Row* row() const { return row_; }
 
@@ -143,6 +147,12 @@ public:
     virtual std::string format(const T& value) const { (void)value; return {}; }
 
     bool has_value() const final { return true; }                                                         // Base: a value row
+
+protected:
+    // The row's setting: Var::set() on it fires on_change and counts as an edit (undo, configs).
+    Var<T> setting() const { return Var<T>(detail::row_setting(row())); }
+
+public:
     bool draw_erased(Ctx& c, void* value) final { return draw(c, *static_cast<T*>(value)); }              // Base: calls draw()
     void clamp_erased(void* value) const final { clamp(*static_cast<T*>(value)); }                        // Base: calls clamp()
     bool bindable_erased() const final { return bindable(); }                                             // Base: calls bindable()
@@ -200,7 +210,6 @@ public:
 private:
     float min_, max_;                // the range
     std::string fmt_;                // printf format
-    detail::SliderState state_;      // inline value editor
 };
 
 // The same for whole numbers (Group::slider with ints).
@@ -217,7 +226,6 @@ public:
 private:
     int min_, max_;                  // the range
     std::string fmt_;                // printf format
-    detail::SliderState state_;      // inline value editor
 };
 
 // A two-handle slider (Group::range); the value is (low, high).
@@ -235,7 +243,6 @@ public:
 private:
     float min_, max_;                // the range
     std::string fmt_;                // printf format of each end
-    detail::SliderState state_;      // which handle is dragged
 };
 
 // A field that opens a list of options (Group::combo); the value is the option's index.
@@ -342,7 +349,6 @@ public:
 
 private:
     bool alpha_;                     // opacity is editable
-    detail::ColorState state_;       // the picker's hue and edited stop
 };
 
 // A key chip (Group::keybind): click to capture, right-click for hold / toggle / always.

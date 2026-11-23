@@ -1,10 +1,16 @@
 // component::Input: a text field.
-#include "internal.h"
+#ifndef IMGUI_DEFINE_MATH_OPERATORS
+#define IMGUI_DEFINE_MATH_OPERATORS
+#endif
+#include "tessera/tessera.h"
 
 namespace ts {
 namespace component {
 
-bool Input::draw(Ctx& c, std::string& value) { return input_core(item_row(*row()), &value, hint_.c_str(), c.row.w()); }
+bool Input::draw(Ctx& c, std::string& value) {
+    next_control_is_row(c);
+    return ui::input(label(), &value, hint_.c_str());
+}
 
 } // namespace component
 } // namespace ts

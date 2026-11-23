@@ -4,13 +4,16 @@
 
 namespace ts {
 
+namespace detail { extern float g_dp; }   // logical pixels per design pixel (style::dp)
+
 // Theme colours and metrics.
 namespace style {
+// The theme's colours.
 struct Colors {
     ImVec4 bg, sidebar, surface, raised, hover, border;   // neutrals, darkest to lightest (border is translucent)
     ImVec4 text, muted, faint;                            // text levels
     ImVec4 accent, accent_text, on_accent;                // accent, accent readable as text, ink drawn on the accent
-    ImVec4 shadow, danger, warning, success, info;
+    ImVec4 shadow, danger, warning, success, info;        // shadows, and status colours (destructive, caution, done, neutral)
 };
 // The current theme: light / dark, the user's palette, accent and High contrast. Animated while it
 // transitions, so read it every frame instead of keeping a copy.
@@ -33,6 +36,14 @@ void pop_fade();
 
 // Design pixels (100% scale) to logical pixels: follows the user's Interface scale.
 float dp(float v);
+// The same as a literal: 30_dp == dp(30). Bring it in with `using namespace ts::style::literals;`.
+namespace literals {
+inline float operator""_dp(long double v) { return (float)v * detail::g_dp; }
+inline float operator""_dp(unsigned long long v) { return (float)v * detail::g_dp; }
+} // namespace literals
+// Colour arithmetic for blending theme colours (hover / active states, fades of your own).
+inline ImVec4 mix(const ImVec4& a, const ImVec4& b, float t) { return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t); }
+inline ImVec4 with_alpha(ImVec4 c, float a) { c.w = a; return c; }   // c with alpha a
 enum class TextSize { Body, Control, Small, Hint, Tiny, Title };   // labels, button / field text, paragraphs, hints, chips, headline numbers
 float text_size(TextSize s = TextSize::Body);                       // in pixels
 enum class Weight { Regular, Bold };                                // see font::get()

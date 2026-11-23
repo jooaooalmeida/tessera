@@ -48,6 +48,7 @@ static UiControlState& state(ImGuiID id) { return ctx().control_states[id]; }
 // width). SetNextItemWidth() wins over both.
 static float row_width(bool labelled, float natural) {
     ImGuiContext& g = *GImGui;
+    if (ctx().row_width_now > 0.f) return ctx().row_width_now;   // a component's row: its exact width
     if (g.NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) return std::max(1.f, ImGui::CalcItemWidth());
     if (labelled) return std::max(1.f, ImGui::GetContentRegionAvail().x);
     return natural > 0.f ? natural : std::max(1.f, ImGui::CalcItemWidth());
@@ -59,9 +60,20 @@ template <class F> static bool control(const char* label, F&& body) {
     std::string shown = shown_label(label);
     RowSpec r;
     r.label = shown.c_str();
+    bool labelled = !shown.empty();
+    Context& c = ctx();
+    float prev_width = c.row_width_now;
+    c.row_width_now = 0.f;   // nested controls (a popover's) size themselves
+    if (c.next_row) {   // the control of a component's row: the row's label, tooltip, decorations and width
+        r = item_row(*c.next_row);
+        labelled = true;
+        c.row_width_now = c.next_row_width;
+        c.next_row = nullptr;
+    }
     ImGui::PushID(label);
     ImGui::BeginGroup();
-    bool changed = body(r, !shown.empty());
+    bool changed = body(r, labelled);
+    c.row_width_now = prev_width;
     ImGui::EndGroup();
     ImGui::PopID();
     return changed;
@@ -70,11 +82,13 @@ template <class F> static bool control(const char* label, F&& body) {
 bool button(const char* label, const ButtonOpts& o) {
     Scope scope;
     Context& c = ctx();
+    float row_w = c.next_row ? c.next_row_width : 0.f;   // a component's row button spans the row
+    c.next_row = nullptr;
     std::string shown = shown_label(label);
     bool has_icon = o.icon && *o.icon, has_text = !shown.empty();
     float h = o.size.y > 0.f ? dp(o.size.y) : 32_dp;
     float natural = has_text ? (has_icon ? 16_dp + 7_dp : 0.f) + text_w(c.body, c.fs - 0.5_dp, shown.c_str()) + 28_dp : h;
-    float w = o.size.x > 0.f ? dp(o.size.x) : o.size.x < 0.f ? ImGui::GetContentRegionAvail().x : std::ceil(natural);
+    float w = o.size.x > 0.f ? dp(o.size.x) : o.size.x < 0.f ? (row_w > 0.f ? row_w : ImGui::GetContentRegionAvail().x) : std::ceil(natural);
     return small_button(label, o.icon, shown.c_str(), ImVec2(std::max(1.f, w), h), o.primary, o.danger);
 }
 
@@ -100,11 +114,11 @@ bool icon_button(const char* id, const char* icon, const IconButtonOpts& o) {
     return clicked;
 }
 
-bool toggle(const char* label, bool* v) {
-    return control(label, [&](RowSpec& r, bool labelled) { return toggle_core(r, v, row_width(labelled, 36_dp), false); });
+bool toggle(const char* label, bool* v, float reserve) {
+    return control(label, [&](RowSpec& r, bool labelled) { return toggle_core(r, v, row_width(labelled, 36_dp), false, reserve); });
 }
-bool checkbox(const char* label, bool* v) {
-    return control(label, [&](RowSpec& r, bool labelled) { return toggle_core(r, v, row_width(labelled, 18_dp), true); });
+bool checkbox(const char* label, bool* v, float reserve) {
+    return control(label, [&](RowSpec& r, bool labelled) { return toggle_core(r, v, row_width(labelled, 18_dp), true, reserve); });
 }
 bool slider(const char* label, float* v, float min, float max, const char* fmt) {
     return control(label, [&](RowSpec& r, bool labelled) {
@@ -134,8 +148,8 @@ bool combo(const char* label, int* sel, const std::vector<std::string>& options)
 bool multi(const char* label, uint64_t* mask, const std::vector<std::string>& options) {
     return control(label, [&](RowSpec& r, bool labelled) { return combo_core(r, nullptr, mask, options, row_width(labelled, 0.f), !labelled); });
 }
-bool input(const char* label, std::string* text, const char* hint) {
-    return control(label, [&](RowSpec& r, bool labelled) { return input_core(r, text, hint, row_width(labelled, 0.f)); });
+bool input(const char* label, std::string* text, const char* hint, bool on_enter) {
+    return control(label, [&](RowSpec& r, bool labelled) { return input_core(r, text, hint, row_width(labelled, 0.f), on_enter); });
 }
 bool color(const char* label, ImVec4* c, bool alpha) {
     return control(label, [&](RowSpec& r, bool labelled) {
@@ -154,6 +168,37 @@ bool color(const char* label, ImVec4* c, bool alpha) {
         ImGui::SetCursorScreenPos(p);
         ImGui::Dummy(ImVec2(w, 32_dp));
         return (changed & ColorEdit::Value) != 0;
+    });
+}
+bool color(const char* label, Var<ImVec4> v, bool alpha) {
+    Setting* s = v.setting();
+    IM_ASSERT(s && "invalid ts::Var");
+    return control(label, [&](RowSpec& r, bool labelled) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float w = row_width(labelled, 38_dp);
+        if (labelled) {
+            ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - 48_dp), 32_dp));
+            bool hov = ImGui::IsItemHovered();
+            if (r.tooltip && *r.tooltip) tip(hov, r.key, r.tooltip);
+            row_label(dl, r, p, 32_dp, hov ? 1.f : 0.f, w - 48_dp);
+        }
+        Value before = s->stored();
+        color_button(s->owner, s, state(ImGui::GetID("##st")).color, ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp), alpha);   // fires the change
+        ImGui::SetCursorScreenPos(p);
+        ImGui::Dummy(ImVec2(w, 32_dp));
+        return !stored_equals(s, before);
+    });
+}
+bool keybind(const char* label, Var<Keybind> k) {
+    Setting* s = k.setting();
+    IM_ASSERT(s && "invalid ts::Var");
+    return control(label, [&](RowSpec& r, bool labelled) {
+        // the capture is keyed by the setting, so Var::active() can tell it's capturing
+        if (!key_row_core(r, (Keybind*)s->ptr(), s, row_width(labelled, 110_dp))) return false;
+        s->latch = false;   // a new key starts untoggled
+        fire_changed(s);
+        return true;
     });
 }
 bool keybind(const char* label, Keybind* k) {

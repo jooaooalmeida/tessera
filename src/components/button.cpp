@@ -1,5 +1,8 @@
 // component::Button: a full-width button.
-#include "internal.h"
+#ifndef IMGUI_DEFINE_MATH_OPERATORS
+#define IMGUI_DEFINE_MATH_OPERATORS
+#endif
+#include "tessera/tessera.h"
 
 namespace ts {
 namespace component {
@@ -10,7 +13,9 @@ float Button::height(float width) const {
 }
 
 void Button::draw(Ctx& c) {
-    if (small_button("##b", icon_.c_str(), label(), c.row.size(), primary_) && on_click_) on_click_();
+    std::string id = std::string(label()) + "##b";
+    next_control_is_row(c);   // spans the row
+    if (ui::button(id.c_str(), {.icon = icon_.c_str(), .primary = primary_, .size = ImVec2(-1.f, 34.f)}) && on_click_) on_click_();
     tooltip(ImGui::IsItemHovered());
 }
 

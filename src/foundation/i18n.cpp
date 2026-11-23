@@ -320,6 +320,8 @@ void component::Strings::list(const char* suffix, const std::vector<std::string>
     if (list_) list_(key_ + "." + suffix, source, shown);
 }
 
+const char* i18n::builtin(const char* key) { return ui_text(key); }
+
 void apply_language() {
     Context& c = ctx();
     // overlay graphs: title by the same key as their toggle in Settings > Overlays

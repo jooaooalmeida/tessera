@@ -27,8 +27,10 @@ struct IconButtonOpts {
     const char* tooltip = nullptr;
 };
 bool icon_button(const char* id, const char* icon, const IconButtonOpts& o = {});
-bool toggle(const char* label, bool* v);
-bool checkbox(const char* label, bool* v);
+// reserve: pixels kept free before the switch (or at the right end of a checkbox row) for
+// something drawn there, like a colour swatch; the row's click area stops short of it.
+bool toggle(const char* label, bool* v, float reserve = 0.f);
+bool checkbox(const char* label, bool* v, float reserve = 0.f);
 // Without a visible label a slider is just the track and shows its value as a tooltip.
 bool slider(const char* label, float* v, float min, float max, const char* fmt = "%.1f");
 bool slider(const char* label, int* v, int min, int max, const char* fmt = "%d");
@@ -37,9 +39,15 @@ bool segmented(const char* label, int* sel, std::initializer_list<const char*> o
 bool segmented(const char* label, int* sel, const std::vector<std::string>& options);
 bool combo(const char* label, int* sel, const std::vector<std::string>& options);
 bool multi(const char* label, uint64_t* mask, const std::vector<std::string>& options);
-bool input(const char* label, std::string* text, const char* hint = nullptr);
+// on_enter: return true only when Enter is pressed in it (an "add" field), not on every edit.
+bool input(const char* label, std::string* text, const char* hint = nullptr, bool on_enter = false);
 bool color(const char* label, ImVec4* c, bool alpha = true);
 bool keybind(const char* label, Keybind* k);    // click to capture, right-click for hold / toggle / always
+// The same on a setting: the colour picker also edits the colour's animation (rainbow, pulse,
+// gradient), and the key chip is the setting's own (Var::active() knows it's capturing). They
+// change the setting as Var::set() does (on_change, undo, configs) and return true when they did.
+bool color(const char* label, Var<ImVec4> v, bool alpha = true);
+bool keybind(const char* label, Var<Keybind> k);
 void badge(const char* text);                   // a small accent pill ("NEW") at the cursor
 
 // Tessera's tooltip (short delay, fade, wraps) for the last item, like ImGui::SetItemTooltip.

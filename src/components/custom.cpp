@@ -1,5 +1,8 @@
 // component::Custom: raw ImGui inside the card, as tall as it drew last frame.
-#include "internal.h"
+#ifndef IMGUI_DEFINE_MATH_OPERATORS
+#define IMGUI_DEFINE_MATH_OPERATORS
+#endif
+#include "tessera/tessera.h"
 
 #include <algorithm>
 

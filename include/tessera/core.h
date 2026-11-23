@@ -50,6 +50,8 @@ struct Curve {
     // Points along a CSS-style cubic bezier (x1, y1, x2, y2), e.g. ease = (0.25, 0.1, 0.25, 1).
     static Curve from_bezier(ImVec4 cubic, int inner_points = 3);
     float eval(float x) const;
+    // Make it valid: sorted, inside the unit square, ends at x = 0 and 1, points at least 0.01 apart, at most kMaxPoints.
+    void normalize();
     bool operator==(const Curve& o) const {
         if (points.size() != o.points.size()) return false;
         for (size_t i = 0; i < points.size(); i++) if (points[i].x != o.points[i].x || points[i].y != o.points[i].y) return false;

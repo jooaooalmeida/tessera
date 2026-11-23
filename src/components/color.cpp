@@ -1,5 +1,8 @@
 // component::Color: a swatch that opens the colour picker (with animation modes).
-#include "internal.h"
+#ifndef IMGUI_DEFINE_MATH_OPERATORS
+#define IMGUI_DEFINE_MATH_OPERATORS
+#endif
+#include "tessera/tessera.h"
 
 #include <algorithm>
 
@@ -7,15 +10,9 @@ namespace ts {
 namespace component {
 
 bool Color::draw(Ctx& c, ImVec4& value) {
-    (void)value;   // edited through the setting: the picker also edits its animation companion
-    Row& it = *row();
-    ImVec2 p = c.row.min;
-    float w = c.row.w(), h = style::metrics().field;
-    ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - 38_dp - 10_dp), h));
-    bool hov = ImGui::IsItemHovered();
-    tooltip(hov);
-    draw_label(c, p, h, hov ? 1.f : 0.f, w - 48_dp);
-    color_button(it, it.s, state_, ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp), alpha_);   // fires its own changes
+    (void)value;   // edited through the setting: the picker also edits its animation
+    next_control_is_row(c);
+    ui::color(label(), setting(), alpha_);   // changes the setting itself
     return false;
 }
 

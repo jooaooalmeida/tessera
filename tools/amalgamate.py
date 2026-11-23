@@ -60,6 +60,8 @@ parts = []
 for name in files:
     text = read(os.path.join(src, name))
     text = text.replace('#include "internal.h"\n', "")
+    # components include only the public header (already above)
+    text = text.replace('#ifndef IMGUI_DEFINE_MATH_OPERATORS\n#define IMGUI_DEFINE_MATH_OPERATORS\n#endif\n#include "tessera/tessera.h"\n', "")
     text = inline_fonts(text)
     parts.append(f"// ---- {name} " + "-" * (90 - len(name)) + "\n" + text)
 

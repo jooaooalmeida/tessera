@@ -79,7 +79,7 @@ static int file_list(const char* id, std::vector<config::Info>& list, int& selec
 
 static void config_list_ui(float w) {
     Context& c = ctx();
-    if (c.config_rescan.due(c.files_epoch)) c.config_list = config::list();
+    if (c.config_rescan.due()) c.config_list = config::list();
     int dbl = file_list("##cfgs", c.config_list, c.config_selected, c.config_name, c.config_dirty, w, 6, ui_text("ui.no_configs"), TS_ICON_FILE);
     if (dbl >= 0) config::load(c.config_list[dbl].name);
 }
@@ -282,7 +282,7 @@ static void accent_presets_ui(float w) {
 
 static void theme_files_ui(float w) {
     Context& c = ctx();
-    if (c.theme_rescan.due(c.files_epoch)) c.theme_list = theme::list();
+    if (c.theme_rescan.due()) c.theme_list = theme::list();
     int dbl = file_list("##themes", c.theme_list, c.theme_selected, std::string(), false, w, 4, ui_text("ui.no_themes"), TS_ICON_PALETTE);
     if (dbl >= 0) theme::load(c.theme_list[dbl].name);
     ImGui::Dummy(ImVec2(1, 2_dp));

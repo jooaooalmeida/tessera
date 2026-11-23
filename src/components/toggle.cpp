@@ -1,8 +1,12 @@
 // component::Toggle and Checkbox: a switch (or box) row; clicking anywhere on the row flips it.
-#include "internal.h"
+#ifndef IMGUI_DEFINE_MATH_OPERATORS
+#define IMGUI_DEFINE_MATH_OPERATORS
+#endif
+#include "tessera/tessera.h"
 
 namespace ts {
 namespace component {
+using namespace style::literals;
 
 float Toggle::height(float width) const {
     (void)width;
@@ -10,19 +14,13 @@ float Toggle::height(float width) const {
 }
 
 bool Toggle::draw(Ctx& c, bool& value) {
-    // The attached colour swatch is still the row's (phase 4 makes it a general attachment).
-    Row& it = *row();
     ImVec2 p = c.row.min;
     float w = c.row.w();
-    float reserved = 0.f;
-    if (it.color) {   // the swatch first: it takes its own clicks
-        float sw_w = checkbox_ ? 0.f : 36_dp;
-        float ax = p.x + w - sw_w - (sw_w > 0.f ? 10_dp : 0.f) - 24_dp;
-        color_button(it, it.color, it.color_state, ImVec2(ax, p.y + 6_dp), ImVec2(24_dp, 18_dp), it.color_alpha);
-        reserved = 30_dp;
-        ImGui::SetCursorScreenPos(p);
-    }
-    return toggle_core(item_row(it), &value, w, checkbox_, reserved);
+    float sw_w = checkbox_ ? 0.f : 36_dp;
+    float reserve = draw_attachments(c, p.x + w - sw_w - (sw_w > 0.f ? 10_dp : 0.f));   // the swatch sits before the switch
+    ImGui::SetCursorScreenPos(p);
+    next_control_is_row(c);
+    return checkbox_ ? ui::checkbox(label(), &value, reserve) : ui::toggle(label(), &value, reserve);
 }
 
 } // namespace component

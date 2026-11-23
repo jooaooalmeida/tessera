@@ -57,6 +57,7 @@ float anim(ImGuiID id, float target, float speed) { return ts::anim(id, target, 
 float anim(const void* key, float target, float speed) { return ts::anim(ImHashData(&key, sizeof key, 0x70A4u), target, speed); }
 float anim(const char* str_id, float target, float speed) { return ts::anim(str_id, target, speed); }
 float factor(float speed) { return anim_k(speed); }
+float ease_toward(float& v, float target, float k, float eps) { return ts::ease_toward(v, target, k, eps); }
 float ease_out(float t) { return ts::ease_out(t); }
 float distance(float px) { return motion_px(px); }
 bool reduced() { return reduced_motion(); }
@@ -96,6 +97,9 @@ void icon_in(const Box& b, const char* icon, const IconOpts& o) { icon_at(b.cent
 
 void card(const Box& b, float alpha, float rounding, ImDrawList* dl) { draw_card(dl_or(dl), b.min, b.max, alpha, rounding < 0.f ? 10_dp : rounding); }
 void shadow(const Box& b, float rounding, float alpha, float spread, ImDrawList* dl) { draw_shadow(dl_or(dl), b.min, b.max, rounding, alpha, spread); }
+void polyline(const ImVec2* points, int n, ImVec4 color, float thickness, ImDrawList* dl) { ts::polyline(dl_or(dl), points, n, col(color), thickness); }
+void stroke(const Box& b, ImVec4 color, float rounding, float thickness, float alpha, ImDrawList* dl) { stroke_rect(dl_or(dl), b.min, b.max, col(color, alpha), rounding, thickness); }
+void scale_vertices(int vtx0, ImVec2 center, float scale, ImDrawList* dl) { scale_verts(dl_or(dl), vtx0, center, scale, false); }
 void field(const Box& b, float hover, float active, float rounding, ImDrawList* dl) { field_frame(dl_or(dl), b.min, b.max, hover, active, rounding); }
 float badge(ImVec2 lc, const char* text, float alpha, ImDrawList* dl) { return draw_badge(dl_or(dl), lc, text, alpha); }
 void gradient_rect(const Box& b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1, ImDrawList* dl) {

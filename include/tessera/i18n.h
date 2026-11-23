@@ -29,5 +29,8 @@ bool export_template(const char* path); // every key with its English text
 // Your own strings: the translation of key, or fallback. Keys used here are listed by
 // export_template() under "App strings".
 const char* tr(const char* key, const char* fallback);
+// Tessera's own interface text by key ("ui.none", "ui.list_empty"), in the current language. For
+// components that show the same words as the built-ins.
+const char* builtin(const char* key);
 } // namespace i18n
 } // namespace ts

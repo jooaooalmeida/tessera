@@ -23,7 +23,8 @@ check() {   # file, then compiler flags
     if [ -n "$hits" ]; then echo "$hits"; found=1; fi
 }
 for f in tests/*.cpp; do check "$f" -I single_include -I include -I src -I third_party/imgui; done
-for f in $(find src -name '*.cpp'); do check "$f" -I include -I src -I third_party/imgui; done
+for f in $(find src -name '*.cpp' ! -path 'src/components/*'); do check "$f" -I include -I src -I third_party/imgui; done
+for f in src/components/*.cpp; do check "$f" -I include -I third_party/imgui; done   # public headers only
 check examples/demo.cpp -I include -I third_party/imgui -I examples
 [ $found = 0 ] && echo clean
 exit $found
