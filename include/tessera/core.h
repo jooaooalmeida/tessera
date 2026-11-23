@@ -14,7 +14,7 @@
 #include <type_traits>
 #include <vector>
 
-#define TESSERA_VERSION "0.2.0"   // becomes 0.3.0 when refactor/components merges
+#define TESSERA_VERSION "0.3.0"
 // Bumped when the public API's shape changes (tools/render_diff builds against several levels).
 #define TESSERA_API_LEVEL 3
 

@@ -127,8 +127,7 @@ Last updated: 2026-11-23, phase 7 done except the merge.
   declaration. The screenshots in `docs/screenshots/` predate the refactor (the menu looks the same).
 - **Demo:** the Toolkit tab has a `Stars` component class and the player bar is a `PlayerBar`
   overlay class, listed in Settings > Overlays with a "Show playback time" option.
-- `TESSERA_VERSION` stays "0.2.0" until the merge, because the sidebar draws it and render-diff would
-  flag every page. `TESSERA_API_LEVEL` is 3.
+- `TESSERA_VERSION` is "0.3.0" (bumped for the merge into `main`). `TESSERA_API_LEVEL` is 3.
 
 ## Next step
 
