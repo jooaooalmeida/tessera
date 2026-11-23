@@ -13,14 +13,14 @@ float Toggle::height(float width) const {
     return style::metrics().row;
 }
 
-bool Toggle::draw(Ctx& c, bool& value) {
-    ImVec2 p = c.row.min;
-    float w = c.row.w();
+Box Toggle::attachment_line(const Ctx& c) const {
     float sw_w = checkbox_ ? 0.f : 36_dp;
-    float reserve = draw_attachments(c, p.x + w - sw_w - (sw_w > 0.f ? 10_dp : 0.f));   // the swatch sits before the switch
-    ImGui::SetCursorScreenPos(p);
-    next_control_is_row(c);
-    return checkbox_ ? ui::checkbox(label(), &value, reserve) : ui::toggle(label(), &value, reserve);
+    return Box(c.row.min, ImVec2(c.row.max.x - sw_w - (sw_w > 0.f ? 10_dp : 0.f), c.row.min.y + style::metrics().row));
+}
+
+bool Toggle::draw(Ctx& c, bool& value) {
+    next_control_is_row(c);   // keeps its click area and label clear of the attachments
+    return checkbox_ ? ui::checkbox(label(), &value) : ui::toggle(label(), &value);
 }
 
 } // namespace component

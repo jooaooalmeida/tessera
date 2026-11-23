@@ -461,6 +461,26 @@ int main() {
     }
 
     // a host built only from the public UI toolkit (tests/toolkit_host.cpp sees just the public header)
+    {   // an attachment on a slider: the swatch sits on the label line and the right-click menu acts on it
+        auto gain = ts::shell::tab("Attach").group("Mixer").slider("gain", "Gain", 0.f, 10.f, 5.f).color(ImVec4(1, 0, 0, 1));
+        ts::shell::set_open(true);
+        CHECK(ts::shell::select("Attach"));
+        io.AddMousePosEvent(-100.f, -100.f);
+        frame(60);
+        ts::Row* row = gain.row();
+        CHECK(row->swatch_max.x > row->swatch_min.x && row->swatch_max.y - row->swatch_min.y > 1.f);
+        gain.set(7.f);
+        gain.color_var().set(ImVec4(0, 0, 1, 1));
+        frame(5);
+        ImVec2 at((row->swatch_min.x + row->swatch_max.x) * 0.5f, (row->swatch_min.y + row->swatch_max.y) * 0.5f);
+        click(at, 1);
+        frame(30);
+        click(ImVec2(at.x + 30.f, at.y + ts::style::dp(2) + ts::style::dp(6) + ts::style::dp(15)));   // Reset to default
+        frame(30);
+        CHECK(gain.color_var().value().x == 1.f && gain.color_var().value().z == 0.f);   // the colour went back
+        CHECK(gain.value() == 7.f);                                                        // the slider didn't
+    }
+
     toolkit_host(o);
     // a user component gets undo, configs, clamping, value binds, the right-click menu and search
     component_test(o);

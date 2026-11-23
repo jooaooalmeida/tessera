@@ -168,17 +168,13 @@ public:
     Ref& menu_item(std::string_view label, const char* icon, std::function<void()> fn) { detail::row_menu(row_, label, icon, std::move(fn)); return *this; }
     Ref& menu_item(std::string_view label, std::function<void()> fn) { return menu_item(label, nullptr, std::move(fn)); }
 
-    // --- toggles / checkboxes only ---
-    // Attach a colour swatch to the row (stored as "<path>.color").
-    Ref& color(ImVec4 def = ImVec4(0.063f, 0.725f, 0.506f, 1.f), bool alpha = true) {
-        static_assert(std::is_same<T, bool>::value, "color() attaches to toggles");
-        detail::row_color(row_, def, alpha); return *this;
-    }
-    // Attach a keybind to the row (stored as "<path>.key"). active() then also checks the key.
-    Ref& keybind(ImGuiKeyChord key = ImGuiKey_None, BindMode mode = BindMode::Hold) {
-        static_assert(std::is_same<T, bool>::value, "keybind() attaches to toggles");
-        detail::row_keybind(row_, Keybind(key, mode)); return *this;
-    }
+    // --- attachments: settings that belong to the row, saved and reset with it ---
+    // Attach a colour swatch to the row (stored as "<path>.color"). It sits where the row's
+    // component puts attachments (before a switch, at the end of a label) and follows active().
+    Ref& color(ImVec4 def = ImVec4(0.063f, 0.725f, 0.506f, 1.f), bool alpha = true) { detail::row_color(row_, def, alpha); return *this; }
+    // Attach a keybind to the row (stored as "<path>.key"). active() then also checks the key; it's
+    // edited from the row's right-click menu (Key binds) and listed in the keybind list overlay.
+    Ref& keybind(ImGuiKeyChord key = ImGuiKey_None, BindMode mode = BindMode::Hold) { detail::row_keybind(row_, Keybind(key, mode)); return *this; }
     Var<ImVec4> color_var() const { return Var<ImVec4>(detail::row_color_setting(row_)); }
     Var<Keybind> keybind_var() const { return Var<Keybind>(detail::row_keybind_setting(row_)); }
 

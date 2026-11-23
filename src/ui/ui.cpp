@@ -66,6 +66,7 @@ template <class F> static bool control(const char* label, F&& body) {
     c.row_width_now = 0.f;   // nested controls (a popover's) size themselves
     if (c.next_row) {   // the control of a component's row: the row's label, tooltip, decorations and width
         r = item_row(*c.next_row);
+        r.label_reserve = c.next_row_reserve;
         labelled = true;
         c.row_width_now = c.next_row_width;
         c.next_row = nullptr;

@@ -9,6 +9,7 @@
 
 namespace ts {
 namespace component {
+using namespace style::literals;
 
 static std::string slider_text(const std::string& fmt, double v, bool is_int) {
     char b[64];
@@ -17,7 +18,14 @@ static std::string slider_text(const std::string& fmt, double v, bool is_int) {
     return b;
 }
 
+// The label line of a slider row, left of its value (as ui::slider lays it out).
+static Box slider_label_line(const Box& row, const std::string& value) {
+    float vw = draw::text_size(value.c_str(), {.size = style::TextSize::Control}).x;
+    return Box(row.min, ImVec2(row.max.x - vw - 16_dp, row.min.y + 20_dp));
+}
+
 float Slider::height(float width) const { (void)width; return style::metrics().slider; }
+Box Slider::attachment_line(const Ctx& c) const { return slider_label_line(c.row, format(setting().value())); }
 bool Slider::draw(Ctx& c, float& value) {
     next_control_is_row(c);
     return ui::slider(label(), &value, min_, max_, fmt_.c_str());
@@ -26,6 +34,7 @@ void Slider::clamp(float& value) const { value = std::clamp(value, std::min(min_
 std::string Slider::format(const float& value) const { return slider_text(fmt_, value, false); }
 
 float IntSlider::height(float width) const { (void)width; return style::metrics().slider; }
+Box IntSlider::attachment_line(const Ctx& c) const { return slider_label_line(c.row, format(setting().value())); }
 bool IntSlider::draw(Ctx& c, int& value) {
     next_control_is_row(c);
     return ui::slider(label(), &value, min_, max_, fmt_.c_str());
@@ -34,6 +43,7 @@ void IntSlider::clamp(int& value) const { value = std::max(std::min(min_, max_),
 std::string IntSlider::format(const int& value) const { return slider_text(fmt_, value, true); }
 
 float Range::height(float width) const { (void)width; return style::metrics().slider; }
+Box Range::attachment_line(const Ctx& c) const { return slider_label_line(c.row, format(setting().value())); }
 bool Range::draw(Ctx& c, ImVec2& value) {
     next_control_is_row(c);
     return ui::range(label(), &value, min_, max_, fmt_.c_str());

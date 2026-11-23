@@ -126,6 +126,7 @@ struct RowSpec {
     const void* key = nullptr;   // tooltip key
     Row* item = nullptr;        // built-in items: badge, binds icon, search highlight
     bool lit = false;            // a value bind is holding the value
+    float label_reserve = 0.f;   // pixels kept free at the end of the label's room (the row's attachments)
 };
 void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover, float max_w);
 RowSpec item_row(Row& it);   // a group row's label, tooltip and decorations

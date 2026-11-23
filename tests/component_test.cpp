@@ -141,6 +141,32 @@ void component_test(const ts::shell::Options& base) {
     CHECK(rating.value() == 3);
     frame(30);
 
+    // attachments work on any row: a colour and a key attached to a slider
+    {
+        auto gain = g.slider("gain", "Gain", 0.f, 10.f, 5.f).color(ImVec4(1, 0, 0, 1)).keybind(ImGuiKey_G);
+        frame(10);
+        ts::Var<ImVec4> tint = gain.color_var();
+        CHECK(tint.valid() && ts::settings::get<ImVec4>("library.gain.color").setting() == tint.setting());
+        CHECK(gain.keybind_var().valid() && ts::settings::get<ts::Keybind>("library.gain.key").setting() == gain.keybind_var().setting());
+        // the attached key gates active(), for the slider and its colour alike
+        CHECK(!gain.active() && !tint.active());
+        io.AddKeyEvent(ImGuiKey_G, true);
+        frame(2);
+        CHECK(gain.active() && tint.active());
+        io.AddKeyEvent(ImGuiKey_G, false);
+        frame(2);
+        CHECK(!gain.active());
+        // saved and loaded with configs
+        tint.set(ImVec4(0, 0, 1, 1));
+        frame(2);
+        CHECK(ts::config::save("tinted"));
+        frame(2);
+        tint.set(ImVec4(0, 1, 0, 1));
+        frame(2);
+        CHECK(ts::config::load("tinted") && tint.value().z == 1.f && tint.value().y == 0.f);
+        frame(30);
+    }
+
     // search matches the component's own words, and skips display-only rows
     ts::shell::set_search("score");
     frame(5);

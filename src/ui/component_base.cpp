@@ -38,13 +38,13 @@ void Base::tooltip(bool hovered) const {
 void Base::next_control_is_row(const Ctx& c) const {
     ctx().next_row = row_;
     ctx().next_row_width = c.row.w();
+    ctx().next_row_reserve = c.attachments;
 }
 
-float Base::draw_attachments(const Ctx& c, float right) const {
-    if (!row_ || !row_->color) return 0.f;
-    Row& it = *row_;   // the swatch takes its own clicks; the right-click menu acts on it when it's under the mouse
-    color_button(&it, it.color, it.color_state, ImVec2(right - 24_dp, c.row.min.y + 6_dp), ImVec2(24_dp, 18_dp), it.color_alpha);
-    return 30_dp;
+Box Base::attachment_line(const Ctx& c) const {
+    if (layout() == Layout::Label) return c.label;
+    float right = c.row.max.x - std::min(c.row.w(), control_width(c.row.w())) - 8_dp;
+    return Box(c.row.min, ImVec2(std::max(c.row.min.x, right), c.row.min.y + std::min(c.row.h(), style::metrics().field)));
 }
 
 } // namespace component

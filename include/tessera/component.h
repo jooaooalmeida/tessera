@@ -43,6 +43,7 @@ struct Ctx {
     float enabled = 1.f;        // animated 0..1: 0 while greyed out
     bool disabled = false;      // greyed out by enabled_if() or the group's header switch (ImGui items are disabled too)
     ImDrawList* dl = nullptr;   // the card's draw list
+    float attachments = 0.f;    // pixels at the right end of attachment_line() taken by the row's attachments, with the gap after them (0: none); the row's ts::ui control keeps its label clear of them
 };
 
 // How Tessera carves a row.
@@ -91,6 +92,11 @@ public:
     virtual int options() const { return 0; }
     // Name the component's translatable text (see Strings). Default: none.
     virtual void strings(Strings& s) { (void)s; }
+    // The line the row's attachments sit on (the colour swatch of Ref::color()), in screen pixels:
+    // Tessera draws them at its right end, centred vertically, before the component draws, and
+    // reports their width in Ctx::attachments. Default: the end of the label column (Layout::Label),
+    // or the part of the first field-high line left of control_width() (Layout::Full).
+    virtual Box attachment_line(const Ctx& c) const;
 
     // Type-erased entry points, implemented by Component<T>.
     virtual bool has_value() const = 0;                         // false for display-only rows
@@ -117,10 +123,6 @@ protected:
     // right before that control:
     //   next_control_is_row(c); return ui::slider(label(), &v, 0.f, 10.f);
     void next_control_is_row(const Ctx& c) const;
-    // Draw the row's attachments (the colour swatch of Ref::color()) so they end at x = right
-    // (screen pixels), 6 design px below the row's top. Returns the width they take with the gap
-    // after them (pixels; 0 without attachments): leave it free, e.g. ui::toggle's reserve.
-    float draw_attachments(const Ctx& c, float right) const;
     // The row this component draws (opaque).
     detail::Row* row() const { return row_; }
 
@@ -182,6 +184,7 @@ class Toggle : public Component<bool> {
 public:
     float height(float width) const override;   // style::metrics().row
     Layout layout() const override { return Layout::Full; }
+    Box attachment_line(const Ctx& c) const override;   // just before the switch (a checkbox: the row's end)
     bool draw(Ctx& c, bool& value) override;
 
 protected:
@@ -204,6 +207,7 @@ public:
     float height(float width) const override;   // style::metrics().slider
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, float& value) override;
+    Box attachment_line(const Ctx& c) const override;   // the label line, before the value
     void clamp(float& value) const override;     // into [min, max]
     std::string format(const float& value) const override;
 
@@ -220,6 +224,7 @@ public:
     float height(float width) const override;   // style::metrics().slider
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, int& value) override;
+    Box attachment_line(const Ctx& c) const override;   // the label line, before the value
     void clamp(int& value) const override;       // into [min, max]
     std::string format(const int& value) const override;
 
@@ -236,6 +241,7 @@ public:
     float height(float width) const override;   // style::metrics().slider
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, ImVec2& value) override;
+    Box attachment_line(const Ctx& c) const override;   // the label line, before the value
     void clamp(ImVec2& value) const override;    // both ends into [min, max], low <= high
     bool bindable() const override { return true; }
     std::string format(const ImVec2& value) const override;

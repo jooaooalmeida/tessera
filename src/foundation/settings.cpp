@@ -495,8 +495,9 @@ bool active(Setting* s) {
     if (g && g->header_ && !*(bool*)g->header_->ptr()) return false;
     if (it->visible && !it->visible()) return false;
     if (it->enabled && !it->enabled()) return false;
+    if (it->bind && !key_active(it->bind)) return false;   // an attached key must hold
     switch (s->kind) {
-    case Kind::Bool: return *(bool*)s->ptr() && (!it->bind || key_active(it->bind));
+    case Kind::Bool: return *(bool*)s->ptr();
     case Kind::Key: return key_active(s);
     default: return true;
     }

@@ -2613,17 +2613,13 @@ public:
     Ref& menu_item(std::string_view label, const char* icon, std::function<void()> fn) { detail::row_menu(row_, label, icon, std::move(fn)); return *this; }
     Ref& menu_item(std::string_view label, std::function<void()> fn) { return menu_item(label, nullptr, std::move(fn)); }
 
-    // --- toggles / checkboxes only ---
-    // Attach a colour swatch to the row (stored as "<path>.color").
-    Ref& color(ImVec4 def = ImVec4(0.063f, 0.725f, 0.506f, 1.f), bool alpha = true) {
-        static_assert(std::is_same<T, bool>::value, "color() attaches to toggles");
-        detail::row_color(row_, def, alpha); return *this;
-    }
-    // Attach a keybind to the row (stored as "<path>.key"). active() then also checks the key.
-    Ref& keybind(ImGuiKeyChord key = ImGuiKey_None, BindMode mode = BindMode::Hold) {
-        static_assert(std::is_same<T, bool>::value, "keybind() attaches to toggles");
-        detail::row_keybind(row_, Keybind(key, mode)); return *this;
-    }
+    // --- attachments: settings that belong to the row, saved and reset with it ---
+    // Attach a colour swatch to the row (stored as "<path>.color"). It sits where the row's
+    // component puts attachments (before a switch, at the end of a label) and follows active().
+    Ref& color(ImVec4 def = ImVec4(0.063f, 0.725f, 0.506f, 1.f), bool alpha = true) { detail::row_color(row_, def, alpha); return *this; }
+    // Attach a keybind to the row (stored as "<path>.key"). active() then also checks the key; it's
+    // edited from the row's right-click menu (Key binds) and listed in the keybind list overlay.
+    Ref& keybind(ImGuiKeyChord key = ImGuiKey_None, BindMode mode = BindMode::Hold) { detail::row_keybind(row_, Keybind(key, mode)); return *this; }
     Var<ImVec4> color_var() const { return Var<ImVec4>(detail::row_color_setting(row_)); }
     Var<Keybind> keybind_var() const { return Var<Keybind>(detail::row_keybind_setting(row_)); }
 
@@ -2971,6 +2967,7 @@ struct Ctx {
     float enabled = 1.f;        // animated 0..1: 0 while greyed out
     bool disabled = false;      // greyed out by enabled_if() or the group's header switch (ImGui items are disabled too)
     ImDrawList* dl = nullptr;   // the card's draw list
+    float attachments = 0.f;    // pixels at the right end of attachment_line() taken by the row's attachments, with the gap after them (0: none); the row's ts::ui control keeps its label clear of them
 };
 
 // How Tessera carves a row.
@@ -3019,6 +3016,11 @@ public:
     virtual int options() const { return 0; }
     // Name the component's translatable text (see Strings). Default: none.
     virtual void strings(Strings& s) { (void)s; }
+    // The line the row's attachments sit on (the colour swatch of Ref::color()), in screen pixels:
+    // Tessera draws them at its right end, centred vertically, before the component draws, and
+    // reports their width in Ctx::attachments. Default: the end of the label column (Layout::Label),
+    // or the part of the first field-high line left of control_width() (Layout::Full).
+    virtual Box attachment_line(const Ctx& c) const;
 
     // Type-erased entry points, implemented by Component<T>.
     virtual bool has_value() const = 0;                         // false for display-only rows
@@ -3045,10 +3047,6 @@ protected:
     // right before that control:
     //   next_control_is_row(c); return ui::slider(label(), &v, 0.f, 10.f);
     void next_control_is_row(const Ctx& c) const;
-    // Draw the row's attachments (the colour swatch of Ref::color()) so they end at x = right
-    // (screen pixels), 6 design px below the row's top. Returns the width they take with the gap
-    // after them (pixels; 0 without attachments): leave it free, e.g. ui::toggle's reserve.
-    float draw_attachments(const Ctx& c, float right) const;
     // The row this component draws (opaque).
     detail::Row* row() const { return row_; }
 
@@ -3110,6 +3108,7 @@ class Toggle : public Component<bool> {
 public:
     float height(float width) const override;   // style::metrics().row
     Layout layout() const override { return Layout::Full; }
+    Box attachment_line(const Ctx& c) const override;   // just before the switch (a checkbox: the row's end)
     bool draw(Ctx& c, bool& value) override;
 
 protected:
@@ -3132,6 +3131,7 @@ public:
     float height(float width) const override;   // style::metrics().slider
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, float& value) override;
+    Box attachment_line(const Ctx& c) const override;   // the label line, before the value
     void clamp(float& value) const override;     // into [min, max]
     std::string format(const float& value) const override;
 
@@ -3148,6 +3148,7 @@ public:
     float height(float width) const override;   // style::metrics().slider
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, int& value) override;
+    Box attachment_line(const Ctx& c) const override;   // the label line, before the value
     void clamp(int& value) const override;       // into [min, max]
     std::string format(const int& value) const override;
 
@@ -3164,6 +3165,7 @@ public:
     float height(float width) const override;   // style::metrics().slider
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, ImVec2& value) override;
+    Box attachment_line(const Ctx& c) const override;   // the label line, before the value
     void clamp(ImVec2& value) const override;    // both ends into [min, max], low <= high
     bool bindable() const override { return true; }
     std::string format(const ImVec2& value) const override;
@@ -4320,6 +4322,7 @@ struct UiState {
     ImGuiID current_popup = 0;
     Row* next_row = nullptr;         // component::Base::next_control_is_row(): the next ts::ui control's label
     float next_row_width = 0.f;      // and its width (pixels)
+    float next_row_reserve = 0.f;    // and the room its attachments take at the label's end (pixels)
     float row_width_now = 0.f;       // the width of the ts::ui control being drawn for a row (0: none)
     bool in_render = false;          // Tessera's style and font are pushed (inside ts::shell::render())
     int right_consumed_frame = -1;   // a widget used this frame's right click (keybind mode menu)
@@ -4567,6 +4570,7 @@ struct RowSpec {
     const void* key = nullptr;   // tooltip key
     Row* item = nullptr;        // built-in items: badge, binds icon, search highlight
     bool lit = false;            // a value bind is holding the value
+    float label_reserve = 0.f;   // pixels kept free at the end of the label's room (the row's attachments)
 };
 void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover, float max_w);
 RowSpec item_row(Row& it);   // a group row's label, tooltip and decorations
@@ -6369,8 +6373,9 @@ bool active(Setting* s) {
     if (g && g->header_ && !*(bool*)g->header_->ptr()) return false;
     if (it->visible && !it->visible()) return false;
     if (it->enabled && !it->enabled()) return false;
+    if (it->bind && !key_active(it->bind)) return false;   // an attached key must hold
     switch (s->kind) {
-    case Kind::Bool: return *(bool*)s->ptr() && (!it->bind || key_active(it->bind));
+    case Kind::Bool: return *(bool*)s->ptr();
     case Kind::Key: return key_active(s);
     default: return true;
     }
@@ -9834,13 +9839,13 @@ void Base::tooltip(bool hovered) const {
 void Base::next_control_is_row(const Ctx& c) const {
     ctx().next_row = row_;
     ctx().next_row_width = c.row.w();
+    ctx().next_row_reserve = c.attachments;
 }
 
-float Base::draw_attachments(const Ctx& c, float right) const {
-    if (!row_ || !row_->color) return 0.f;
-    Row& it = *row_;   // the swatch takes its own clicks; the right-click menu acts on it when it's under the mouse
-    color_button(&it, it.color, it.color_state, ImVec2(right - 24_dp, c.row.min.y + 6_dp), ImVec2(24_dp, 18_dp), it.color_alpha);
-    return 30_dp;
+Box Base::attachment_line(const Ctx& c) const {
+    if (layout() == Layout::Label) return c.label;
+    float right = c.row.max.x - std::min(c.row.w(), control_width(c.row.w())) - 8_dp;
+    return Box(c.row.min, ImVec2(std::max(c.row.min.x, right), c.row.min.y + std::min(c.row.h(), style::metrics().field)));
 }
 
 } // namespace component
@@ -9899,6 +9904,7 @@ static float label_tail(Row& it) { return label_tail(item_row(it)); }
 void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover, float max_w) {
     Context& c = ctx();
     const char* label = r.label ? r.label : "";
+    max_w -= r.label_reserve;   // the row's attachments sit there
     if (r.item) {   // where the modified dot goes (draw_item)
         r.item->label_frame = ImGui::GetFrameCount();
         r.item->label_at = p;
@@ -10579,10 +10585,14 @@ float item_height(Row& it, float width) { return it.comp->height(width); }
 
 // Switch or checkbox row. reserved: pixels kept free left of the switch for attachments the
 // caller drew first (a toggle's colour swatch).
-bool toggle_core(const RowSpec& r, bool* vp, float w, bool checkbox, float reserved) {
+bool toggle_core(const RowSpec& rs, bool* vp, float w, bool checkbox, float reserved) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool& v = *vp;
+    // a row's attachments sit before the switch: the reserve already keeps the label clear of them
+    reserved = std::max(reserved, rs.label_reserve);
+    RowSpec r = rs;
+    r.label_reserve = 0.f;
 
     // attachments sit between the label and the switch and take their own clicks
     float right = p.x + w;
@@ -10986,7 +10996,6 @@ static void draw_component(Row& it, float w) {
     } else if (label_column) tooltip_for(it, row_hov);   // the control's own tooltips (drawn after) win
     float hv = anim(ImGui::GetID("h"), row_hov ? 1.f : 0.f, 18.f);
     float en = anim(ImGui::GetID("en"), disabled ? 0.f : 1.f, 16.f);
-    if (labelled) label_text(dl, it, p, h, hv, label.w());
     ControlCtx cx;
     cx.row = row;
     cx.label = label;
@@ -10995,6 +11004,12 @@ static void draw_component(Row& it, float w) {
     cx.enabled = en;
     cx.disabled = disabled;
     cx.dl = dl;
+    if (it.color) {   // attachments first: they take their own clicks
+        Box line = comp.attachment_line(cx);
+        color_button(&it, it.color, it.color_state, ImVec2(line.max.x - 24_dp, line.min.y + (line.h() - 18_dp) * 0.5f), ImVec2(24_dp, 18_dp), it.color_alpha);
+        cx.attachments = 30_dp;
+    }
+    if (labelled) label_text(dl, it, p, h, hv, label.w() - cx.attachments);
     ImGui::SetCursorScreenPos(control.min);
     ImGui::PushID("##control");
     ImGui::BeginGroup();
@@ -11349,6 +11364,7 @@ template <class F> static bool control(const char* label, F&& body) {
     c.row_width_now = 0.f;   // nested controls (a popover's) size themselves
     if (c.next_row) {   // the control of a component's row: the row's label, tooltip, decorations and width
         r = item_row(*c.next_row);
+        r.label_reserve = c.next_row_reserve;
         labelled = true;
         c.row_width_now = c.next_row_width;
         c.next_row = nullptr;
@@ -12319,6 +12335,7 @@ void Separator::draw(Ctx& c) {
 
 namespace ts {
 namespace component {
+using namespace style::literals;
 
 static std::string slider_text(const std::string& fmt, double v, bool is_int) {
     char b[64];
@@ -12327,7 +12344,14 @@ static std::string slider_text(const std::string& fmt, double v, bool is_int) {
     return b;
 }
 
+// The label line of a slider row, left of its value (as ui::slider lays it out).
+static Box slider_label_line(const Box& row, const std::string& value) {
+    float vw = draw::text_size(value.c_str(), {.size = style::TextSize::Control}).x;
+    return Box(row.min, ImVec2(row.max.x - vw - 16_dp, row.min.y + 20_dp));
+}
+
 float Slider::height(float width) const { (void)width; return style::metrics().slider; }
+Box Slider::attachment_line(const Ctx& c) const { return slider_label_line(c.row, format(setting().value())); }
 bool Slider::draw(Ctx& c, float& value) {
     next_control_is_row(c);
     return ui::slider(label(), &value, min_, max_, fmt_.c_str());
@@ -12336,6 +12360,7 @@ void Slider::clamp(float& value) const { value = std::clamp(value, std::min(min_
 std::string Slider::format(const float& value) const { return slider_text(fmt_, value, false); }
 
 float IntSlider::height(float width) const { (void)width; return style::metrics().slider; }
+Box IntSlider::attachment_line(const Ctx& c) const { return slider_label_line(c.row, format(setting().value())); }
 bool IntSlider::draw(Ctx& c, int& value) {
     next_control_is_row(c);
     return ui::slider(label(), &value, min_, max_, fmt_.c_str());
@@ -12344,6 +12369,7 @@ void IntSlider::clamp(int& value) const { value = std::max(std::min(min_, max_),
 std::string IntSlider::format(const int& value) const { return slider_text(fmt_, value, true); }
 
 float Range::height(float width) const { (void)width; return style::metrics().slider; }
+Box Range::attachment_line(const Ctx& c) const { return slider_label_line(c.row, format(setting().value())); }
 bool Range::draw(Ctx& c, ImVec2& value) {
     next_control_is_row(c);
     return ui::range(label(), &value, min_, max_, fmt_.c_str());
@@ -12389,14 +12415,14 @@ float Toggle::height(float width) const {
     return style::metrics().row;
 }
 
-bool Toggle::draw(Ctx& c, bool& value) {
-    ImVec2 p = c.row.min;
-    float w = c.row.w();
+Box Toggle::attachment_line(const Ctx& c) const {
     float sw_w = checkbox_ ? 0.f : 36_dp;
-    float reserve = draw_attachments(c, p.x + w - sw_w - (sw_w > 0.f ? 10_dp : 0.f));   // the swatch sits before the switch
-    ImGui::SetCursorScreenPos(p);
-    next_control_is_row(c);
-    return checkbox_ ? ui::checkbox(label(), &value, reserve) : ui::toggle(label(), &value, reserve);
+    return Box(c.row.min, ImVec2(c.row.max.x - sw_w - (sw_w > 0.f ? 10_dp : 0.f), c.row.min.y + style::metrics().row));
+}
+
+bool Toggle::draw(Ctx& c, bool& value) {
+    next_control_is_row(c);   // keeps its click area and label clear of the attachments
+    return checkbox_ ? ui::checkbox(label(), &value) : ui::toggle(label(), &value);
 }
 
 } // namespace component
@@ -12516,7 +12542,7 @@ static void collect_binds(std::vector<BindRow>& out) {
         for (auto& sub : tab->subs_)
             for (auto& g : sub->groups_)
                 for (auto& it : g->items_) {
-                    if (it->bind && it->s->stored().b && ((Keybind*)it->bind->ptr())->key != ImGuiKey_None) {
+                    if (it->bind && (it->s->kind != Kind::Bool || it->s->stored().b) && ((Keybind*)it->bind->ptr())->key != ImGuiKey_None) {
                         key_label(*(Keybind*)it->bind->ptr(), kb, sizeof kb);
                         out.push_back({it->bind->path, it->label, kb, detail::active(it->s)});
                     } else if (it->s && it->s->kind == Kind::Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {

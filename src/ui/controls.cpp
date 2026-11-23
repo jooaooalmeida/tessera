@@ -52,6 +52,7 @@ static float label_tail(Row& it) { return label_tail(item_row(it)); }
 void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover, float max_w) {
     Context& c = ctx();
     const char* label = r.label ? r.label : "";
+    max_w -= r.label_reserve;   // the row's attachments sit there
     if (r.item) {   // where the modified dot goes (draw_item)
         r.item->label_frame = ImGui::GetFrameCount();
         r.item->label_at = p;
@@ -732,10 +733,14 @@ float item_height(Row& it, float width) { return it.comp->height(width); }
 
 // Switch or checkbox row. reserved: pixels kept free left of the switch for attachments the
 // caller drew first (a toggle's colour swatch).
-bool toggle_core(const RowSpec& r, bool* vp, float w, bool checkbox, float reserved) {
+bool toggle_core(const RowSpec& rs, bool* vp, float w, bool checkbox, float reserved) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool& v = *vp;
+    // a row's attachments sit before the switch: the reserve already keeps the label clear of them
+    reserved = std::max(reserved, rs.label_reserve);
+    RowSpec r = rs;
+    r.label_reserve = 0.f;
 
     // attachments sit between the label and the switch and take their own clicks
     float right = p.x + w;
@@ -1139,7 +1144,6 @@ static void draw_component(Row& it, float w) {
     } else if (label_column) tooltip_for(it, row_hov);   // the control's own tooltips (drawn after) win
     float hv = anim(ImGui::GetID("h"), row_hov ? 1.f : 0.f, 18.f);
     float en = anim(ImGui::GetID("en"), disabled ? 0.f : 1.f, 16.f);
-    if (labelled) label_text(dl, it, p, h, hv, label.w());
     ControlCtx cx;
     cx.row = row;
     cx.label = label;
@@ -1148,6 +1152,12 @@ static void draw_component(Row& it, float w) {
     cx.enabled = en;
     cx.disabled = disabled;
     cx.dl = dl;
+    if (it.color) {   // attachments first: they take their own clicks
+        Box line = comp.attachment_line(cx);
+        color_button(&it, it.color, it.color_state, ImVec2(line.max.x - 24_dp, line.min.y + (line.h() - 18_dp) * 0.5f), ImVec2(24_dp, 18_dp), it.color_alpha);
+        cx.attachments = 30_dp;
+    }
+    if (labelled) label_text(dl, it, p, h, hv, label.w() - cx.attachments);
     ImGui::SetCursorScreenPos(control.min);
     ImGui::PushID("##control");
     ImGui::BeginGroup();
