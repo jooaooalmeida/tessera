@@ -317,11 +317,6 @@ void value_binds_popup(Row& it) {
         begin_capture((const void*)((uintptr_t)s ^ (0x9E3779B1u * (uintptr_t)binds.size())));
     }
     ImGui::Dummy(ImVec2(1, 6_dp));
-    ImVec2 tp = ImGui::GetCursorScreenPos();
-    const char* help = ui_text("ui.vb_help");
-    float th = c.body->CalcTextSizeA(c.fs - 2_dp, FLT_MAX, iw, help).y;
-    add_text(dl, c.body, c.fs - 2_dp, tp, col(T().faint), help, nullptr, iw);
-    ImGui::Dummy(ImVec2(iw, th));
     if (changed) vb_store(s, binds);
     end_popup_anim();
 }

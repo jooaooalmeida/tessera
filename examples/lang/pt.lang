@@ -83,7 +83,6 @@ ui.vb_mode_hint = Manter: ligado enquanto a tecla está premida. Alternar: cada 
 ui.vb_activates = Liga-o
 ui.vb_value_hint = Clique para mudar o valor
 ui.vb_value_hint_number = Clique para usar o valor atual do controlo
-ui.vb_help = Manter: o valor aplica-se enquanto a tecla está premida. Alternar: prima para ligar e desligar. Inverter / Seguinte: cada toque muda a própria definição. Clique direito em qualquer definição para abrir isto.
 ui.fx_static = Estática
 ui.fx_rainbow = Arco-íris
 ui.fx_pulse = Pulsar

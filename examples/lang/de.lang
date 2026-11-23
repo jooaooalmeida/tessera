@@ -82,7 +82,6 @@ ui.vb_mode_hint = Halten: an, solange die Taste gedrückt ist. Umschalten: jeder
 ui.vb_activates = Schaltet es ein
 ui.vb_value_hint = Klicken, um den Wert zu ändern
 ui.vb_value_hint_number = Klicken, um den aktuellen Reglerwert zu übernehmen
-ui.vb_help = Halten: der Wert gilt, solange die Taste gedrückt ist. Umschalten: drücken zum Ein- und Ausschalten. Umkehren / Weiter: jeder Druck ändert die Einstellung selbst. Rechtsklick auf eine Einstellung öffnet dies.
 ui.fx_static = Statisch
 ui.fx_rainbow = Regenbogen
 ui.fx_pulse = Pulsieren

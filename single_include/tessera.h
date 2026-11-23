@@ -5714,7 +5714,6 @@ static const UiString kUi[] = {
     {"ui.vb_activates", "Turns it on"},
     {"ui.vb_value_hint", "Click to change the value"},
     {"ui.vb_value_hint_number", "Click to use the slider's current value"},
-    {"ui.vb_help", "Hold: the value applies while the key is down. Toggle: press to switch it on and off. Flip / Next: each press changes the setting itself. Right-click any setting to open this."},
     // colours
     {"ui.fx_static", "Static"},
     {"ui.fx_rainbow", "Rainbow"},
@@ -6956,11 +6955,6 @@ void value_binds_popup(Row& it) {
         begin_capture((const void*)((uintptr_t)s ^ (0x9E3779B1u * (uintptr_t)binds.size())));
     }
     ImGui::Dummy(ImVec2(1, 6_dp));
-    ImVec2 tp = ImGui::GetCursorScreenPos();
-    const char* help = ui_text("ui.vb_help");
-    float th = c.body->CalcTextSizeA(c.fs - 2_dp, FLT_MAX, iw, help).y;
-    add_text(dl, c.body, c.fs - 2_dp, tp, col(T().faint), help, nullptr, iw);
-    ImGui::Dummy(ImVec2(iw, th));
     if (changed) vb_store(s, binds);
     end_popup_anim();
 }
