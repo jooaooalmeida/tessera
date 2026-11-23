@@ -1,5 +1,5 @@
 // Shared by the smoke test's translation units: smoke_test.cpp (which compiles Tessera's
-// implementation and may poke at internals), toolkit_host.cpp and component_test.cpp (public header only).
+// implementation and may poke at internals), toolkit_host.cpp, component_test.cpp and overlay_test.cpp (public header only).
 #pragma once
 #include "tessera.h"
 
@@ -20,5 +20,7 @@ void click(ImVec2 p, int button = 0);
 void toolkit_host(const ts::shell::Options& o);
 // a component of the host's own, through the public Component API (component_test.cpp)
 void component_test(const ts::shell::Options& o);
+// an overlay of the host's own, through the public Overlay API (overlay_test.cpp)
+void overlay_test(const ts::shell::Options& o);
 
 #define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); g_fail++; } } while (0)

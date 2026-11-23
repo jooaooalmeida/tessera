@@ -2764,6 +2764,8 @@ void text_in(const Box& b, const char* s, const TextOpts& o = {});
 // Text with its top-left at p (wrapped at `wrap` pixels when > 0), snapped to physical pixels.
 void text(ImVec2 p, const char* s, const TextOpts& o = {}, float wrap = 0.f);
 ImVec2 text_size(const char* s, const TextOpts& o = {}, float wrap = 0.f);
+// Text starting at x with its baseline at y (pixels): mixed sizes on one line share a baseline.
+void text_on_baseline(float x, float baseline, const char* s, const TextOpts& o = {});
 float cap_height(style::TextSize s = style::TextSize::Body, style::Weight w = style::Weight::Regular);
 struct IconOpts {
     ImVec4 color = ImVec4(0, 0, 0, -1);   // alpha < 0: the theme's text colour
@@ -2794,6 +2796,8 @@ void stroke(const Box& b, ImVec4 color, float rounding, float thickness = 1.f, f
 // Scale everything drawn since vertex vtx0 (dl->VtxBuffer.Size before drawing it) about center,
 // e.g. a lifted card that comes forward.
 void scale_vertices(int vtx0, ImVec2 center, float scale, ImDrawList* dl = nullptr);
+// A disc with a name's initials (profiles, spectators): radius in pixels, alpha multiplies both colours.
+void initials(ImVec2 center, float radius, const std::string& name, ImVec4 bg, ImVec4 fg, float alpha = 1.f, ImDrawList* dl = nullptr);
 // A circular arc from angle a0 to a1 (radians, 0 = right, clockwise on screen).
 void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl = nullptr);
 } // namespace draw
@@ -2825,6 +2829,16 @@ bool wants_mouse();
 bool wants_keyboard();
 // A key bind as the menu shows it ("Ctrl+K", "M4", "None").
 std::string key_name(const Keybind& k);
+// A key bind somewhere in the menu: a key attached to a row, a keybind row (not the menu key) or a
+// value bind ("hold Alt: FOV 10").
+struct Bind {
+    std::string id;       // unique: the key setting's path (value binds: "<path>#<n>")
+    std::string label;    // the row's label (value binds: with the value they set)
+    std::string key;      // the key as the menu shows it ("Ctrl+K")
+    bool active = false;  // in effect right now
+};
+// Every bound key, in menu order (the keybind list overlay shows them).
+std::vector<Bind> binds();
 } // namespace input
 } // namespace ts
 // ts::ui: immediate-mode controls on plain values, tooltips, popovers and menus.
@@ -3546,20 +3560,27 @@ void reset();
 } // namespace theme
 
 } // namespace ts
-// ts::overlay: things drawn on screen every frame, menu open or not.
+// ts::overlay: things drawn on screen every frame, menu open or not (a watermark, a keybind list,
+// a graph, a host's control bar). Tessera owns visibility and its toggle in Settings > Overlays,
+// placement (anchor, drag, snapping, saving), fades and the window of interactive overlays; an
+// overlay draws its content.
+//   struct Compass : ts::overlay::Overlay {
+//       ImVec2 draw(ts::overlay::Ctx& c) override { ... return size; }
+//       ts::overlay::Opts defaults() const override { return {.anchor = ts::overlay::Anchor::Top}; }
+//   };
+//   ts::overlay::add<Compass>("compass", "Compass");
 
+
+
+#include <unordered_map>
 
 namespace ts {
 namespace overlay {
 
-// ---------------------------------------------------------------------------------------------
-// Overlay widgets - drawn every frame, menu open or not. Draggable while the menu is open.
-// Each gets "overlays.<id>.enabled" (in configs) and a per-machine position.
-// overlay::Opts makes them host UI too: fixed, anchored to a screen edge, controlled by
-// the host instead of Settings > Overlays, and interactive.
-// ---------------------------------------------------------------------------------------------
 // A screen edge, corner or the centre. None: the overlay's default_pos().
 enum class Anchor { None, TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight };
+
+// How an overlay behaves. Overlay::defaults() gives an overlay's own; add() can override them.
 struct Opts {
     bool draggable = true;          // the user moves it while the menu is open (position saved per machine)
     bool listed = true;             // a toggle in Settings > Overlays, saved in configs. false: the host
@@ -3569,63 +3590,220 @@ struct Opts {
     Anchor anchor = Anchor::None;   // where it sits; resolution-independent
     ImVec2 offset = ImVec2(16, 16); // design px in from the anchored edges (from the centre for centred axes)
     bool visible = true;            // starts shown (listed overlays: the default of their toggle)
+    int order = 100;                // among overlays, lower first: drawing order (later on top) and the row
+                                    // order in Settings > Overlays; ties keep registration order.
+                                    // The watermark is 0, the keybind list 10
 };
 
+// What Tessera hands an overlay each frame.
+struct Ctx {
+    ImVec2 pos;                 // top-left, already placed (anchored, dragged, snapped), screen pixels
+    ImDrawList* dl = nullptr;   // where to draw (an interactive overlay's own window list)
+    float fade = 1.f;           // 0..1, already applied to style::col, ts::draw and ImGui's style alpha
+    bool interactive = false;   // ImGui items take input here; the cursor starts at pos
+};
+
+class Overlay;   // below
+} // namespace overlay
+
+namespace detail {
+// What the overlay host keeps per overlay. Private: the fields may change at any time.
+struct OverlaySlot {
+    std::string id, name;
+    Var<bool> enabled;                  // "overlays.<id>.enabled"
+    Var<ImVec2> pos;                    // fraction of the free screen space x10000 per axis; (-1,-1) = default position
+    overlay::Opts opts;
+    ImVec2 size = ImVec2(0, 0);         // drawn last frame
+    ImVec2 shown = ImVec2(-1, -1);      // eased on-screen position
+    float alpha = 0.f;                  // fade
+    const void* type = nullptr;         // overlay_type<O>() of the class it was added as
+    int seq = 0;                        // registration order
+    Row* row = nullptr;                 // its toggle in Settings > Overlays (listed ones)
+};
+struct OverlayAccess;
+// A tag per overlay class, for overlay::find<O>() without RTTI.
+template <class T> const void* overlay_type() { static const char tag = 0; return &tag; }
+// Whether an argument pack starts with overlay::Opts (picks the add() overload that takes options).
+template <class... A> constexpr bool starts_with_opts = false;
+template <class A0, class... A> constexpr bool starts_with_opts<A0, A...> = std::is_same_v<std::remove_cvref_t<A0>, overlay::Opts>;
+// Registers o (see overlay::add). opts: nullptr for o->defaults(). An id already registered with
+// the same type returns that overlay (o is dropped).
+overlay::Overlay* add_overlay(std::unique_ptr<overlay::Overlay> o, std::string_view id, std::string_view name, const overlay::Opts* opts, const void* type);
+overlay::Overlay* find_overlay(std::string_view id, const void* type);
+} // namespace detail
+
+namespace overlay {
+
+// Something on screen. Derive from it, then register an instance with add<O>().
 class Overlay {
 public:
     virtual ~Overlay() = default;
-    // Draw at pos and return the size used. alpha fades the widget in and out.
-    virtual ImVec2 draw(ImDrawList* dl, ImVec2 pos, float alpha) = 0;
+    // Draw at c.pos and return the size used (pixels): hit-testing, dragging and anchoring use it.
+    // Don't fade or scale yourself: the fade is already applied.
+    virtual ImVec2 draw(Ctx& c) = 0;
+    // Its options when add() isn't given any. Default: Opts().
+    virtual Opts defaults() const { return {}; }
+    // Where it sits (top-left, pixels) when it has no anchor and wasn't moved, on a display of the
+    // given size. Default: 16 px in from the top-left corner.
     virtual ImVec2 default_pos(ImVec2 display, ImVec2 size) const { (void)display; (void)size; return ImVec2(16, 16); }
-    // Built-in overlays fade through ImGui's style alpha and get alpha = 1; yours get the fade as `alpha`.
-    virtual bool fades_with_style() const { return false; }
+    // Its own options, as rows added to g: they're listed right under its toggle in Settings >
+    // Overlays and shown while it's on. Called once, when it's registered (listed overlays only).
+    // Default: none.
+    virtual void settings(shell::Group& g) { (void)g; }
+    // Its translatable text besides its name (keys "settings.overlays.<id>.<suffix>"). Default: none.
+    virtual void strings(component::Strings& s) { (void)s; }
+    // Shows live data (a clock, a graph): shell::needs_frame() stays true while it's visible.
+    // Default: false.
+    virtual bool live() const { return false; }
 
+    const std::string& id() const { return slot_.id; }       // as registered
+    const std::string& name() const { return slot_.name; }   // as registered (its toggle's label in code)
+    // Its name as shown: the translated label of its toggle (the name for unlisted overlays).
+    const char* label() const;
     // Shown or hidden; it fades either way. Listed overlays: this is the user's toggle.
-    void set_visible(bool on) { if (enabled.valid() && enabled.value() != on) enabled.set(on); }
-    bool visible() const { return enabled.valid() && enabled.value(); }
+    bool visible() const { return slot_.enabled.valid() && slot_.enabled.value(); }
+    void set_visible(bool on) { if (slot_.enabled.valid() && slot_.enabled.value() != on) slot_.enabled.set(on); }
+    // Its options. draggable, interactive, anchor and offset may change at any time; listed,
+    // visible and order are read when it's registered.
+    Opts& opts() { return slot_.opts; }
+    const Opts& opts() const { return slot_.opts; }
+    ImVec2 size() const { return slot_.size; }               // drawn last frame (pixels)
 
-    std::string id, name;
-    Var<bool> enabled;
-    Var<ImVec2> pos;      // fraction of the free screen space x10000 per axis; (-1,-1) = default position
-    // draggable, interactive, anchor and offset may change at any time; listed and visible are read
-    // when the overlay is registered
-    Opts opts;
-    ImVec2 size_ = ImVec2(0, 0);
-    ImVec2 shown_ = ImVec2(-1, -1);   // eased on-screen position
-    float alpha_ = 0.f;
+private:
+    friend struct detail::OverlayAccess;
+    detail::OverlaySlot slot_;   // the host's state for it
 };
 
-class Graph : public Overlay {
+// Register an overlay of class O, made from args, with O's defaults() or the given options.
+// id names its settings ("overlays.<id>.enabled") and its translation key; name is its toggle's
+// label. An id already registered as an O returns that one.
+template <class O, class... Args>
+    requires(!detail::starts_with_opts<Args...>)
+O& add(std::string_view id, std::string_view name, Args&&... args) {
+    return static_cast<O&>(*detail::add_overlay(std::make_unique<O>(std::forward<Args>(args)...), id, name, nullptr, detail::overlay_type<O>()));
+}
+template <class O, class... Args>
+O& add(std::string_view id, std::string_view name, const Opts& opts, Args&&... args) {
+    return static_cast<O&>(*detail::add_overlay(std::make_unique<O>(std::forward<Args>(args)...), id, name, &opts, detail::overlay_type<O>()));
+}
+// The overlay registered under id as an O, or nullptr.
+template <class O>
+O* find(std::string_view id) { return static_cast<O*>(detail::find_overlay(id, detail::overlay_type<O>())); }
+
+// ---------------------------------------------------------------------------------------------
+// Helpers for list overlays (the keybind list and spectators use them)
+// ---------------------------------------------------------------------------------------------
+// Rows that fade and slide in and out by key instead of popping.
+struct ListRows {
+    struct Row { std::string key; float t = 0.f; bool alive = true; int order = 0; };   // t: 0..1 shown
+    std::vector<Row> rows;     // live rows in the given order, then rows on their way out
+    float empty_t = 1.f;       // 0..1: the list is empty (show a placeholder)
+    int last_frame = -10;      // when the list re-appears, rows start settled (no reflow during the fade)
+    // This frame's keys, in order: new ones fade in, missing ones fade out.
+    void update(const std::vector<std::string>& keys);
+    Row* find(const std::string& key);
+};
+// A list overlay's header at p, w x head pixels: icon (TS_ICON_*), title, a count badge, a divider.
+void list_header(ImDrawList* dl, ImVec2 p, float w, float head, const char* icon, const char* title, int count);
+
+// ---------------------------------------------------------------------------------------------
+// Built-in overlays
+// ---------------------------------------------------------------------------------------------
+// The title bar in the top-left corner: logo, title, then segments (user, fps, ping, clock).
+// Registered by shell::init() when Options::watermark is set.
+class Watermark : public Overlay {
 public:
-    void push(float v);
-    ImVec2 draw(ImDrawList* dl, ImVec2 pos, float alpha) override;
-    ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;
-    bool fades_with_style() const override { return true; }
+    Opts defaults() const override { return {.order = 0}; }
+    ImVec2 draw(Ctx& c) override;
 
-    std::string title, unit;            // translated by the keys "settings.overlays.<id>" and "...<id>.unit"
-    std::string title_src, unit_src;    // as given in code
-    const char* fmt = "%.1f";
-    float min = 0.f, max = 0.f;          // max == 0: auto range
-    std::vector<float> samples;
-    int head = 0, count = 0;
-    float shown_max = 1.f;
-    ImVec2 size = ImVec2(232, 92);       // at 100% scale
+    std::function<std::vector<std::string>()> segments;   // text after the title; empty: user, fps, ping, clock
+    std::function<float()> ping;                          // round-trip ms for the default segments (< 0 hides it)
 };
 
+// The binds in effect (or all of them), with their keys. Registered by Tessera once the app has a
+// bind (see shell::KeybindListMode).
+class KeybindList : public Overlay {
+public:
+    Opts defaults() const override { return {.visible = false, .order = 10}; }
+    ImVec2 draw(Ctx& c) override;
+    ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;   // left edge, a third of the way down
+    void settings(shell::Group& g) override;                           // "Show inactive binds"
+
+private:
+    ListRows rows_;                                            // row animations
+    std::unordered_map<std::string, input::Bind> last_;        // rows keep their text while fading out
+    Var<bool> show_all_;                                       // also list binds that aren't in effect
+};
+
+// Who is watching you (overlay::spectators).
 struct Spectator {
     std::string name;
     std::string detail;                  // e.g. ts::i18n::tr("spec.first_person", "First person")
 };
+class SpectatorList : public Overlay {
+public:
+    // fn: called every frame; rows animate in and out by name.
+    explicit SpectatorList(std::function<std::vector<Spectator>()> fn) : fn_(std::move(fn)) {}
+    ImVec2 draw(Ctx& c) override;
+    ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;   // right edge, a third of the way down
+    void set(std::function<std::vector<Spectator>()> fn) { fn_ = std::move(fn); }   // replace the source
 
+private:
+    std::function<std::vector<Spectator>()> fn_;               // the source
+    ListRows rows_;                                            // row animations
+    std::unordered_map<std::string, Spectator> last_;          // rows keep their text while fading out
+};
+
+// A line graph of the last n values (overlay::graph). Its title is its name.
+class Graph : public Overlay {
+public:
+    // unit: shown after the value (translated by "settings.overlays.<id>.unit"). min / max: the
+    // range (max <= min: automatic). samples: how many values it shows.
+    Graph(std::string unit, float min = 0.f, float max = 0.f, int samples = 128);
+    void push(float v);                                        // add a value
+    ImVec2 draw(Ctx& c) override;
+    ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;   // bottom centre
+    void strings(component::Strings& s) override { s.text("unit", unit_src_, unit_); }
+
+    const char* fmt = "%.1f";            // printf format of the current value
+    float min = 0.f, max = 0.f;          // the range; max <= min: automatic
+    ImVec2 size = ImVec2(232, 92);       // design px
+
+private:
+    std::string unit_src_, unit_;        // as written / translated
+    std::vector<float> samples_;         // ring buffer
+    int head_ = 0, count_ = 0;           // next write, values stored
+    float shown_max_ = 1.f;              // eased automatic range
+};
+
+// An overlay drawn by a function (overlay::custom).
+using Fn = std::function<ImVec2(ImDrawList*, ImVec2 pos, float alpha)>;
+class Lambda : public Overlay {
+public:
+    // fn draws at pos and returns the size used; alpha is always 1 (the fade is already applied).
+    Lambda(Fn fn, const Opts& opts = {}) : fn_(std::move(fn)), opts_(opts) {}
+    Opts defaults() const override { return opts_; }
+    ImVec2 draw(Ctx& c) override { return fn_ ? fn_(c.dl, c.pos, 1.f) : ImVec2(0, 0); }
+    void set(Fn fn) { fn_ = std::move(fn); }                   // replace the drawing
+
+private:
+    Fn fn_;                              // the drawing
+    Opts opts_;                          // its options
+};
+
+// ---------------------------------------------------------------------------------------------
+// Short forms
+// ---------------------------------------------------------------------------------------------
+// A Graph, or the one already registered under id.
 Graph& graph(std::string_view id, std::string_view title, std::string_view unit = {}, float min = 0.f, float max = 0.f, int samples = 128);
-// Your own widget: draw at pos, return the size you used.
-Overlay& custom(std::string_view id, std::string_view name, std::function<ImVec2(ImDrawList*, ImVec2 pos, float alpha)> fn, bool enabled = true);
+// Your own widget: draw at pos, return the size you used. The same id again replaces its drawing.
+Overlay& custom(std::string_view id, std::string_view name, Fn fn, bool enabled = true);
 // The same with options: host UI such as a control bar or a "Skip intro" button.
 //   ts::overlay::custom("skip", "Skip intro", draw, {.draggable = false, .listed = false, .interactive = true,
 //                       .anchor = ts::overlay::Anchor::BottomRight, .offset = {24, 96}});
-// It fades through the style alpha (draw with ts::draw / ts::style::col and it fades along), so
-// fn gets alpha = 1. Interactive overlays: the cursor starts at pos, so ts::ui calls just work.
-Overlay& custom(std::string_view id, std::string_view name, std::function<ImVec2(ImDrawList*, ImVec2 pos, float alpha)> fn, const Opts& opts);
+// Draw with ts::draw / ts::style::col and it fades along. Interactive overlays: the cursor starts
+// at pos, so ts::ui calls just work. The same id again replaces its drawing and options.
+Overlay& custom(std::string_view id, std::string_view name, Fn fn, const Opts& opts);
 // Who is watching you. fn is called every frame; rows animate in and out by name.
 Overlay& spectators(std::function<std::vector<Spectator>()> fn, bool enabled = true);
 // Watermark text segments after the title, e.g. "144 fps", "12:41". Default: user, fps, ping, clock.
@@ -3812,6 +3990,10 @@ struct Options {
 };
 
 void init(const Options& options = Options());
+// The options init() was given.
+const Options& options();
+// The profile name shown in the sidebar (Options::user_name, or the last set_user()).
+const std::string& user_name();
 void shutdown();
 void render();                         // call between ImGui::NewFrame() and ImGui::Render()
 
@@ -3880,7 +4062,6 @@ using settings::undo;
 using settings::redo;
 using animation::bezier;
 using overlay::Overlay;
-using overlay::Graph;
 using overlay::Spectator;
 using overlay::Anchor;
 using OverlayOpts = overlay::Opts;
@@ -4170,46 +4351,12 @@ struct ToastItem {
     bool closing = false;
 };
 
-class CustomOverlay : public Overlay {
-public:
-    std::function<ImVec2(ImDrawList*, ImVec2, float)> fn;
-    bool style_fade = false;   // made with OverlayOpts: fades through the style like the built-in ones
-    bool fades_with_style() const override { return style_fade; }
-    ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override { return fn ? fn(dl, p, a) : ImVec2(0, 0); }
+namespace detail {
+// The overlay host's way into an overlay's private slot.
+struct OverlayAccess {
+    static OverlaySlot& slot(overlay::Overlay& o) { return o.slot_; }
 };
-class Watermark : public Overlay {
-public:
-    bool fades_with_style() const override { return true; }
-    ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
-};
-// Rows that fade and slide in and out by key instead of popping (keybind list, spectators).
-struct RowAnim {
-    struct Row { std::string key; float t = 0.f; bool alive = true; int order = 0; };
-    std::vector<Row> rows;
-    float empty_t = 1.f;
-    int last_frame = -10;      // when the list re-appears, rows start settled (no reflow during the fade)
-    void update(const std::vector<std::string>& keys);
-    Row* find(const std::string& key);
-};
-struct BindRow { std::string key, label, chip; bool on = false; };
-class KeybindList : public Overlay {
-public:
-    bool fades_with_style() const override { return true; }
-    RowAnim anim;
-    std::unordered_map<std::string, BindRow> last;   // rows keep their text while fading out
-    Var<bool> show_all;                              // also list binds that aren't in effect
-    ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
-    ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;
-};
-class SpectatorList : public Overlay {
-public:
-    bool fades_with_style() const override { return true; }
-    std::function<std::vector<Spectator>()> fn;
-    RowAnim anim;
-    std::unordered_map<std::string, Spectator> last;   // rows keep their text while fading out
-    ImVec2 draw(ImDrawList* dl, ImVec2 p, float a) override;
-    ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;
-};
+} // namespace detail
 
 // Animated popups (widgets.cpp): plain windows with their own open state.
 struct PopupState {
@@ -4349,14 +4496,14 @@ struct OverlayState {
     bool toast_hovered = false;     // wants_mouse(): Tessera-drawn things that aren't ImGui windows
     std::vector<std::unique_ptr<Overlay>> overlays;
     int overlays_sub_at = -1;               // where Settings > Overlays goes once an overlay exists
+    int overlay_seq = 0;                    // registration counter (ties in Opts::order)
+    std::unordered_map<Row*, std::pair<int, int>> overlay_rows;   // Settings > Overlays rows: (order, registration)
     bool keybinds_registered = false;       // the built-in keybind list (registered once the app has binds)
     Overlay* dragging = nullptr;
     bool overlay_hovered = false;
     float grid_t = 0.f;
     ImVec2 snap_guides = ImVec2(-1, -1);   // x / y of a centre guide being snapped to
     ImVec2 drag_offset;
-    std::function<std::vector<std::string>()> watermark_fn;
-    std::function<float()> ping_fn;
 };
 
 // shell/*: the menu window, tabs, search, profile and the built-in settings
@@ -5701,13 +5848,16 @@ const char* i18n::builtin(const char* key) { return ui_text(key); }
 
 void apply_language() {
     Context& c = ctx();
-    // overlay graphs: title by the same key as their toggle in Settings > Overlays
-    for (auto& o : c.overlays)
-        if (Graph* g = dynamic_cast<Graph*>(o.get())) {
-            std::string key = "settings.overlays." + o->id;
-            g->title = lookup(key, g->title_src);
-            g->unit = lookup(key + ".unit", g->unit_src);
-        }
+    // overlays' own text (a graph's unit), keyed under their toggle in Settings > Overlays
+    for (auto& o : c.overlays) {
+        component::Strings s = detail::StringsAccess::make("settings.overlays." + o->id(),
+            [](const std::string& k, const std::string& src, std::string& shown) { shown = lookup(k, src); },
+            [](const std::string& k, const std::vector<std::string>& src, std::vector<std::string>& shown) {
+                std::vector<std::string> parts = split_list(lookup(k, ""));
+                shown = parts.size() == src.size() ? parts : src;
+            });
+        o->strings(s);
+    }
     for (auto& tab : c.tabs) {
         tab->label_ = lookup(tab->slug_, tab->name_);
         if (!tab->badge_src_.empty()) tab->badge_ = lookup(tab->slug_ + ".badge", tab->badge_src_);
@@ -5863,9 +6013,12 @@ bool i18n::export_template(const char* path) {
             }
         }
     }
-    for (auto& o : c.overlays)
-        if (Graph* g = dynamic_cast<Graph*>(o.get()))
-            if (!g->unit_src.empty()) line("settings.overlays." + o->id + ".unit", g->unit_src);
+    for (auto& o : c.overlays) {
+        component::Strings s = detail::StringsAccess::make("settings.overlays." + o->id(),
+            [&](const std::string& k, const std::string& src, std::string&) { if (!src.empty()) line(k, src); },
+            [&](const std::string& k, const std::vector<std::string>& src, std::vector<std::string>&) { if (!src.empty()) line(k, join_list(src)); });
+        o->strings(s);
+    }
     if (!c.app_strings.empty()) {
         f << "\n# App strings (ts::tr / ts::text)\n";
         std::vector<std::pair<std::string, std::string>> app(c.app_strings.begin(), c.app_strings.end());
@@ -6848,6 +7001,12 @@ void text(ImVec2 p, const char* s, const TextOpts& o, float wrap) {
         p.x -= o.align == Align::Center ? w * 0.5f : w;
     }
     add_text(dl_or(o.dl), f, px, p, col(text_color(o.color), o.alpha), s, nullptr, wrap);
+}
+void text_on_baseline(float x, float baseline, const char* s, const TextOpts& o) {
+    ts::text_on_baseline(dl_or(o.dl), text_font(o), text_px(o), x, baseline, col(text_color(o.color), o.alpha), s);
+}
+void initials(ImVec2 center, float radius, const std::string& name, ImVec4 bg, ImVec4 fg, float alpha, ImDrawList* dl) {
+    initials_disc(dl_or(dl), center, radius, name, bg, fg, alpha);
 }
 ImVec2 text_size(const char* s, const TextOpts& o, float wrap) {
     return text_font(o)->CalcTextSizeA(text_px(o), FLT_MAX, wrap, s);
@@ -12427,28 +12586,184 @@ bool Toggle::draw(Ctx& c, bool& value) {
 
 } // namespace component
 } // namespace ts
-// ---- overlays/overlays.cpp ---------------------------------------------------------------------
-// Tessera overlay widgets (watermark, graph, keybinds, spectators, custom) and notifications.
+// ---- overlays/graph.cpp ------------------------------------------------------------------------
+// overlay::Graph: a line graph of the last n values.
 
 #include <algorithm>
-#include <cfloat>
+#include <cmath>
 #include <cstdio>
-#include <ctime>
 
 namespace ts {
+namespace overlay {
+using namespace style::literals;
 
+Graph::Graph(std::string unit, float mn, float mx, int n) : min(mn), max(mx), unit_src_(unit), unit_(std::move(unit)) {
+    samples_.assign((size_t)std::max(2, n), 0.f);
+}
 
-static void card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) { draw_card(dl, a, b, alpha, rounding); }
+void Graph::push(float v) {
+    if (samples_.empty()) return;
+    samples_[(size_t)head_] = v;
+    head_ = (head_ + 1) % (int)samples_.size();
+    count_ = std::min(count_ + 1, (int)samples_.size());
+}
 
-// ---------------------------------------------------------------------------------------------
-// Row animation shared by lists
-// ---------------------------------------------------------------------------------------------
-RowAnim::Row* RowAnim::find(const std::string& key) {
+ImVec2 Graph::default_pos(ImVec2 display, ImVec2 sz) const { return ImVec2((display.x - sz.x) * 0.5f, display.y - sz.y - 28_dp); }
+
+ImVec2 Graph::draw(Ctx& c) {
+    const style::Colors& t = style::colors();
+    ImDrawList* dl = c.dl;
+    ImVec2 p = c.pos;
+    ImVec2 sz(style::dp(size.x), style::dp(size.y));
+    ImVec2 b = p + sz;
+    draw::card(Box(p, b), 1.f, 10_dp, dl);
+    int n = (int)samples_.size();
+    float cur = count_ ? samples_[(size_t)((head_ - 1 + n) % n)] : 0.f;
+
+    // title, value and unit share one baseline
+    char val[32];
+    snprintf(val, sizeof val, fmt, cur);
+    const draw::TextOpts big{.color = t.text, .size = style::TextSize::Title, .weight = style::Weight::Bold, .dl = dl};
+    const draw::TextOpts small{.color = t.faint, .size = style::TextSize::Hint, .dl = dl};
+    float base = std::round(p.y + 14_dp + draw::cap_height(style::TextSize::Title, style::Weight::Bold));
+    float uw = unit_.empty() ? 0.f : draw::text_size(unit_.c_str(), small).x + 4_dp;
+    float vw = draw::text_size(val, big).x;
+    draw::text_on_baseline(p.x + 14_dp, base, label(), {.color = t.muted, .px = style::text_size() - 1.5_dp, .dl = dl});
+    draw::text_on_baseline(b.x - 14_dp - uw - vw, base, val, big);
+    if (!unit_.empty()) draw::text_on_baseline(b.x - 14_dp - uw + 4_dp, base, unit_.c_str(), small);
+
+    // auto range eases so the curve doesn't jump
+    float hi = max, lo = min;
+    if (max <= min) {
+        float m = 1e-3f;
+        for (int i = 0; i < count_; i++) m = std::max(m, samples_[(size_t)((head_ - count_ + i + n) % n)]);
+        float target = m * 1.15f;
+        shown_max_ += (target - shown_max_) * (1.f - std::exp(-4.f * animation::dt()));
+        hi = shown_max_;
+    }
+    ImVec2 pa(p.x + 14_dp, p.y + 38_dp), pb(b.x - 14_dp, b.y - 12_dp);
+    for (int i = 1; i <= 2; i++) {
+        float gy = std::floor(pa.y + (pb.y - pa.y) * i / 3.f) + 0.5f;
+        for (float x = pa.x; x < pb.x; x += 6_dp) dl->AddLine(ImVec2(x, gy), ImVec2(std::min(x + 2_dp, pb.x), gy), style::col(t.border));
+    }
+    if (count_ < 2) return sz;
+
+    std::vector<ImVec2> pts((size_t)count_);
+    for (int i = 0; i < count_; i++) {
+        float v = samples_[(size_t)((head_ - count_ + i + n) % n)];
+        float k = std::clamp((v - lo) / std::max(1e-6f, hi - lo), 0.f, 1.f);
+        pts[(size_t)i] = ImVec2(pa.x + (pb.x - pa.x) * (float)(i + (n - count_)) / (float)(n - 1), pb.y - (pb.y - pa.y) * k);
+    }
+    // gradient fill under the line
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    ImU32 bot = style::col(t.accent, 0.f);
+    dl->PrimReserve((count_ - 1) * 6, (count_ - 1) * 4);
+    for (int i = 0; i < count_ - 1; i++) {
+        ImDrawIdx idx = (ImDrawIdx)dl->_VtxCurrentIdx;
+        float t0 = (pb.y - pts[(size_t)i].y) / (pb.y - pa.y), t1 = (pb.y - pts[(size_t)i + 1].y) / (pb.y - pa.y);
+        ImU32 c0 = style::col(t.accent, 0.28f * t0 + 0.02f), c1 = style::col(t.accent, 0.28f * t1 + 0.02f);
+        dl->PrimWriteVtx(pts[(size_t)i], uv, c0);
+        dl->PrimWriteVtx(pts[(size_t)i + 1], uv, c1);
+        dl->PrimWriteVtx(ImVec2(pts[(size_t)i + 1].x, pb.y), uv, bot);
+        dl->PrimWriteVtx(ImVec2(pts[(size_t)i].x, pb.y), uv, bot);
+        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 1)); dl->PrimWriteIdx((ImDrawIdx)(idx + 2));
+        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 2)); dl->PrimWriteIdx((ImDrawIdx)(idx + 3));
+    }
+    draw::polyline(pts.data(), count_, t.accent, 1.75_dp, dl);
+    dl->AddCircleFilled(pts.back(), 3_dp, style::col(t.accent));
+    dl->AddCircleFilled(pts.back(), 6_dp, style::col(t.accent, 0.2f));
+    return sz;
+}
+
+} // namespace overlay
+} // namespace ts
+// ---- overlays/keybind_list.cpp -----------------------------------------------------------------
+// overlay::KeybindList: the binds in effect (or all of them), with their keys.
+
+#include <algorithm>
+#include <cmath>
+
+namespace ts {
+namespace overlay {
+using namespace style::literals;
+
+void KeybindList::settings(shell::Group& g) {
+    show_all_ = g.toggle("keybinds_all", "Show inactive binds", false).local()
+        .tooltip("List every bound key, not just the ones in effect. Handy while you learn your binds.");
+}
+
+ImVec2 KeybindList::default_pos(ImVec2 display, ImVec2 size) const { (void)size; return ImVec2(16_dp, display.y * 0.35f); }
+
+ImVec2 KeybindList::draw(Ctx& c) {
+    const style::Colors& t = style::colors();
+    ImDrawList* dl = c.dl;
+    ImVec2 p = c.pos;
+    std::vector<input::Bind> binds = input::binds();
+    bool any_bound = !binds.empty();
+    // by default only what's in effect right now; rows slide in and out as keys activate
+    if (!show_all_.valid() || !show_all_.value()) binds.erase(std::remove_if(binds.begin(), binds.end(), [](const input::Bind& b) { return !b.active; }), binds.end());
+    std::vector<std::string> keys;
+    for (auto& b : binds) keys.push_back(b.id);
+    rows_.update(keys);
+    for (auto& b : binds) last_[b.id] = b;
+
+    const float w = 232_dp, head = 38_dp, row = 28_dp;
+    float rows_h = row * animation::ease_out(rows_.empty_t);
+    for (auto& r : rows_.rows) rows_h += row * animation::ease_out(r.t);
+    float h = std::round(head + rows_h + 8_dp);
+    draw::card(Box(p, p + ImVec2(w, h)), 1.f, 10_dp, dl);
+    list_header(dl, p, w, head, TS_ICON_KEYBOARD, i18n::builtin("ui.keybinds"), (int)binds.size());
+
+    dl->PushClipRect(p + ImVec2(0, head), p + ImVec2(w, h - 2_dp), true);
+    float y = p.y + head + 4_dp;
+    if (rows_.empty_t > 0.01f) {
+        float ea = animation::ease_out(rows_.empty_t);
+        draw::text_in(Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), any_bound ? i18n::builtin("ui.no_active_binds") : i18n::builtin("ui.nothing_bound"),
+                      {.color = t.faint, .alpha = ea, .size = style::TextSize::Small, .dl = dl});
+        y += row * animation::ease_out(rows_.empty_t);
+    }
+    for (auto& r : rows_.rows) {
+        const input::Bind& b = last_[r.key];
+        float et = animation::ease_out(r.t);
+        float ra = et;
+        float slide = animation::distance((1.f - et) * 10_dp);
+        float on = animation::anim(ImGui::GetID(r.key.c_str()), b.active ? 1.f : 0.f, 14.f);
+        float ry = y - row * (1.f - et) * 0.5f;   // rows grow from their centre
+        float cy = ry + row * 0.5f;
+        dl->AddCircleFilled(ImVec2(p.x + 18_dp + slide, cy), 3_dp, style::col(style::mix(t.faint, t.accent, on), ra));
+        if (on > 0.01f) dl->AddCircleFilled(ImVec2(p.x + 18_dp + slide, cy), 3_dp + 3_dp * on, style::col(t.accent, ra * 0.18f * on));
+        Box line(ImVec2(p.x + 30_dp + slide, ry), ImVec2(p.x + w - 14_dp + slide, ry + row));
+        float kw = std::round(draw::text_size(b.key.c_str(), {.size = style::TextSize::Tiny}).x + 12_dp);
+        Box chip = line.take_right(kw, 8_dp).right(kw, 18_dp);
+        dl->AddRectFilled(chip.min, chip.max, style::col(style::mix(t.raised, t.accent, on * 0.18f), ra), 5_dp);
+        draw::text_in(chip, b.key.c_str(), {.color = style::mix(t.muted, t.accent_text, on), .alpha = ra, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = dl});
+        draw::text_in(line, b.label.c_str(), {.color = style::mix(t.muted, t.text, on), .alpha = ra, .size = style::TextSize::Small, .dl = dl});
+        y += row * et;
+    }
+    dl->PopClipRect();
+    for (auto it = last_.begin(); it != last_.end();) it = rows_.find(it->first) ? std::next(it) : last_.erase(it);
+    return ImVec2(w, h);
+}
+
+} // namespace overlay
+} // namespace ts
+// ---- overlays/list.cpp -------------------------------------------------------------------------
+// Helpers for list overlays: rows that fade in and out by key, and the header.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace ts {
+namespace overlay {
+using namespace style::literals;
+
+ListRows::Row* ListRows::find(const std::string& key) {
     for (auto& r : rows) if (r.key == key) return &r;
     return nullptr;
 }
 
-void RowAnim::update(const std::vector<std::string>& keys) {
+void ListRows::update(const std::vector<std::string>& keys) {
     for (auto& r : rows) r.alive = false;
     for (size_t i = 0; i < keys.size(); i++) {
         if (Row* r = find(keys[i])) { r->alive = true; r->order = (int)i; }
@@ -12461,738 +12776,202 @@ void RowAnim::update(const std::vector<std::string>& keys) {
         empty_t = keys.empty() ? 1.f : 0.f;
     }
     last_frame = frame;
-    float k = anim_k(20.f);
-    for (auto& r : rows) ease_toward(r.t, r.alive ? 1.f : 0.f, k, 0.003f);
+    float k = animation::factor(20.f);
+    for (auto& r : rows) animation::ease_toward(r.t, r.alive ? 1.f : 0.f, k, 0.003f);
     rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Row& r) { return !r.alive && r.t < 0.01f; }), rows.end());
     // live rows keep the caller's order; leaving rows stay where they were
     std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.order < b.order; });
-    ease_toward(empty_t, keys.empty() ? 1.f : 0.f, k, 0.003f);
+    animation::ease_toward(empty_t, keys.empty() ? 1.f : 0.f, k, 0.003f);
 }
 
-// header shared by list overlays: icon, title, count badge, divider
-static void list_header(ImDrawList* dl, ImVec2 p, float w, float head, const char* icon, const char* title, int count, float a) {
-    Context& c = ctx();
+void list_header(ImDrawList* dl, ImVec2 p, float w, float head, const char* icon, const char* title, int count) {
+    const style::Colors& t = style::colors();
     Box header = Box::at(p, ImVec2(w, head)).inset(14_dp, 0.f);
     char n[8];
     snprintf(n, sizeof n, "%d", count);
-    float cw = std::max(18_dp, std::round(text_w(c.body, c.fs - 2.5_dp, n) + 12_dp));
+    float cw = std::max(18_dp, std::round(draw::text_size(n, {.size = style::TextSize::Tiny}).x + 12_dp));
     Box badge = header.take_right(cw, 8_dp).right(cw, 18_dp);
-    dl->AddRectFilled(badge.min, badge.max, col(T().raised, a), 9_dp);
-    text_in(dl, c.body, c.fs - 2.5_dp, badge, col(T().muted, a), n, AlignCenter);
-    icon_in(dl, header.take_left(16_dp, 8_dp), 15_dp, col(T().accent_text, a), icon);
-    text_in(dl, c.bold, c.fs - 0.5_dp, header, col(T().text, a), title);
-    dl->AddLine(ImVec2(p.x + 12_dp, p.y + head - 0.5f), ImVec2(p.x + w - 12_dp, p.y + head - 0.5f), col(T().border, a));
+    dl->AddRectFilled(badge.min, badge.max, style::col(t.raised), 9_dp);
+    draw::text_in(badge, n, {.color = t.muted, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = dl});
+    draw::icon_in(header.take_left(16_dp, 8_dp), icon, {.color = t.accent_text, .px = 15_dp, .dl = dl});
+    draw::text_in(header, title, {.color = t.text, .size = style::TextSize::Control, .weight = style::Weight::Bold, .dl = dl});
+    dl->AddLine(ImVec2(p.x + 12_dp, p.y + head - 0.5f), ImVec2(p.x + w - 12_dp, p.y + head - 0.5f), style::col(t.border));
 }
 
-// ---------------------------------------------------------------------------------------------
-// Watermark: logo, title, then segments (user, fps, ping, clock)
-// ---------------------------------------------------------------------------------------------
-ImVec2 Watermark::draw(ImDrawList* dl, ImVec2 p, float a) {
-    Context& c = ctx();
+} // namespace overlay
+} // namespace ts
+// ---- overlays/overlay.cpp ----------------------------------------------------------------------
+// The overlay short forms: graph, custom, spectators, watermark segments.
+
+namespace ts {
+namespace overlay {
+
+Graph& graph(std::string_view id, std::string_view title, std::string_view unit, float min, float max, int samples) {
+    if (Graph* g = find<Graph>(id)) return *g;
+    return add<Graph>(id, title, std::string(unit), min, max, samples);
+}
+
+Overlay& custom(std::string_view id, std::string_view name, Fn fn, bool enabled) {
+    if (Lambda* l = find<Lambda>(id)) { l->set(std::move(fn)); return *l; }   // same id: replace its drawing
+    Opts o;
+    o.visible = enabled;
+    return add<Lambda>(id, name, o, std::move(fn), o);
+}
+
+Overlay& custom(std::string_view id, std::string_view name, Fn fn, const Opts& opts) {
+    if (Lambda* l = find<Lambda>(id)) {   // same id: replace its drawing and options
+        l->set(std::move(fn));
+        bool listed = l->opts().listed;
+        l->opts() = opts;
+        l->opts().listed = listed;   // fixed at registration
+        return *l;
+    }
+    return add<Lambda>(id, name, opts, std::move(fn), opts);
+}
+
+Overlay& spectators(std::function<std::vector<Spectator>()> fn, bool enabled) {
+    if (SpectatorList* s = find<SpectatorList>("spectators")) { s->set(std::move(fn)); return *s; }
+    Opts o;
+    o.visible = enabled;
+    return add<SpectatorList>("spectators", "Spectators", o, std::move(fn));
+}
+
+void watermark_segments(std::function<std::vector<std::string>()> fn) {
+    if (Watermark* w = find<Watermark>("watermark")) w->segments = std::move(fn);
+}
+void watermark_ping(std::function<float()> fn) {
+    if (Watermark* w = find<Watermark>("watermark")) w->ping = std::move(fn);
+}
+
+} // namespace overlay
+} // namespace ts
+// ---- overlays/spectators.cpp -------------------------------------------------------------------
+// overlay::SpectatorList: who is watching you.
+
+#include <algorithm>
+#include <cmath>
+
+namespace ts {
+namespace overlay {
+using namespace style::literals;
+
+ImVec2 SpectatorList::default_pos(ImVec2 display, ImVec2 size) const { return ImVec2(display.x - size.x - 16_dp, display.y * 0.35f); }
+
+ImVec2 SpectatorList::draw(Ctx& c) {
+    const style::Colors& t = style::colors();
+    ImDrawList* dl = c.dl;
+    ImVec2 p = c.pos;
+    std::vector<Spectator> now = fn_ ? fn_() : std::vector<Spectator>();
+    std::vector<std::string> keys;
+    for (auto& s : now) { keys.push_back(s.name); last_[s.name] = s; }
+    rows_.update(keys);
+
+    const float w = 232_dp, head = 38_dp, row = 30_dp;
+    float rows_h = row * animation::ease_out(rows_.empty_t);
+    for (auto& r : rows_.rows) rows_h += row * animation::ease_out(r.t);
+    float h = std::round(head + rows_h + 8_dp);
+    draw::card(Box(p, p + ImVec2(w, h)), 1.f, 10_dp, dl);
+    list_header(dl, p, w, head, TS_ICON_EYE, i18n::builtin("ui.spectators"), (int)now.size());
+
+    dl->PushClipRect(p + ImVec2(0, head), p + ImVec2(w, h - 2_dp), true);
+    float y = p.y + head + 4_dp;
+    if (rows_.empty_t > 0.01f) {
+        float ea = animation::ease_out(rows_.empty_t);
+        draw::text_in(Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), i18n::builtin("ui.nobody_watching"),
+                      {.color = t.faint, .alpha = ea, .size = style::TextSize::Small, .dl = dl});
+        y += row * animation::ease_out(rows_.empty_t);
+    }
+    for (auto& r : rows_.rows) {
+        const Spectator& s = last_[r.key];
+        float et = animation::ease_out(r.t);
+        float ra = et;
+        float slide = animation::distance((1.f - et) * 10_dp);
+        float ry = y - row * (1.f - et) * 0.5f;
+        Box line(ImVec2(p.x + 12_dp + slide, ry), ImVec2(p.x + w - 14_dp + slide, ry + row));
+        Box av = line.take_left(20_dp, 8_dp).left(20_dp, 20_dp);
+        draw::initials(av.center(), 10_dp, s.name, style::mix(t.raised, t.accent, 0.2f), t.accent_text, ra, dl);
+        if (!s.detail.empty()) {
+            float dw = std::round(draw::text_size(s.detail.c_str(), {.size = style::TextSize::Tiny}).x + 12_dp);
+            Box chip = line.take_right(dw, 8_dp).right(dw, 18_dp);
+            dl->AddRectFilled(chip.min, chip.max, style::col(t.raised, ra), 5_dp);
+            draw::text_in(chip, s.detail.c_str(), {.color = t.muted, .alpha = ra, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = dl});
+        }
+        draw::text_in(line, s.name.c_str(), {.color = t.text, .alpha = ra, .size = style::TextSize::Small, .dl = dl});
+        y += row * et;
+    }
+    dl->PopClipRect();
+    for (auto it = last_.begin(); it != last_.end();) it = rows_.find(it->first) ? std::next(it) : last_.erase(it);
+    return ImVec2(w, h);
+}
+
+} // namespace overlay
+} // namespace ts
+// ---- overlays/watermark.cpp --------------------------------------------------------------------
+// overlay::Watermark: logo, title, then segments (user, fps, ping, clock).
+
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+
+namespace ts {
+namespace overlay {
+using namespace style::literals;
+
+ImVec2 Watermark::draw(Ctx& c) {
+    const style::Colors& t = style::colors();
+    ImDrawList* dl = c.dl;
+    ImVec2 p = c.pos;
+    const shell::Options& opt = shell::options();
     struct Seg { const char* icon; std::string text; ImVec4 color; };
     std::vector<Seg> segs;
-    if (c.watermark_fn) for (auto& s : c.watermark_fn()) segs.push_back({nullptr, s, T().muted});
+    if (segments) for (auto& s : segments()) segs.push_back({nullptr, s, t.muted});
     else {
         char fps[32], clock[16];
         snprintf(fps, sizeof fps, "%.0f fps", ImGui::GetIO().Framerate);
         std::time_t now = std::time(nullptr);
         std::strftime(clock, sizeof clock, "%H:%M", std::localtime(&now));
-        segs.push_back({TS_ICON_USER, c.user_name, T().muted});
-        segs.push_back({TS_ICON_ACTIVITY, fps, T().muted});
-        if (c.ping_fn) {
-            float ms = c.ping_fn();
+        segs.push_back({TS_ICON_USER, shell::user_name(), t.muted});
+        segs.push_back({TS_ICON_ACTIVITY, fps, t.muted});
+        if (ping) {
+            float ms = ping();
             if (ms >= 0.f) {
-                char ping[32];
-                snprintf(ping, sizeof ping, "%.0f ms", ms);
+                char pg[32];
+                snprintf(pg, sizeof pg, "%.0f ms", ms);
                 // green / amber / red, softened so it reads as information rather than an alert
-                ImVec4 pc = ms < 60.f ? T().success : ms < 120.f ? T().warning : T().danger;
-                segs.push_back({TS_ICON_WIFI, ping, mix(T().muted, pc, 0.85f)});
+                ImVec4 pc = ms < 60.f ? t.success : ms < 120.f ? t.warning : t.danger;
+                segs.push_back({TS_ICON_WIFI, pg, style::mix(t.muted, pc, 0.85f)});
             }
         }
-        segs.push_back({TS_ICON_CLOCK, clock, T().muted});
+        segs.push_back({TS_ICON_CLOCK, clock, t.muted});
     }
-    const float h = 34_dp, fs = c.fs - 0.5_dp, logo_s = 20_dp, gap = 12_dp, iw = 13_dp, igap = 6_dp;
-    float title_w = text_w(c.bold, fs, c.opt.title.c_str());
+    const draw::TextOpts body{.size = style::TextSize::Control, .dl = dl};
+    const draw::TextOpts bold{.size = style::TextSize::Control, .weight = style::Weight::Bold, .dl = dl};
+    const float h = 34_dp, logo_s = 20_dp, gap = 12_dp, iw = 13_dp, igap = 6_dp;
+    float title_w = draw::text_size(opt.title.c_str(), bold).x;
     float w = gap + logo_s + 8_dp + title_w + gap;
-    for (auto& s : segs) w += 1.f + gap + (s.icon ? iw + igap : 0.f) + text_w(c.body, fs, s.text.c_str()) + gap;
+    for (auto& s : segs) w += 1.f + gap + (s.icon ? iw + igap : 0.f) + draw::text_size(s.text.c_str(), body).x + gap;
     w = std::round(w);
     Box row = Box::at(p, ImVec2(w, h));
-    card(dl, row.min, row.max, a, 9_dp);
+    draw::card(row, 1.f, 9_dp, dl);
     row = row.inset(gap, 0.f);
     Box logo = row.take_left(logo_s, 8_dp).left(logo_s, logo_s);
-    dl->AddRectFilled(logo.min, logo.max, col(T().accent, a), 6_dp);
-    icon_in(dl, logo, 12_dp, col(T().on_accent, a), c.opt.logo_icon);
-    text_in(dl, c.bold, fs, row.take_left(title_w, gap), col(T().text, a), c.opt.title.c_str());
+    dl->AddRectFilled(logo.min, logo.max, style::col(t.accent), 6_dp);
+    draw::icon_in(logo, opt.logo_icon, {.color = t.on_accent, .px = 12_dp, .dl = dl});
+    draw::TextOpts title = bold;
+    title.color = t.text;
+    draw::text_in(row.take_left(title_w, gap), opt.title.c_str(), title);
     for (auto& s : segs) {
         Box div = row.take_left(1.f, gap);
-        dl->AddRectFilled(ImVec2(div.min.x, p.y + 11_dp), ImVec2(div.min.x + 1.f, p.y + h - 11_dp), col(T().border, a));
-        if (s.icon) icon_in(dl, row.take_left(iw, igap), 13_dp, col(s.color, a * 0.85f), s.icon);
-        text_in(dl, c.body, fs, row.take_left(text_w(c.body, fs, s.text.c_str()), gap), col(s.color, a), s.text.c_str());
+        dl->AddRectFilled(ImVec2(div.min.x, p.y + 11_dp), ImVec2(div.min.x + 1.f, p.y + h - 11_dp), style::col(t.border));
+        if (s.icon) draw::icon_in(row.take_left(iw, igap), s.icon, {.color = s.color, .alpha = 0.85f, .px = 13_dp, .dl = dl});
+        draw::TextOpts o = body;
+        o.color = s.color;
+        draw::text_in(row.take_left(draw::text_size(s.text.c_str(), body).x, gap), s.text.c_str(), o);
     }
     return ImVec2(w, h);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Keybind list: toggles with a key, standalone keybinds and value binds
-// ---------------------------------------------------------------------------------------------
-static void collect_binds(std::vector<BindRow>& out) {
-    Context& c = ctx();
-    char kb[48];
-    for (auto& tab : c.tabs)
-        for (auto& sub : tab->subs_)
-            for (auto& g : sub->groups_)
-                for (auto& it : g->items_) {
-                    if (it->bind && (it->s->kind != Kind::Bool || it->s->stored().b) && ((Keybind*)it->bind->ptr())->key != ImGuiKey_None) {
-                        key_label(*(Keybind*)it->bind->ptr(), kb, sizeof kb);
-                        out.push_back({it->bind->path, it->label, kb, detail::active(it->s)});
-                    } else if (it->s && it->s->kind == Kind::Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {
-                        key_label(*(Keybind*)it->s->ptr(), kb, sizeof kb);
-                        out.push_back({it->s->path, it->label, kb, detail::active(it->s)});
-                    }
-                    if (it->s && it->s->vb) {
-                        for (size_t i = 0; i < it->s->vbinds.size(); i++) {
-                            const ValueBind& b = it->s->vbinds[i];
-                            if (b.key.key == ImGuiKey_None) continue;
-                            key_label(b.key, kb, sizeof kb);
-                            std::string label = it->label;
-                            if (b.action != VB_Cycle) label += "  " + format_value(*it, b.value);
-                            out.push_back({it->s->path + "#" + std::to_string(i), label, kb, b.active});
-                        }
-                    }
-                }
-}
-
-ImVec2 KeybindList::draw(ImDrawList* dl, ImVec2 p, float a) {
-    Context& c = ctx();
-    std::vector<BindRow> binds;
-    collect_binds(binds);
-    bool any_bound = !binds.empty();
-    // by default only what's in effect right now; rows slide in and out as keys activate
-    if (!show_all.valid() || !raw(show_all)) binds.erase(std::remove_if(binds.begin(), binds.end(), [](const BindRow& b) { return !b.on; }), binds.end());
-    std::vector<std::string> keys;
-    for (auto& b : binds) keys.push_back(b.key);
-    anim.update(keys);
-    for (auto& b : binds) last[b.key] = b;
-
-    const float w = 232_dp, head = 38_dp, row = 28_dp;
-    float rows_h = row * ease_out(anim.empty_t);
-    for (auto& r : anim.rows) rows_h += row * ease_out(r.t);
-    float h = std::round(head + rows_h + 8_dp);
-    card(dl, p, p + ImVec2(w, h), a, 10_dp);
-    list_header(dl, p, w, head, TS_ICON_KEYBOARD, ui_text("ui.keybinds"), (int)binds.size(), a);
-
-    dl->PushClipRect(p + ImVec2(0, head), p + ImVec2(w, h - 2_dp), true);
-    float y = p.y + head + 4_dp;
-    if (anim.empty_t > 0.01f) {
-        float ea = a * ease_out(anim.empty_t);
-        text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), col(T().faint, ea), any_bound ? ui_text("ui.no_active_binds") : ui_text("ui.nothing_bound"));
-        y += row * ease_out(anim.empty_t);
-    }
-    for (auto& r : anim.rows) {
-        const BindRow& b = last[r.key];
-        float et = ease_out(r.t);
-        float ra = a * et;
-        float slide = motion_px((1.f - et) * 10_dp);
-        float on = ts::anim(ImHashStr(r.key.c_str()), b.on ? 1.f : 0.f, 14.f);
-        float ry = y - row * (1.f - et) * 0.5f;   // rows grow from their centre
-        float cy = ry + row * 0.5f;
-        dl->AddCircleFilled(ImVec2(p.x + 18_dp + slide, cy), 3_dp, col(mix(T().faint, T().accent, on), ra));
-        if (on > 0.01f) dl->AddCircleFilled(ImVec2(p.x + 18_dp + slide, cy), 3_dp + 3_dp * on, col(T().accent, ra * 0.18f * on));
-        Box line(ImVec2(p.x + 30_dp + slide, ry), ImVec2(p.x + w - 14_dp + slide, ry + row));
-        float kw = std::round(text_w(c.body, c.fs - 2.5_dp, b.chip.c_str()) + 12_dp);
-        Box chip = line.take_right(kw, 8_dp).right(kw, 18_dp);
-        dl->AddRectFilled(chip.min, chip.max, col(mix(T().raised, T().accent, on * 0.18f), ra), 5_dp);
-        text_in(dl, c.body, c.fs - 2.5_dp, chip, col(mix(T().muted, T().accent_text, on), ra), b.chip.c_str(), AlignCenter);
-        text_in(dl, c.body, c.fs - 1_dp, line, col(mix(T().muted, T().text, on), ra), b.label.c_str());
-        y += row * et;
-    }
-    dl->PopClipRect();
-    for (auto it = last.begin(); it != last.end();) it = anim.find(it->first) ? std::next(it) : last.erase(it);
-    return ImVec2(w, h);
-}
-
-ImVec2 KeybindList::default_pos(ImVec2 display, ImVec2 size) const { (void)size; return ImVec2(16_dp, display.y * 0.35f); }
-
-// ---------------------------------------------------------------------------------------------
-// Spectators
-// ---------------------------------------------------------------------------------------------
-ImVec2 SpectatorList::draw(ImDrawList* dl, ImVec2 p, float a) {
-    Context& c = ctx();
-    std::vector<Spectator> now = fn ? fn() : std::vector<Spectator>();
-    std::vector<std::string> keys;
-    for (auto& s : now) { keys.push_back(s.name); last[s.name] = s; }
-    anim.update(keys);
-
-    const float w = 232_dp, head = 38_dp, row = 30_dp;
-    float rows_h = row * ease_out(anim.empty_t);
-    for (auto& r : anim.rows) rows_h += row * ease_out(r.t);
-    float h = std::round(head + rows_h + 8_dp);
-    card(dl, p, p + ImVec2(w, h), a, 10_dp);
-    list_header(dl, p, w, head, TS_ICON_EYE, ui_text("ui.spectators"), (int)now.size(), a);
-
-    dl->PushClipRect(p + ImVec2(0, head), p + ImVec2(w, h - 2_dp), true);
-    float y = p.y + head + 4_dp;
-    if (anim.empty_t > 0.01f) {
-        float ea = a * ease_out(anim.empty_t);
-        text_in(dl, c.body, c.fs - 1_dp, Box(ImVec2(p.x + 14_dp, y), ImVec2(p.x + w - 14_dp, y + row)), col(T().faint, ea), ui_text("ui.nobody_watching"));
-        y += row * ease_out(anim.empty_t);
-    }
-    for (auto& r : anim.rows) {
-        const Spectator& s = last[r.key];
-        float et = ease_out(r.t);
-        float ra = a * et;
-        float slide = motion_px((1.f - et) * 10_dp);
-        float ry = y - row * (1.f - et) * 0.5f;
-        Box line(ImVec2(p.x + 12_dp + slide, ry), ImVec2(p.x + w - 14_dp + slide, ry + row));
-        Box av = line.take_left(20_dp, 8_dp).left(20_dp, 20_dp);
-        initials_disc(dl, av.center(), 10_dp, s.name, mix(T().raised, T().accent, 0.2f), T().accent_text, ra);
-        if (!s.detail.empty()) {
-            float dw = std::round(text_w(c.body, c.fs - 2.5_dp, s.detail.c_str()) + 12_dp);
-            Box chip = line.take_right(dw, 8_dp).right(dw, 18_dp);
-            dl->AddRectFilled(chip.min, chip.max, col(T().raised, ra), 5_dp);
-            text_in(dl, c.body, c.fs - 2.5_dp, chip, col(T().muted, ra), s.detail.c_str(), AlignCenter);
-        }
-        text_in(dl, c.body, c.fs - 1_dp, line, col(T().text, ra), s.name.c_str());
-        y += row * et;
-    }
-    dl->PopClipRect();
-    for (auto it = last.begin(); it != last.end();) it = anim.find(it->first) ? std::next(it) : last.erase(it);
-    return ImVec2(w, h);
-}
-
-ImVec2 SpectatorList::default_pos(ImVec2 display, ImVec2 size) const { return ImVec2(display.x - size.x - 16_dp, display.y * 0.35f); }
-
-// ---------------------------------------------------------------------------------------------
-// Graph
-// ---------------------------------------------------------------------------------------------
-void Graph::push(float v) {
-    if (samples.empty()) return;
-    samples[head] = v;
-    head = (head + 1) % (int)samples.size();
-    count = std::min(count + 1, (int)samples.size());
-}
-
-ImVec2 Graph::default_pos(ImVec2 display, ImVec2 sz) const { return ImVec2((display.x - sz.x) * 0.5f, display.y - sz.y - 28_dp); }
-
-ImVec2 Graph::draw(ImDrawList* dl, ImVec2 p, float a) {
-    Context& c = ctx();
-    ImVec2 sz(dp(size.x), dp(size.y));
-    ImVec2 b = p + sz;
-    card(dl, p, b, a, 10_dp);
-    int n = (int)samples.size();
-    float cur = count ? samples[(head - 1 + n) % n] : 0.f;
-
-    // title, value and unit share one baseline
-    char val[32];
-    snprintf(val, sizeof val, fmt, cur);
-    float base = std::round(p.y + 14_dp + cap_height(c.bold, c.fs + 2_dp));
-    float uw = unit.empty() ? 0.f : text_w(c.body, c.fs - 2_dp, unit.c_str()) + 4_dp;
-    float vw = text_w(c.bold, c.fs + 2_dp, val);
-    text_on_baseline(dl, c.body, c.fs - 1.5_dp, p.x + 14_dp, base, col(T().muted, a), title.c_str());
-    text_on_baseline(dl, c.bold, c.fs + 2_dp, b.x - 14_dp - uw - vw, base, col(T().text, a), val);
-    if (!unit.empty()) text_on_baseline(dl, c.body, c.fs - 2_dp, b.x - 14_dp - uw + 4_dp, base, col(T().faint, a), unit.c_str());
-
-    // auto range eases so the curve doesn't jump
-    float hi = max, lo = min;
-    if (max <= min) {
-        float m = 1e-3f;
-        for (int i = 0; i < count; i++) m = std::max(m, samples[(head - count + i + n) % n]);
-        float target = m * 1.15f;
-        shown_max += (target - shown_max) * (1.f - std::exp(-4.f * c.dt));
-        hi = shown_max;
-    }
-    ImVec2 pa(p.x + 14_dp, p.y + 38_dp), pb(b.x - 14_dp, b.y - 12_dp);
-    for (int i = 1; i <= 2; i++) {
-        float gy = std::floor(pa.y + (pb.y - pa.y) * i / 3.f) + 0.5f;
-        for (float x = pa.x; x < pb.x; x += 6_dp) dl->AddLine(ImVec2(x, gy), ImVec2(std::min(x + 2_dp, pb.x), gy), col(T().border, a));
-    }
-    if (count < 2) return sz;
-
-    std::vector<ImVec2> pts((size_t)count);
-    for (int i = 0; i < count; i++) {
-        float v = samples[(head - count + i + n) % n];
-        float t = saturate((v - lo) / std::max(1e-6f, hi - lo));
-        pts[i] = ImVec2(pa.x + (pb.x - pa.x) * (float)(i + (n - count)) / (float)(n - 1), pb.y - (pb.y - pa.y) * t);
-    }
-    // gradient fill under the line
-    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
-    ImU32 bot = col(T().accent, 0.f);
-    dl->PrimReserve((count - 1) * 6, (count - 1) * 4);
-    for (int i = 0; i < count - 1; i++) {
-        ImDrawIdx idx = (ImDrawIdx)dl->_VtxCurrentIdx;
-        float t0 = (pb.y - pts[i].y) / (pb.y - pa.y), t1 = (pb.y - pts[i + 1].y) / (pb.y - pa.y);
-        ImU32 c0 = col(T().accent, a * 0.28f * t0 + 0.02f * a), c1 = col(T().accent, a * 0.28f * t1 + 0.02f * a);
-        dl->PrimWriteVtx(pts[i], uv, c0);
-        dl->PrimWriteVtx(pts[i + 1], uv, c1);
-        dl->PrimWriteVtx(ImVec2(pts[i + 1].x, pb.y), uv, bot);
-        dl->PrimWriteVtx(ImVec2(pts[i].x, pb.y), uv, bot);
-        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 1)); dl->PrimWriteIdx((ImDrawIdx)(idx + 2));
-        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 2)); dl->PrimWriteIdx((ImDrawIdx)(idx + 3));
-    }
-    polyline(dl, pts.data(), count, col(T().accent, a), 1.75_dp);
-    dl->AddCircleFilled(pts.back(), 3_dp, col(T().accent, a));
-    dl->AddCircleFilled(pts.back(), 6_dp, col(T().accent, a * 0.2f));
-    return sz;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Registry, dragging
-// ---------------------------------------------------------------------------------------------
-// Settings > Overlays exists only while there's an overlay to list. It's created with the first
-// one, in the place it had when init() ran (hosts may add their own Settings subtabs afterwards).
-static Subtab& overlays_subtab() {
-    Context& c = ctx();
-    Tab* t = c.settings_tab;
-    std::string slug = slugify("Overlays");
-    for (auto& s : t->subs_) if (s->slug_ == slug) return *s;
-    Subtab* active = t->subs_.empty() ? nullptr : t->subs_[(size_t)std::min(std::max(t->active_, 0), (int)t->subs_.size() - 1)].get();
-    Subtab& sub = t->subtab("Overlays");
-    int at = c.overlays_sub_at;
-    if (at >= 0 && at < (int)t->subs_.size() - 1) std::rotate(t->subs_.begin() + at, t->subs_.end() - 1, t->subs_.end());
-    for (size_t i = 0; i < t->subs_.size(); i++) if (t->subs_[i].get() == active) t->active_ = (int)i;   // keep the open subtab open
-    sub.group("Widgets", 0);
-    Group& g = sub.group("Layout", 1);
-    g.text("Open the menu and drag any widget to move it. Hold Shift while dragging to snap it to the grid.");
-    g.button("Reset positions", [] {
-        for (auto& o : ctx().overlays) o->pos.set(ImVec2(-1, -1));
-    }, TS_ICON_ROTATE_CCW);
-    return sub;
-}
-
-static Group* overlays_group() { return &overlays_subtab().group("Widgets", 0); }
-
-static void register_overlay(Overlay* o, std::string_view id, std::string_view name, bool enabled, bool listed = true) {
-    o->id = std::string(id);
-    o->name = std::string(name);
-    Setting* en = make_setting("overlays." + o->id + ".enabled", Kind::Bool);
-    en->cur.b = en->def.b = enabled;
-    if (!listed) { en->transient = true; en->history = false; }   // the host's to show and hide
-    // where it sits, as a fraction of the free space (x10000), so a resolution change keeps it in
-    // the same place relative to the screen: right-edge widgets stay on the right edge, centred stay centred
-    Setting* pos = make_setting("overlays." + o->id + ".anchor", Kind::Vec2);
-    pos->cur.v = pos->def.v = ImVec2(-1, -1);
-    pos->local = true;
-    o->enabled = Var<bool>(en);
-    o->pos = Var<ImVec2>(pos);
-    o->alpha_ = enabled ? 1.f : 0.f;
-    o->opts.listed = listed;
-    if (!listed) return;
-    // a toggle for it in Settings > Overlays
-    Row* it = add_row_for(overlays_group(), id, name, std::make_unique<component::Toggle>(), en);
-    pos->owner = it;
-    pos->role = "position";
-    if (!ctx().first_frame) apply_language();   // registered after the language was applied
-}
-
-// The keybind list sits right after the watermark (in the overlay order and in Settings), however
-// late it's registered, so it looks the same as when it was always there.
-static void register_keybind_list(bool late) {
-    Context& c = ctx();
-    if (c.keybinds_registered) return;
-    c.keybinds_registered = true;
-    size_t first_setting = c.settings.size();
-    Group* g = overlays_group();
-    size_t first_item = g->items_.size();
-    auto* kb = new KeybindList();
-    register_overlay(kb, "keybinds", "Keybind list", false);
-    Var<bool> kb_on = kb->enabled;
-    kb->show_all = g->toggle("keybinds_all", "Show inactive binds", false).local()
-        .tooltip("List every bound key, not just the ones in effect. Handy while you learn your binds.")
-        .visible_if([kb_on] { return raw(kb_on); });
-    size_t at = 0;
-    for (size_t i = 0; i < c.overlays.size(); i++) if (c.overlays[i]->id == "watermark") at = i + 1;
-    c.overlays.emplace(c.overlays.begin() + (std::ptrdiff_t)at, kb);
-    size_t item_at = 0;
-    for (size_t i = 0; i < first_item; i++) if (g->items_[i]->id == "watermark") item_at = i + 1;
-    std::rotate(g->items_.begin() + (std::ptrdiff_t)item_at, g->items_.begin() + (std::ptrdiff_t)first_item, g->items_.end());
-    if (late) {
-        std::vector<Setting*> fresh;
-        for (size_t i = first_setting; i < c.settings.size(); i++) fresh.push_back(&c.settings[i]);
-        config_load_late(fresh);
-    }
-    if (!c.first_frame) apply_language();
-}
-
-// Anything for the keybind list to show: a key slot on a toggle, a keybind row (other than the
-// menu key) or a value bind.
-static bool app_has_binds() {
-    Context& c = ctx();
-    Setting* menu = c.menu_key.setting();
-    for (Setting& s : c.settings) {
-        if (s.kind == Kind::Key && &s != menu) return true;
-        if (s.vb && !((std::string*)s.vb->ptr())->empty()) return true;
-    }
-    return false;
-}
-
-void overlays_init() {
-    Context& c = ctx();
-    c.overlays_sub_at = (int)c.settings_tab->subs_.size();
-    if (c.opt.watermark) {
-        auto* wm = new Watermark();
-        register_overlay(wm, "watermark", "Watermark", true);
-        c.overlays.emplace_back(wm);
-    }
-    if (c.opt.keybind_list == KeybindListMode::Always) register_keybind_list(false);
-}
-
-void overlays_poll(bool late) {
-    Context& c = ctx();
-    if (c.keybinds_registered || c.opt.keybind_list != KeybindListMode::Auto) return;
-    if (app_has_binds()) register_keybind_list(late);
-}
-
-Graph& overlay::graph(std::string_view id, std::string_view title, std::string_view unit, float mn, float mx, int n) {
-    Context& c = ctx();
-    std::string reg_id(id);
-    for (auto& o : c.overlays) {
-        if (o->id != reg_id) continue;
-        if (Graph* g = dynamic_cast<Graph*>(o.get())) return *g;
-        IM_ASSERT(false && "overlay id already used by another kind of overlay");
-        reg_id += ".graph";   // release builds: register it under a distinct id instead
-    }
-    auto* g = new Graph();
-    g->title = g->title_src = std::string(title);
-    g->unit = g->unit_src = std::string(unit);
-    g->min = mn;
-    g->max = mx;
-    g->samples.assign((size_t)std::max(2, n), 0.f);
-    register_overlay(g, reg_id, title, true);
-    c.overlays.emplace_back(g);
-    return *g;
-}
-
-Overlay& overlay::custom(std::string_view id, std::string_view name, std::function<ImVec2(ImDrawList*, ImVec2, float)> fn, bool enabled) {
-    Context& c = ctx();
-    std::string reg_id(id);
-    for (auto& e : c.overlays) {
-        if (e->id != reg_id) continue;
-        if (auto* co = dynamic_cast<CustomOverlay*>(e.get())) { co->fn = std::move(fn); return *co; }   // same id: replace its drawing
-        IM_ASSERT(false && "overlay id already used by another kind of overlay");
-        reg_id += ".custom";
-    }
-    auto* o = new CustomOverlay();
-    o->fn = std::move(fn);
-    register_overlay(o, reg_id, name, enabled);
-    c.overlays.emplace_back(o);
-    return *o;
-}
-
-Overlay& overlay::custom(std::string_view id, std::string_view name, std::function<ImVec2(ImDrawList*, ImVec2, float)> fn, const OverlayOpts& opts) {
-    Context& c = ctx();
-    std::string reg_id(id);
-    for (auto& e : c.overlays) {
-        if (e->id != reg_id) continue;
-        if (auto* co = dynamic_cast<CustomOverlay*>(e.get())) {   // same id: replace its drawing and options
-            co->fn = std::move(fn);
-            co->style_fade = true;
-            bool listed = co->opts.listed;
-            co->opts = opts;
-            co->opts.listed = listed;   // fixed at registration
-            return *co;
-        }
-        IM_ASSERT(false && "overlay id already used by another kind of overlay");
-        reg_id += ".custom";
-    }
-    auto* o = new CustomOverlay();
-    o->fn = std::move(fn);
-    o->style_fade = true;
-    o->opts = opts;
-    register_overlay(o, reg_id, name, opts.visible, opts.listed);
-    c.overlays.emplace_back(o);
-    return *o;
-}
-
-Overlay& overlay::spectators(std::function<std::vector<Spectator>()> fn, bool enabled) {
-    Context& c = ctx();
-    for (auto& o : c.overlays)
-        if (auto* sl = dynamic_cast<SpectatorList*>(o.get())) { sl->fn = std::move(fn); return *sl; }
-    auto* s = new SpectatorList();
-    s->fn = std::move(fn);
-    std::string reg_id = "spectators";
-    for (auto& o : c.overlays) if (o->id == reg_id) { IM_ASSERT(false && "overlay id already used by another kind of overlay"); reg_id += ".list"; }
-    register_overlay(s, reg_id, "Spectators", enabled);
-    c.overlays.emplace_back(s);
-    return *s;
-}
-
-void overlay::watermark_segments(std::function<std::vector<std::string>()> fn) { ctx().watermark_fn = std::move(fn); }
-void overlay::watermark_ping(std::function<float()> fn) { ctx().ping_fn = std::move(fn); }
-
-// An anchored position: left / centre / right and top / middle / bottom of the display, the offset
-// (design px) in from the anchored edges, so it lands in the same place at any resolution.
-static ImVec2 anchored_pos(const OverlayOpts& o, ImVec2 disp, ImVec2 sz) {
-    int col_ = 0, row_ = 0;
-    switch (o.anchor) {
-    case Anchor::None: case Anchor::TopLeft: break;
-    case Anchor::Top: col_ = 1; break;
-    case Anchor::TopRight: col_ = 2; break;
-    case Anchor::Left: row_ = 1; break;
-    case Anchor::Center: col_ = 1; row_ = 1; break;
-    case Anchor::Right: col_ = 2; row_ = 1; break;
-    case Anchor::BottomLeft: row_ = 2; break;
-    case Anchor::Bottom: col_ = 1; row_ = 2; break;
-    case Anchor::BottomRight: col_ = 2; row_ = 2; break;
-    }
-    ImVec2 off(dp(o.offset.x), dp(o.offset.y));
-    float x = col_ == 0 ? off.x : col_ == 1 ? (disp.x - sz.x) * 0.5f + off.x : disp.x - sz.x - off.x;
-    float y = row_ == 0 ? off.y : row_ == 1 ? (disp.y - sz.y) * 0.5f + off.y : disp.y - sz.y - off.y;
-    return ImVec2(std::round(x), std::round(y));
-}
-
-// While dragging, widgets snap to a grid (either edge of the widget can land on a line) and to
-// the screen's centre lines. The widget eases to its snapped spot.
-static float grid() { return 16_dp; }
-
-static float snap_axis(float raw, float size, float disp, float& guide) {
-    float centre = disp * 0.5f, g = grid();
-    if (std::fabs(raw + size * 0.5f - centre) < 10_dp) { guide = centre; return centre - size * 0.5f; }
-    float lead = std::round(raw / g) * g;
-    float trail = std::round((raw + size) / g) * g - size;
-    float v = std::fabs(lead - raw) <= std::fabs(trail - raw) ? lead : trail;
-    // keep a grid-aligned margin from the screen edges
-    return clampf(v, g, std::max(g, disp - size - g));
-}
-
-static void draw_grid(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
-    Context& c = ctx();
-    const Theme& th = c.theme;
-    float a = ease_out(t), g = grid();
-    dl->AddRectFilled(ImVec2(0, 0), disp, col(ImVec4(0, 0, 0, 1), 0.38f * a));
-    // cells, with heavier lines and little squares every 4 cells so you can count at a glance
-    float minor = (0.05f + 0.05f * snap_t) * a, major = (0.10f + 0.10f * snap_t) * a;
-    int i = 1;
-    for (float x = g; x < disp.x; x += g, i++) dl->AddRectFilled(ImVec2(std::floor(x), 0), ImVec2(std::floor(x) + 1.f, disp.y), col(ImVec4(1, 1, 1, 1), i % 4 == 0 ? major : minor));
-    i = 1;
-    for (float y = g; y < disp.y; y += g, i++) dl->AddRectFilled(ImVec2(0, std::floor(y)), ImVec2(disp.x, std::floor(y) + 1.f), col(ImVec4(1, 1, 1, 1), i % 4 == 0 ? major : minor));
-    float sq = 2_dp;
-    for (float x = g * 4.f; x < disp.x; x += g * 4.f)
-        for (float y = g * 4.f; y < disp.y; y += g * 4.f)
-            dl->AddRectFilled(ImVec2(std::floor(x) - sq + 0.5f, std::floor(y) - sq + 0.5f), ImVec2(std::floor(x) + sq + 0.5f, std::floor(y) + sq + 0.5f), col(ImVec4(1, 1, 1, 1), (0.30f + 0.25f * snap_t) * a));
-    // centre guides light up when a widget snaps to them
-    float gx = anim(ImHashStr("tessera_guide_x"), c.snap_guides.x >= 0.f ? 1.f : 0.f, 20.f);
-    float gy = anim(ImHashStr("tessera_guide_y"), c.snap_guides.y >= 0.f ? 1.f : 0.f, 20.f);
-    float cx = std::floor(disp.x * 0.5f), cy = std::floor(disp.y * 0.5f);
-    dl->AddRectFilled(ImVec2(cx, 0), ImVec2(cx + 1.f, disp.y), col(th.accent, (0.10f + 0.7f * gx) * a));
-    dl->AddRectFilled(ImVec2(0, cy), ImVec2(disp.x, cy + 1.f), col(th.accent, (0.10f + 0.7f * gy) * a));
-}
-
-// "Hold Shift to snap" pill at the top of the screen while dragging
-static void draw_drag_hint(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
-    Context& c = ctx();
-    const Theme& th = c.theme;
-    float a = ease_out(t), ca = 1.f;
-    push_panel_fade(a);
-    const char* text = snap_t > 0.5f ? ui_text("ui.snapping") : ui_text("ui.hold_shift");
-    const float h = 34_dp, fs = c.fs - 1_dp;
-    float tw = text_w(c.body, fs, text);
-    float w = std::round(14_dp + 16_dp + 8_dp + tw + 14_dp);
-    Box pill = Box::at(ImVec2(std::round((disp.x - w) * 0.5f), std::round(18_dp - motion_px((1.f - a) * 8_dp))), ImVec2(w, h));
-    draw_card(dl, pill.min, pill.max, 1.f, h * 0.5f);
-    Box row = pill.inset(14_dp, 0.f);
-    ImVec4 ic = mix(th.muted, th.accent_text, snap_t);
-    icon_in(dl, row.take_left(16_dp, 8_dp), 15_dp, col(ic, ca), snap_t > 0.5f ? TS_ICON_MAGNET : TS_ICON_ARROW_BIG_UP);
-    text_in(dl, c.body, fs, row, col(mix(th.text, th.accent_text, snap_t), ca), text);
-    pop_fade();
-}
-
-void overlays_frame() {
-    Context& c = ctx();
-    ImGuiIO& io = ImGui::GetIO();
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
-    ImVec2 disp = io.DisplaySize;
-    bool editing = c.open && c.open_t > 0.5f;
-    bool over_window = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) || ImGui::IsAnyItemActive();
-
-    if (c.dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { fire_changed(c.dragging->pos.setting()); c.dragging = nullptr; }
-    if (!editing || (c.dragging && !c.dragging->opts.draggable)) c.dragging = nullptr;
-    ease_toward(c.grid_t, c.dragging ? 1.f : 0.f, anim_k(14.f), 0.001f);   // also drives the menu's fade (draw_menu)
-    c.snap_guides = ImVec2(-1, -1);
-
-    // positions first (so the grid can show guides), then the grid, then the widgets
-    std::vector<ImVec2> target(c.overlays.size());
-    for (size_t i = 0; i < c.overlays.size(); i++) {
-        Overlay& o = *c.overlays[i];
-        ImVec2 sz = o.size_.x > 0.f ? o.size_ : ImVec2(200_dp, 60_dp);
-        ImVec2 room(std::max(0.f, disp.x - sz.x), std::max(0.f, disp.y - sz.y));
-        ImVec2 n = raw(o.pos), p;
-        if ((n.x < 0.f && n.y < 0.f) || !o.opts.draggable)   // not moved by the user (or can't be): its anchor or default
-            p = o.opts.anchor != Anchor::None ? anchored_pos(o.opts, disp, sz) : o.default_pos(disp, sz);
-        else p = ImVec2(n.x / 10000.f * room.x, n.y / 10000.f * room.y);
-        if (c.dragging == &o) {
-            ImVec2 want = io.MousePos - c.drag_offset;
-            if (io.KeyShift) p = ImVec2(snap_axis(want.x, sz.x, disp.x, c.snap_guides.x), snap_axis(want.y, sz.y, disp.y, c.snap_guides.y));
-            else p = want;   // free move; Shift snaps
-            raw(o.pos) = ImVec2(room.x > 0.f ? std::round(saturate(p.x / room.x) * 10000.f) : 0.f, room.y > 0.f ? std::round(saturate(p.y / room.y) * 10000.f) : 0.f);
-        }
-        p.x = clampf(p.x, 0.f, std::max(0.f, disp.x - sz.x));
-        p.y = clampf(p.y, 0.f, std::max(0.f, disp.y - sz.y));
-        target[i] = p;
-    }
-    float snap_t = anim(ImHashStr("tessera_snap"), c.dragging && io.KeyShift ? 1.f : 0.f, 18.f);
-    if (c.grid_t > 0.01f) {
-        draw_grid(dl, disp, c.grid_t, snap_t);
-        draw_drag_hint(ImGui::GetForegroundDrawList(), disp, c.grid_t, snap_t);
-    }
-
-    Overlay* hovered = nullptr;
-    float k = 1.f - std::exp(-40.f * c.dt);   // snaps settle quickly; the outline is drawn from the same position
-    for (size_t i = 0; i < c.overlays.size(); i++) {
-        Overlay& o = *c.overlays[i];
-        ease_toward(o.alpha_, raw(o.enabled) ? 1.f : 0.f, anim_k(20.f));
-        if (o.shown_.x < 0.f) o.shown_ = target[i];
-        if ((c.dragging == &o && !io.KeyShift) || reduced_motion()) o.shown_ = target[i];
-        else {
-            o.shown_ = o.shown_ + (target[i] - o.shown_) * k;
-            if (ImLengthSqr(target[i] - o.shown_) < 0.01f) o.shown_ = target[i];
-            else keep_animating();
-        }
-        if (o.alpha_ < 0.01f) { o.shown_ = target[i]; continue; }
-        ImVec2 p(std::round(o.shown_.x), std::round(o.shown_.y));
-        // fade + a slight scale from the centre: the motion keeps card and content reading as one piece
-        float e = ease_out(o.alpha_);
-        // built-in overlays fade through the style alpha (uniformly, see style_alpha_for); others get it as `alpha`
-        bool styled = o.fades_with_style();
-        bool drag_target = editing && o.opts.draggable;   // menu open: a draggable overlay is moved, not used
-        ImDrawList* odl;
-        if (o.opts.interactive) {
-            // its own borderless window exactly over it, so ImGui items in it take clicks; kept just
-            // behind the menu. While it's a drag target (or fading out) it ignores input.
-            char name[96];
-            snprintf(name, sizeof name, "##tsov_%s", o.id.c_str());
-            ImGui::SetNextWindowPos(p);
-            ImGui::SetNextWindowSize(ImVec2(std::max(o.size_.x, 1.f), std::max(o.size_.y, 1.f)));
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
-            ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-                                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse;
-            if (drag_target || !raw(o.enabled)) flags |= ImGuiWindowFlags_NoInputs;
-            ImGui::Begin(name, nullptr, flags);
-            if (ImGuiWindow* menu = ImGui::FindWindowByName("##tessera")) ImGui::BringWindowToDisplayBehind(ImGui::GetCurrentWindow(), menu);
-            odl = ImGui::GetWindowDrawList();
-            odl->PushClipRectFullScreen();   // shadows reach outside the window
-            ImGui::SetCursorScreenPos(p);
-            if (styled) push_panel_fade(e);
-            o.size_ = o.draw(odl, p, styled ? 1.f : e);
-            if (styled) pop_fade();
-            odl->PopClipRect();
-            ImGui::End();
-            ImGui::PopStyleVar(3);
-        } else {
-            // the lifted widget draws above everything, menu included
-            odl = c.dragging == &o ? ImGui::GetForegroundDrawList() : dl;
-            int vtx0 = odl->VtxBuffer.Size;
-            if (styled) push_panel_fade(e);
-            o.size_ = o.draw(odl, p, styled ? 1.f : e);
-            if (styled) pop_fade();
-            float sc = reduced_motion() ? 1.f : 0.94f + 0.06f * e;   // (interactive ones don't scale: their items must stay under the mouse)
-            if (sc < 0.999f) scale_verts(odl, vtx0, p + o.size_ * 0.5f, sc, false);
-        }
-        bool hov = drag_target && !over_window && ImGui::IsMouseHoveringRect(p, p + o.size_, false);
-        if (hov) hovered = &o;
-        if (o.opts.draggable) {
-            float hl = anim(ImHashStr(o.id.c_str()), (hov || c.dragging == &o) ? 1.f : 0.f, 16.f);
-            if (hl > 0.01f) stroke_rect(odl, p - ImVec2(3_dp, 3_dp), p + o.size_ + ImVec2(3_dp, 3_dp), col(c.theme.accent, 0.8f * hl), 12_dp, 1.5_dp);
-            tip(hov && !c.dragging, &o, ui_text("ui.drag_to_move"));
-        }
-    }
-    if (hovered && !c.dragging && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        c.dragging = hovered;
-        c.drag_offset = io.MousePos - hovered->shown_;
-    }
-    if (hovered || c.dragging) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-    c.overlay_hovered = hovered != nullptr;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Notifications
-// ---------------------------------------------------------------------------------------------
-void shell::notify(std::string_view title, std::string_view body, Toast type, float seconds) {
-    Context& c = ctx();
-    ToastItem t;
-    t.title = std::string(title);
-    t.body = std::string(body);
-    t.type = type;
-    t.duration = seconds;
-    t.id = ++c.toast_counter;
-    c.toasts.insert(c.toasts.begin(), std::move(t));
-    int live = 0;
-    for (auto& x : c.toasts) if (!x.closing && ++live > 4) x.closing = true;
-}
-
-void toasts_frame() {
-    Context& c = ctx();
-    ImGuiIO& io = ImGui::GetIO();
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const float w = 320_dp, pad = 14_dp, gap = 10_dp, icon_r = 16_dp;
-    const float title_fs = c.fs, body_fs = c.fs - 1_dp;
-    float bottom = io.DisplaySize.y - 20_dp;
-    float k = anim_k(14.f);
-    c.toast_hovered = false;
-    if (!c.toasts.empty()) keep_animating();   // they age, slide and fade
-
-    for (size_t i = 0; i < c.toasts.size(); i++) {
-        ToastItem& t = c.toasts[i];
-        // layout: [icon disc] [title / body]  [x]
-        const float text_x = pad + icon_r * 2.f + 12_dp;
-        const float text_w_max = w - text_x - pad - 18_dp;
-        float title_h = title_fs + 2_dp;
-        float body_h = t.body.empty() ? 0.f : c.body->CalcTextSizeA(body_fs, FLT_MAX, text_w_max, t.body.c_str()).y;
-        float block_h = title_h + (body_h > 0.f ? 3_dp + body_h : 0.f);
-        float h = std::round(std::max(icon_r * 2.f, block_h) + pad * 2.f);
-        float target_y = bottom - h;
-        if (t.y < 0.f) t.y = target_y;
-        t.y += (target_y - t.y) * k;
-        t.in += ((t.closing ? 0.f : 1.f) - t.in) * k;
-        float e = ease_out(t.in);
-        float x = io.DisplaySize.x - 20_dp - w + motion_px((1.f - e) * 40_dp);
-        ImVec2 a(std::round(x), std::round(t.y)), b(a.x + w, a.y + h);
-        bool hov = ImGui::IsMouseHoveringRect(a, b, false);
-        if (hov) c.toast_hovered = true;
-        float hv = anim(ImHashStr("tessera_toast") ^ t.id, hov ? 1.f : 0.f, 16.f);
-        if (!hov && !t.closing) t.age += c.dt;
-        if (hov && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) t.closing = true;
-        if (t.age >= t.duration) t.closing = true;
-
-        const Theme& th = T();
-        ImVec4 tint = t.type == Toast::Success ? th.success : t.type == Toast::Warning ? th.warning : t.type == Toast::Error ? th.danger : th.info;
-        const char* icon = t.type == Toast::Success ? TS_ICON_CHECK : t.type == Toast::Warning ? TS_ICON_TRIANGLE_ALERT : t.type == Toast::Error ? TS_ICON_X : TS_ICON_INFO;
-        push_panel_fade(e);   // card first, then its content (see push_panel_fade)
-        card(dl, a, b, 1.f, 12_dp);
-        const float ce = 1.f;
-
-        // icon in a tinted disc, centred on the text block (near the title when the body is long)
-        float block_top = a.y + (h - block_h) * 0.5f;
-        ImVec2 ic(a.x + pad + icon_r, std::round(block_top + block_h * 0.5f));
-        if (block_h > icon_r * 2.f + 16_dp) ic.y = std::round(block_top + title_h * 0.5f + icon_r * 0.5f);
-        dl->AddCircleFilled(ic, icon_r, col(tint, 0.15f * ce));
-        icon_centered(dl, ic, 15_dp, col(tint, ce), icon);
-
-        // time left: a full-width bar flush with the bottom edge, following the card's corners
-        float left = 1.f - saturate(t.age / t.duration);
-        const float bar_h = 3_dp;
-        fill_clipped(dl, ImVec2(a.x, b.y - bar_h), b, a, b, 12_dp, col(tint, 0.14f * ce));
-        fill_clipped(dl, ImVec2(a.x, b.y - bar_h), ImVec2(a.x + w * left, b.y), a, b, 12_dp, col(tint, 0.9f * ce));
-
-        Box title(ImVec2(a.x + text_x, block_top), ImVec2(a.x + text_x + text_w_max, block_top + title_h));
-        text_in(dl, c.bold, title_fs, title, col(th.text, ce), t.title.c_str());
-        if (!t.body.empty()) add_text(dl, c.body, body_fs, ImVec2(a.x + text_x, block_top + title_h + 3_dp), col(th.muted, ce), t.body.c_str(), nullptr, text_w_max);
-
-        // close affordance, only on hover
-        if (hv > 0.01f) {
-            ImVec2 xc(b.x - 16_dp, a.y + 16_dp);
-            dl->AddCircleFilled(xc, 9_dp, col(th.hover, hv * ce));
-            icon_centered(dl, xc, 12_dp, col(th.muted, hv * ce), TS_ICON_X);
-        }
-        pop_fade();
-        bottom -= (h + gap) * (t.closing ? e : 1.f);   // closing toasts hand their space back
-    }
-    for (const ToastItem& t : c.toasts)
-        if (t.closing && t.in < 0.02f) c.anims.erase(ImHashStr("tessera_toast") ^ t.id);   // its hover animation goes with it
-    c.toasts.erase(std::remove_if(c.toasts.begin(), c.toasts.end(), [](const ToastItem& t) { return t.closing && t.in < 0.02f; }), c.toasts.end());
-}
-
+} // namespace overlay
 } // namespace ts
 // ---- shell/content.cpp -------------------------------------------------------------------------
 // Tessera page content: group cards in masonry columns, search results.
@@ -13499,6 +13278,35 @@ bool input::wants_mouse() {
     for (auto& kv : c.popups) if (kv.second.open) return true;   // a click outside an open popover only closes it
     return false;
 }
+std::vector<input::Bind> input::binds() {
+    std::vector<Bind> out;
+    Context& c = ctx();
+    char kb[48];
+    for (auto& tab : c.tabs)
+        for (auto& sub : tab->subs_)
+            for (auto& g : sub->groups_)
+                for (auto& it : g->items_) {
+                    if (it->bind && (it->s->kind != Kind::Bool || it->s->stored().b) && ((Keybind*)it->bind->ptr())->key != ImGuiKey_None) {
+                        key_label(*(Keybind*)it->bind->ptr(), kb, sizeof kb);
+                        out.push_back({it->bind->path, it->label, kb, detail::active(it->s)});
+                    } else if (it->s && it->s->kind == Kind::Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {
+                        key_label(*(Keybind*)it->s->ptr(), kb, sizeof kb);
+                        out.push_back({it->s->path, it->label, kb, detail::active(it->s)});
+                    }
+                    if (it->s && it->s->vb) {
+                        for (size_t i = 0; i < it->s->vbinds.size(); i++) {
+                            const ValueBind& b = it->s->vbinds[i];
+                            if (b.key.key == ImGuiKey_None) continue;
+                            key_label(b.key, kb, sizeof kb);
+                            std::string label = it->label;
+                            if (b.action != VB_Cycle) label += "  " + format_value(*it, b.value);
+                            out.push_back({it->s->path + "#" + std::to_string(i), label, kb, b.active});
+                        }
+                    }
+                }
+    return out;
+}
+
 std::string input::key_name(const Keybind& k) {
     char b[64];
     key_label(k, b, sizeof b);
@@ -24257,6 +24065,9 @@ void shell::init(const Options& o) {
     overlays_init();
 }
 
+const Options& shell::options() { return ctx().opt; }
+const std::string& shell::user_name() { return ctx().user_name; }
+
 void shell::shutdown() {
     if (!g_ctx) return;
     // fonts we added go with us, so init() again doesn't stack a second copy in the atlas
@@ -24782,6 +24593,366 @@ void shell::render() {
     c.in_render = false;
     pop_style();
     if (c.body) ImGui::PopFont();
+}
+
+} // namespace ts
+// ---- shell/overlay_host.cpp --------------------------------------------------------------------
+// Tessera's overlay host: registration, Settings > Overlays, placement, dragging and fades.
+
+#include <algorithm>
+#include <cfloat>
+#include <cstdio>
+
+namespace ts {
+
+using detail::OverlaySlot;
+static OverlaySlot& slot(overlay::Overlay& o) { return detail::OverlayAccess::slot(o); }
+
+// ---------------------------------------------------------------------------------------------
+// Registry, dragging
+// ---------------------------------------------------------------------------------------------
+// Settings > Overlays exists only while there's an overlay to list. It's created with the first
+// one, in the place it had when init() ran (hosts may add their own Settings subtabs afterwards).
+static Subtab& overlays_subtab() {
+    Context& c = ctx();
+    Tab* t = c.settings_tab;
+    std::string slug = slugify("Overlays");
+    for (auto& s : t->subs_) if (s->slug_ == slug) return *s;
+    Subtab* active = t->subs_.empty() ? nullptr : t->subs_[(size_t)std::min(std::max(t->active_, 0), (int)t->subs_.size() - 1)].get();
+    Subtab& sub = t->subtab("Overlays");
+    int at = c.overlays_sub_at;
+    if (at >= 0 && at < (int)t->subs_.size() - 1) std::rotate(t->subs_.begin() + at, t->subs_.end() - 1, t->subs_.end());
+    for (size_t i = 0; i < t->subs_.size(); i++) if (t->subs_[i].get() == active) t->active_ = (int)i;   // keep the open subtab open
+    sub.group("Widgets", 0);
+    Group& g = sub.group("Layout", 1);
+    g.text("Open the menu and drag any widget to move it. Hold Shift while dragging to snap it to the grid.");
+    g.button("Reset positions", [] {
+        for (auto& o : ctx().overlays) slot(*o).pos.set(ImVec2(-1, -1));
+    }, TS_ICON_ROTATE_CCW);
+    // they only apply while something listed can be dragged
+    auto draggable = [] {
+        for (auto& o : ctx().overlays) if (slot(*o).opts.listed && slot(*o).opts.draggable) return true;
+        return false;
+    };
+    for (auto& it : g.items_) it->visible = draggable;
+    return sub;
+}
+
+static Group* overlays_group() { return &overlays_subtab().group("Widgets", 0); }
+
+// Rows in Settings > Overlays follow the overlays' order: each row is tagged with its overlay's
+// (order, registration) and the group is kept sorted by it.
+static void sort_overlay_rows(Group* g) {
+    Context& c = ctx();
+    auto key = [&](const std::unique_ptr<Row>& r) {
+        auto it = c.overlay_rows.find(r.get());
+        return it == c.overlay_rows.end() ? std::make_pair(1 << 30, 0) : it->second;
+    };
+    std::stable_sort(g->items_.begin(), g->items_.end(), [&](const std::unique_ptr<Row>& a, const std::unique_ptr<Row>& b) { return key(a) < key(b); });
+}
+
+static void register_overlay(Overlay* o, std::string_view id, std::string_view name) {
+    OverlaySlot& s = slot(*o);
+    s.id = std::string(id);
+    s.name = std::string(name);
+    bool listed = s.opts.listed, enabled = s.opts.visible;
+    Setting* en = make_setting("overlays." + s.id + ".enabled", Kind::Bool);
+    en->cur.b = en->def.b = enabled;
+    if (!listed) { en->transient = true; en->history = false; }   // the host's to show and hide
+    // where it sits, as a fraction of the free space (x10000), so a resolution change keeps it in
+    // the same place relative to the screen: right-edge widgets stay on the right edge, centred stay centred
+    Setting* pos = make_setting("overlays." + s.id + ".anchor", Kind::Vec2);
+    pos->cur.v = pos->def.v = ImVec2(-1, -1);
+    pos->local = true;
+    s.enabled = Var<bool>(en);
+    s.pos = Var<ImVec2>(pos);
+    s.alpha = enabled ? 1.f : 0.f;
+    if (!listed) return;
+    // a toggle for it in Settings > Overlays, then its own rows, shown while it's on
+    Group* g = overlays_group();
+    Row* it = add_row_for(g, id, name, std::make_unique<component::Toggle>(), en);
+    s.row = it;
+    pos->owner = it;
+    pos->role = "position";
+    size_t first = g->items_.size();
+    o->settings(*g);
+    Var<bool> on = s.enabled;
+    for (size_t i = first; i < g->items_.size(); i++) {
+        Row* r = g->items_[i].get();
+        std::function<bool()> prev = std::move(r->visible);
+        r->visible = [on, prev] { return raw(on) && (!prev || prev()); };
+    }
+    Context& c = ctx();
+    int sub = 0;
+    c.overlay_rows[it] = {s.opts.order, s.seq * 64 + sub++};
+    for (size_t i = first; i < g->items_.size(); i++) c.overlay_rows[g->items_[i].get()] = {s.opts.order, s.seq * 64 + sub++};
+    sort_overlay_rows(g);
+    if (!c.first_frame) apply_language();   // registered after the language was applied
+}
+
+namespace detail {
+overlay::Overlay* add_overlay(std::unique_ptr<overlay::Overlay> o, std::string_view id, std::string_view name, const overlay::Opts* opts, const void* type) {
+    Context& c = ctx();
+    std::string reg_id(id);
+    for (auto& e : c.overlays) {
+        if (slot(*e).id != reg_id) continue;
+        if (slot(*e).type == type) return e.get();   // already registered
+        IM_ASSERT(false && "overlay id already used by another kind of overlay");
+        reg_id += ".2";   // release builds: register it under a distinct id instead
+    }
+    OverlaySlot& s = slot(*o);
+    s.opts = opts ? *opts : o->defaults();
+    s.type = type;
+    s.seq = ++c.overlay_seq;
+    Overlay* added = o.get();
+    c.overlays.push_back(std::move(o));
+    // drawing order: by order, then registration
+    std::stable_sort(c.overlays.begin(), c.overlays.end(), [](const std::unique_ptr<Overlay>& a, const std::unique_ptr<Overlay>& b) { return slot(*a).opts.order < slot(*b).opts.order; });
+    register_overlay(added, reg_id, name);
+    return added;
+}
+
+overlay::Overlay* find_overlay(std::string_view id, const void* type) {
+    for (auto& e : ctx().overlays)
+        if (slot(*e).id == id && slot(*e).type == type) return e.get();
+    return nullptr;
+}
+} // namespace detail
+
+const char* overlay::Overlay::label() const { return slot_.row ? slot_.row->label.c_str() : slot_.name.c_str(); }
+
+// The keybind list sits right after the watermark (in the overlay order and in Settings), however
+// late it's registered, so it looks the same as when it was always there.
+// Its order (10, right after the watermark) puts it in place however late it's registered.
+static void register_keybind_list(bool late) {
+    Context& c = ctx();
+    if (c.keybinds_registered) return;
+    c.keybinds_registered = true;
+    size_t first_setting = c.settings.size();
+    detail::add_overlay(std::make_unique<overlay::KeybindList>(), "keybinds", "Keybind list", nullptr, detail::overlay_type<overlay::KeybindList>());
+    if (late) {
+        std::vector<Setting*> fresh;
+        for (size_t i = first_setting; i < c.settings.size(); i++) fresh.push_back(&c.settings[i]);
+        config_load_late(fresh);
+    }
+}
+
+// Anything for the keybind list to show: a key slot on a toggle, a keybind row (other than the
+// menu key) or a value bind.
+static bool app_has_binds() {
+    Context& c = ctx();
+    Setting* menu = c.menu_key.setting();
+    for (Setting& s : c.settings) {
+        if (s.kind == Kind::Key && &s != menu) return true;
+        if (s.vb && !((std::string*)s.vb->ptr())->empty()) return true;
+    }
+    return false;
+}
+
+void overlays_init() {
+    Context& c = ctx();
+    c.overlays_sub_at = (int)c.settings_tab->subs_.size();
+    if (c.opt.watermark) detail::add_overlay(std::make_unique<overlay::Watermark>(), "watermark", "Watermark", nullptr, detail::overlay_type<overlay::Watermark>());
+    if (c.opt.keybind_list == KeybindListMode::Always) register_keybind_list(false);
+}
+
+void overlays_poll(bool late) {
+    Context& c = ctx();
+    if (c.keybinds_registered || c.opt.keybind_list != KeybindListMode::Auto) return;
+    if (app_has_binds()) register_keybind_list(late);
+}
+
+// An anchored position: left / centre / right and top / middle / bottom of the display, the offset
+// (design px) in from the anchored edges, so it lands in the same place at any resolution.
+static ImVec2 anchored_pos(const OverlayOpts& o, ImVec2 disp, ImVec2 sz) {
+    int col_ = 0, row_ = 0;
+    switch (o.anchor) {
+    case Anchor::None: case Anchor::TopLeft: break;
+    case Anchor::Top: col_ = 1; break;
+    case Anchor::TopRight: col_ = 2; break;
+    case Anchor::Left: row_ = 1; break;
+    case Anchor::Center: col_ = 1; row_ = 1; break;
+    case Anchor::Right: col_ = 2; row_ = 1; break;
+    case Anchor::BottomLeft: row_ = 2; break;
+    case Anchor::Bottom: col_ = 1; row_ = 2; break;
+    case Anchor::BottomRight: col_ = 2; row_ = 2; break;
+    }
+    ImVec2 off(dp(o.offset.x), dp(o.offset.y));
+    float x = col_ == 0 ? off.x : col_ == 1 ? (disp.x - sz.x) * 0.5f + off.x : disp.x - sz.x - off.x;
+    float y = row_ == 0 ? off.y : row_ == 1 ? (disp.y - sz.y) * 0.5f + off.y : disp.y - sz.y - off.y;
+    return ImVec2(std::round(x), std::round(y));
+}
+
+// While dragging, widgets snap to a grid (either edge of the widget can land on a line) and to
+// the screen's centre lines. The widget eases to its snapped spot.
+static float grid() { return 16_dp; }
+
+static float snap_axis(float raw, float size, float disp, float& guide) {
+    float centre = disp * 0.5f, g = grid();
+    if (std::fabs(raw + size * 0.5f - centre) < 10_dp) { guide = centre; return centre - size * 0.5f; }
+    float lead = std::round(raw / g) * g;
+    float trail = std::round((raw + size) / g) * g - size;
+    float v = std::fabs(lead - raw) <= std::fabs(trail - raw) ? lead : trail;
+    // keep a grid-aligned margin from the screen edges
+    return clampf(v, g, std::max(g, disp - size - g));
+}
+
+static void draw_grid(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
+    Context& c = ctx();
+    const Theme& th = c.theme;
+    float a = ease_out(t), g = grid();
+    dl->AddRectFilled(ImVec2(0, 0), disp, col(ImVec4(0, 0, 0, 1), 0.38f * a));
+    // cells, with heavier lines and little squares every 4 cells so you can count at a glance
+    float minor = (0.05f + 0.05f * snap_t) * a, major = (0.10f + 0.10f * snap_t) * a;
+    int i = 1;
+    for (float x = g; x < disp.x; x += g, i++) dl->AddRectFilled(ImVec2(std::floor(x), 0), ImVec2(std::floor(x) + 1.f, disp.y), col(ImVec4(1, 1, 1, 1), i % 4 == 0 ? major : minor));
+    i = 1;
+    for (float y = g; y < disp.y; y += g, i++) dl->AddRectFilled(ImVec2(0, std::floor(y)), ImVec2(disp.x, std::floor(y) + 1.f), col(ImVec4(1, 1, 1, 1), i % 4 == 0 ? major : minor));
+    float sq = 2_dp;
+    for (float x = g * 4.f; x < disp.x; x += g * 4.f)
+        for (float y = g * 4.f; y < disp.y; y += g * 4.f)
+            dl->AddRectFilled(ImVec2(std::floor(x) - sq + 0.5f, std::floor(y) - sq + 0.5f), ImVec2(std::floor(x) + sq + 0.5f, std::floor(y) + sq + 0.5f), col(ImVec4(1, 1, 1, 1), (0.30f + 0.25f * snap_t) * a));
+    // centre guides light up when a widget snaps to them
+    float gx = anim(ImHashStr("tessera_guide_x"), c.snap_guides.x >= 0.f ? 1.f : 0.f, 20.f);
+    float gy = anim(ImHashStr("tessera_guide_y"), c.snap_guides.y >= 0.f ? 1.f : 0.f, 20.f);
+    float cx = std::floor(disp.x * 0.5f), cy = std::floor(disp.y * 0.5f);
+    dl->AddRectFilled(ImVec2(cx, 0), ImVec2(cx + 1.f, disp.y), col(th.accent, (0.10f + 0.7f * gx) * a));
+    dl->AddRectFilled(ImVec2(0, cy), ImVec2(disp.x, cy + 1.f), col(th.accent, (0.10f + 0.7f * gy) * a));
+}
+
+// "Hold Shift to snap" pill at the top of the screen while dragging
+static void draw_drag_hint(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
+    Context& c = ctx();
+    const Theme& th = c.theme;
+    float a = ease_out(t), ca = 1.f;
+    push_panel_fade(a);
+    const char* text = snap_t > 0.5f ? ui_text("ui.snapping") : ui_text("ui.hold_shift");
+    const float h = 34_dp, fs = c.fs - 1_dp;
+    float tw = text_w(c.body, fs, text);
+    float w = std::round(14_dp + 16_dp + 8_dp + tw + 14_dp);
+    Box pill = Box::at(ImVec2(std::round((disp.x - w) * 0.5f), std::round(18_dp - motion_px((1.f - a) * 8_dp))), ImVec2(w, h));
+    draw_card(dl, pill.min, pill.max, 1.f, h * 0.5f);
+    Box row = pill.inset(14_dp, 0.f);
+    ImVec4 ic = mix(th.muted, th.accent_text, snap_t);
+    icon_in(dl, row.take_left(16_dp, 8_dp), 15_dp, col(ic, ca), snap_t > 0.5f ? TS_ICON_MAGNET : TS_ICON_ARROW_BIG_UP);
+    text_in(dl, c.body, fs, row, col(mix(th.text, th.accent_text, snap_t), ca), text);
+    pop_fade();
+}
+
+void overlays_frame() {
+    Context& c = ctx();
+    ImGuiIO& io = ImGui::GetIO();
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    ImVec2 disp = io.DisplaySize;
+    bool editing = c.open && c.open_t > 0.5f;
+    bool over_window = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) || ImGui::IsAnyItemActive();
+
+    if (c.dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { fire_changed(slot(*c.dragging).pos.setting()); c.dragging = nullptr; }
+    if (!editing || (c.dragging && !slot(*c.dragging).opts.draggable)) c.dragging = nullptr;
+    ease_toward(c.grid_t, c.dragging ? 1.f : 0.f, anim_k(14.f), 0.001f);   // also drives the menu's fade (draw_menu)
+    c.snap_guides = ImVec2(-1, -1);
+
+    // positions first (so the grid can show guides), then the grid, then the widgets
+    std::vector<ImVec2> target(c.overlays.size());
+    for (size_t i = 0; i < c.overlays.size(); i++) {
+        Overlay& o = *c.overlays[i];
+        OverlaySlot& s = slot(o);
+        ImVec2 sz = s.size.x > 0.f ? s.size : ImVec2(200_dp, 60_dp);
+        ImVec2 room(std::max(0.f, disp.x - sz.x), std::max(0.f, disp.y - sz.y));
+        ImVec2 n = raw(s.pos), p;
+        if ((n.x < 0.f && n.y < 0.f) || !s.opts.draggable)   // not moved by the user (or can't be): its anchor or default
+            p = s.opts.anchor != Anchor::None ? anchored_pos(s.opts, disp, sz) : o.default_pos(disp, sz);
+        else p = ImVec2(n.x / 10000.f * room.x, n.y / 10000.f * room.y);
+        if (c.dragging == &o) {
+            ImVec2 want = io.MousePos - c.drag_offset;
+            if (io.KeyShift) p = ImVec2(snap_axis(want.x, sz.x, disp.x, c.snap_guides.x), snap_axis(want.y, sz.y, disp.y, c.snap_guides.y));
+            else p = want;   // free move; Shift snaps
+            raw(s.pos) = ImVec2(room.x > 0.f ? std::round(saturate(p.x / room.x) * 10000.f) : 0.f, room.y > 0.f ? std::round(saturate(p.y / room.y) * 10000.f) : 0.f);
+        }
+        p.x = clampf(p.x, 0.f, std::max(0.f, disp.x - sz.x));
+        p.y = clampf(p.y, 0.f, std::max(0.f, disp.y - sz.y));
+        target[i] = p;
+    }
+    float snap_t = anim(ImHashStr("tessera_snap"), c.dragging && io.KeyShift ? 1.f : 0.f, 18.f);
+    if (c.grid_t > 0.01f) {
+        draw_grid(dl, disp, c.grid_t, snap_t);
+        draw_drag_hint(ImGui::GetForegroundDrawList(), disp, c.grid_t, snap_t);
+    }
+
+    Overlay* hovered = nullptr;
+    float k = 1.f - std::exp(-40.f * c.dt);   // snaps settle quickly; the outline is drawn from the same position
+    for (size_t i = 0; i < c.overlays.size(); i++) {
+        Overlay& o = *c.overlays[i];
+        OverlaySlot& s = slot(o);
+        ease_toward(s.alpha, raw(s.enabled) ? 1.f : 0.f, anim_k(20.f));
+        if (o.live() && raw(s.enabled)) keep_animating();   // live data: keep frames coming while it's shown
+        if (s.shown.x < 0.f) s.shown = target[i];
+        if ((c.dragging == &o && !io.KeyShift) || reduced_motion()) s.shown = target[i];
+        else {
+            s.shown = s.shown + (target[i] - s.shown) * k;
+            if (ImLengthSqr(target[i] - s.shown) < 0.01f) s.shown = target[i];
+            else keep_animating();
+        }
+        if (s.alpha < 0.01f) { s.shown = target[i]; continue; }
+        ImVec2 p(std::round(s.shown.x), std::round(s.shown.y));
+        // fade + a slight scale from the centre: the motion keeps card and content reading as one piece
+        float e = ease_out(s.alpha);
+        bool drag_target = editing && s.opts.draggable;   // menu open: a draggable overlay is moved, not used
+        overlay::Ctx cx;
+        cx.pos = p;
+        cx.fade = e;
+        cx.interactive = s.opts.interactive;
+        ImDrawList* odl;
+        if (s.opts.interactive) {
+            // its own borderless window exactly over it, so ImGui items in it take clicks; kept just
+            // behind the menu. While it's a drag target (or fading out) it ignores input.
+            char name[96];
+            snprintf(name, sizeof name, "##tsov_%s", s.id.c_str());
+            ImGui::SetNextWindowPos(p);
+            ImGui::SetNextWindowSize(ImVec2(std::max(s.size.x, 1.f), std::max(s.size.y, 1.f)));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
+            ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse;
+            if (drag_target || !raw(s.enabled)) flags |= ImGuiWindowFlags_NoInputs;
+            ImGui::Begin(name, nullptr, flags);
+            if (ImGuiWindow* menu = ImGui::FindWindowByName("##tessera")) ImGui::BringWindowToDisplayBehind(ImGui::GetCurrentWindow(), menu);
+            odl = ImGui::GetWindowDrawList();
+            odl->PushClipRectFullScreen();   // shadows reach outside the window
+            ImGui::SetCursorScreenPos(p);
+            cx.dl = odl;
+            push_panel_fade(e);   // the fade goes through the style alpha (uniformly, see style_alpha_for)
+            s.size = o.draw(cx);
+            pop_fade();
+            odl->PopClipRect();
+            ImGui::End();
+            ImGui::PopStyleVar(3);
+        } else {
+            // the lifted widget draws above everything, menu included
+            odl = c.dragging == &o ? ImGui::GetForegroundDrawList() : dl;
+            int vtx0 = odl->VtxBuffer.Size;
+            cx.dl = odl;
+            push_panel_fade(e);
+            s.size = o.draw(cx);
+            pop_fade();
+            float sc = reduced_motion() ? 1.f : 0.94f + 0.06f * e;   // (interactive ones don't scale: their items must stay under the mouse)
+            if (sc < 0.999f) scale_verts(odl, vtx0, p + s.size * 0.5f, sc, false);
+        }
+        bool hov = drag_target && !over_window && ImGui::IsMouseHoveringRect(p, p + s.size, false);
+        if (hov) hovered = &o;
+        if (s.opts.draggable) {
+            float hl = anim(ImHashStr(s.id.c_str()), (hov || c.dragging == &o) ? 1.f : 0.f, 16.f);
+            if (hl > 0.01f) stroke_rect(odl, p - ImVec2(3_dp, 3_dp), p + s.size + ImVec2(3_dp, 3_dp), col(c.theme.accent, 0.8f * hl), 12_dp, 1.5_dp);
+            tip(hov && !c.dragging, &o, ui_text("ui.drag_to_move"));
+        }
+    }
+    if (hovered && !c.dragging && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        c.dragging = hovered;
+        c.drag_offset = io.MousePos - slot(*hovered).shown;
+    }
+    if (hovered || c.dragging) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    c.overlay_hovered = hovered != nullptr;
 }
 
 } // namespace ts
@@ -25562,6 +25733,103 @@ void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw) {
     icon_centered(dl, bp + ImVec2(btn * 0.5f, btn * 0.5f), 16_dp, col(mix(t.muted, t.text, h)),
                   raw(c.sidebar_collapsed) ? TS_ICON_PANEL_LEFT_OPEN : TS_ICON_PANEL_LEFT_CLOSE);
     tip(chov, &c.sidebar_collapsed, raw(c.sidebar_collapsed) ? ui_text("ui.expand_sidebar") : ui_text("ui.collapse_sidebar"));
+}
+
+} // namespace ts
+// ---- shell/toasts.cpp --------------------------------------------------------------------------
+// Tessera notifications: toasts stacked in the bottom-right corner.
+
+#include <algorithm>
+#include <cfloat>
+
+namespace ts {
+
+// ---------------------------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------------------------
+void shell::notify(std::string_view title, std::string_view body, Toast type, float seconds) {
+    Context& c = ctx();
+    ToastItem t;
+    t.title = std::string(title);
+    t.body = std::string(body);
+    t.type = type;
+    t.duration = seconds;
+    t.id = ++c.toast_counter;
+    c.toasts.insert(c.toasts.begin(), std::move(t));
+    int live = 0;
+    for (auto& x : c.toasts) if (!x.closing && ++live > 4) x.closing = true;
+}
+
+void toasts_frame() {
+    Context& c = ctx();
+    ImGuiIO& io = ImGui::GetIO();
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const float w = 320_dp, pad = 14_dp, gap = 10_dp, icon_r = 16_dp;
+    const float title_fs = c.fs, body_fs = c.fs - 1_dp;
+    float bottom = io.DisplaySize.y - 20_dp;
+    float k = anim_k(14.f);
+    c.toast_hovered = false;
+    if (!c.toasts.empty()) keep_animating();   // they age, slide and fade
+
+    for (size_t i = 0; i < c.toasts.size(); i++) {
+        ToastItem& t = c.toasts[i];
+        // layout: [icon disc] [title / body]  [x]
+        const float text_x = pad + icon_r * 2.f + 12_dp;
+        const float text_w_max = w - text_x - pad - 18_dp;
+        float title_h = title_fs + 2_dp;
+        float body_h = t.body.empty() ? 0.f : c.body->CalcTextSizeA(body_fs, FLT_MAX, text_w_max, t.body.c_str()).y;
+        float block_h = title_h + (body_h > 0.f ? 3_dp + body_h : 0.f);
+        float h = std::round(std::max(icon_r * 2.f, block_h) + pad * 2.f);
+        float target_y = bottom - h;
+        if (t.y < 0.f) t.y = target_y;
+        t.y += (target_y - t.y) * k;
+        t.in += ((t.closing ? 0.f : 1.f) - t.in) * k;
+        float e = ease_out(t.in);
+        float x = io.DisplaySize.x - 20_dp - w + motion_px((1.f - e) * 40_dp);
+        ImVec2 a(std::round(x), std::round(t.y)), b(a.x + w, a.y + h);
+        bool hov = ImGui::IsMouseHoveringRect(a, b, false);
+        if (hov) c.toast_hovered = true;
+        float hv = anim(ImHashStr("tessera_toast") ^ t.id, hov ? 1.f : 0.f, 16.f);
+        if (!hov && !t.closing) t.age += c.dt;
+        if (hov && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) t.closing = true;
+        if (t.age >= t.duration) t.closing = true;
+
+        const Theme& th = T();
+        ImVec4 tint = t.type == Toast::Success ? th.success : t.type == Toast::Warning ? th.warning : t.type == Toast::Error ? th.danger : th.info;
+        const char* icon = t.type == Toast::Success ? TS_ICON_CHECK : t.type == Toast::Warning ? TS_ICON_TRIANGLE_ALERT : t.type == Toast::Error ? TS_ICON_X : TS_ICON_INFO;
+        push_panel_fade(e);   // card first, then its content (see push_panel_fade)
+        draw_card(dl, a, b, 1.f, 12_dp);
+        const float ce = 1.f;
+
+        // icon in a tinted disc, centred on the text block (near the title when the body is long)
+        float block_top = a.y + (h - block_h) * 0.5f;
+        ImVec2 ic(a.x + pad + icon_r, std::round(block_top + block_h * 0.5f));
+        if (block_h > icon_r * 2.f + 16_dp) ic.y = std::round(block_top + title_h * 0.5f + icon_r * 0.5f);
+        dl->AddCircleFilled(ic, icon_r, col(tint, 0.15f * ce));
+        icon_centered(dl, ic, 15_dp, col(tint, ce), icon);
+
+        // time left: a full-width bar flush with the bottom edge, following the card's corners
+        float left = 1.f - saturate(t.age / t.duration);
+        const float bar_h = 3_dp;
+        fill_clipped(dl, ImVec2(a.x, b.y - bar_h), b, a, b, 12_dp, col(tint, 0.14f * ce));
+        fill_clipped(dl, ImVec2(a.x, b.y - bar_h), ImVec2(a.x + w * left, b.y), a, b, 12_dp, col(tint, 0.9f * ce));
+
+        Box title(ImVec2(a.x + text_x, block_top), ImVec2(a.x + text_x + text_w_max, block_top + title_h));
+        text_in(dl, c.bold, title_fs, title, col(th.text, ce), t.title.c_str());
+        if (!t.body.empty()) add_text(dl, c.body, body_fs, ImVec2(a.x + text_x, block_top + title_h + 3_dp), col(th.muted, ce), t.body.c_str(), nullptr, text_w_max);
+
+        // close affordance, only on hover
+        if (hv > 0.01f) {
+            ImVec2 xc(b.x - 16_dp, a.y + 16_dp);
+            dl->AddCircleFilled(xc, 9_dp, col(th.hover, hv * ce));
+            icon_centered(dl, xc, 12_dp, col(th.muted, hv * ce), TS_ICON_X);
+        }
+        pop_fade();
+        bottom -= (h + gap) * (t.closing ? e : 1.f);   // closing toasts hand their space back
+    }
+    for (const ToastItem& t : c.toasts)
+        if (t.closing && t.in < 0.02f) c.anims.erase(ImHashStr("tessera_toast") ^ t.id);   // its hover animation goes with it
+    c.toasts.erase(std::remove_if(c.toasts.begin(), c.toasts.end(), [](const ToastItem& t) { return t.closing && t.in < 0.02f; }), c.toasts.end());
 }
 
 } // namespace ts

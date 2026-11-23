@@ -30,6 +30,35 @@ bool input::wants_mouse() {
     for (auto& kv : c.popups) if (kv.second.open) return true;   // a click outside an open popover only closes it
     return false;
 }
+std::vector<input::Bind> input::binds() {
+    std::vector<Bind> out;
+    Context& c = ctx();
+    char kb[48];
+    for (auto& tab : c.tabs)
+        for (auto& sub : tab->subs_)
+            for (auto& g : sub->groups_)
+                for (auto& it : g->items_) {
+                    if (it->bind && (it->s->kind != Kind::Bool || it->s->stored().b) && ((Keybind*)it->bind->ptr())->key != ImGuiKey_None) {
+                        key_label(*(Keybind*)it->bind->ptr(), kb, sizeof kb);
+                        out.push_back({it->bind->path, it->label, kb, detail::active(it->s)});
+                    } else if (it->s && it->s->kind == Kind::Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {
+                        key_label(*(Keybind*)it->s->ptr(), kb, sizeof kb);
+                        out.push_back({it->s->path, it->label, kb, detail::active(it->s)});
+                    }
+                    if (it->s && it->s->vb) {
+                        for (size_t i = 0; i < it->s->vbinds.size(); i++) {
+                            const ValueBind& b = it->s->vbinds[i];
+                            if (b.key.key == ImGuiKey_None) continue;
+                            key_label(b.key, kb, sizeof kb);
+                            std::string label = it->label;
+                            if (b.action != VB_Cycle) label += "  " + format_value(*it, b.value);
+                            out.push_back({it->s->path + "#" + std::to_string(i), label, kb, b.active});
+                        }
+                    }
+                }
+    return out;
+}
+
 std::string input::key_name(const Keybind& k) {
     char b[64];
     key_label(k, b, sizeof b);

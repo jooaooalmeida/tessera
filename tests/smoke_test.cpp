@@ -456,7 +456,7 @@ int main() {
             auto& items = sub->groups_[0]->items_;
             CHECK(items.size() == 4 && items[0]->id == "watermark" && items[1]->id == "keybinds" && items[2]->id == "keybinds_all" && items[3]->id == "mine");
         }
-        CHECK(ts::ctx().overlays.size() == 3 && ts::ctx().overlays[1]->id == "keybinds");
+        CHECK(ts::ctx().overlays.size() == 3 && ts::ctx().overlays[1]->id() == "keybinds");
         std::filesystem::remove_all("/tmp/tessera-smoke-ov", ec);
     }
 
@@ -484,6 +484,8 @@ int main() {
     toolkit_host(o);
     // a user component gets undo, configs, clamping, value binds, the right-click menu and search
     component_test(o);
+    // a user overlay gets its Settings rows, placement, fades, translations and typed lookup
+    overlay_test(o);
 
     ts::shell::shutdown();
     ImGui::DestroyContext();

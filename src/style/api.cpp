@@ -85,6 +85,12 @@ void text(ImVec2 p, const char* s, const TextOpts& o, float wrap) {
     }
     add_text(dl_or(o.dl), f, px, p, col(text_color(o.color), o.alpha), s, nullptr, wrap);
 }
+void text_on_baseline(float x, float baseline, const char* s, const TextOpts& o) {
+    ts::text_on_baseline(dl_or(o.dl), text_font(o), text_px(o), x, baseline, col(text_color(o.color), o.alpha), s);
+}
+void initials(ImVec2 center, float radius, const std::string& name, ImVec4 bg, ImVec4 fg, float alpha, ImDrawList* dl) {
+    initials_disc(dl_or(dl), center, radius, name, bg, fg, alpha);
+}
 ImVec2 text_size(const char* s, const TextOpts& o, float wrap) {
     return text_font(o)->CalcTextSizeA(text_px(o), FLT_MAX, wrap, s);
 }

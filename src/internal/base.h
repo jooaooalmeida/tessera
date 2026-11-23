@@ -18,7 +18,6 @@ using settings::undo;
 using settings::redo;
 using animation::bezier;
 using overlay::Overlay;
-using overlay::Graph;
 using overlay::Spectator;
 using overlay::Anchor;
 using OverlayOpts = overlay::Opts;

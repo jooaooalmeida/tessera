@@ -324,13 +324,16 @@ const char* i18n::builtin(const char* key) { return ui_text(key); }
 
 void apply_language() {
     Context& c = ctx();
-    // overlay graphs: title by the same key as their toggle in Settings > Overlays
-    for (auto& o : c.overlays)
-        if (Graph* g = dynamic_cast<Graph*>(o.get())) {
-            std::string key = "settings.overlays." + o->id;
-            g->title = lookup(key, g->title_src);
-            g->unit = lookup(key + ".unit", g->unit_src);
-        }
+    // overlays' own text (a graph's unit), keyed under their toggle in Settings > Overlays
+    for (auto& o : c.overlays) {
+        component::Strings s = detail::StringsAccess::make("settings.overlays." + o->id(),
+            [](const std::string& k, const std::string& src, std::string& shown) { shown = lookup(k, src); },
+            [](const std::string& k, const std::vector<std::string>& src, std::vector<std::string>& shown) {
+                std::vector<std::string> parts = split_list(lookup(k, ""));
+                shown = parts.size() == src.size() ? parts : src;
+            });
+        o->strings(s);
+    }
     for (auto& tab : c.tabs) {
         tab->label_ = lookup(tab->slug_, tab->name_);
         if (!tab->badge_src_.empty()) tab->badge_ = lookup(tab->slug_ + ".badge", tab->badge_src_);
@@ -486,9 +489,12 @@ bool i18n::export_template(const char* path) {
             }
         }
     }
-    for (auto& o : c.overlays)
-        if (Graph* g = dynamic_cast<Graph*>(o.get()))
-            if (!g->unit_src.empty()) line("settings.overlays." + o->id + ".unit", g->unit_src);
+    for (auto& o : c.overlays) {
+        component::Strings s = detail::StringsAccess::make("settings.overlays." + o->id(),
+            [&](const std::string& k, const std::string& src, std::string&) { if (!src.empty()) line(k, src); },
+            [&](const std::string& k, const std::vector<std::string>& src, std::vector<std::string>&) { if (!src.empty()) line(k, join_list(src)); });
+        o->strings(s);
+    }
     if (!c.app_strings.empty()) {
         f << "\n# App strings (ts::tr / ts::text)\n";
         std::vector<std::pair<std::string, std::string>> app(c.app_strings.begin(), c.app_strings.end());

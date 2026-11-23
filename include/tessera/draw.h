@@ -23,6 +23,8 @@ void text_in(const Box& b, const char* s, const TextOpts& o = {});
 // Text with its top-left at p (wrapped at `wrap` pixels when > 0), snapped to physical pixels.
 void text(ImVec2 p, const char* s, const TextOpts& o = {}, float wrap = 0.f);
 ImVec2 text_size(const char* s, const TextOpts& o = {}, float wrap = 0.f);
+// Text starting at x with its baseline at y (pixels): mixed sizes on one line share a baseline.
+void text_on_baseline(float x, float baseline, const char* s, const TextOpts& o = {});
 float cap_height(style::TextSize s = style::TextSize::Body, style::Weight w = style::Weight::Regular);
 struct IconOpts {
     ImVec4 color = ImVec4(0, 0, 0, -1);   // alpha < 0: the theme's text colour
@@ -53,6 +55,8 @@ void stroke(const Box& b, ImVec4 color, float rounding, float thickness = 1.f, f
 // Scale everything drawn since vertex vtx0 (dl->VtxBuffer.Size before drawing it) about center,
 // e.g. a lifted card that comes forward.
 void scale_vertices(int vtx0, ImVec2 center, float scale, ImDrawList* dl = nullptr);
+// A disc with a name's initials (profiles, spectators): radius in pixels, alpha multiplies both colours.
+void initials(ImVec2 center, float radius, const std::string& name, ImVec4 bg, ImVec4 fg, float alpha = 1.f, ImDrawList* dl = nullptr);
 // A circular arc from angle a0 to a1 (radians, 0 = right, clockwise on screen).
 void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl = nullptr);
 } // namespace draw

@@ -176,6 +176,10 @@ struct Options {
 };
 
 void init(const Options& options = Options());
+// The options init() was given.
+const Options& options();
+// The profile name shown in the sidebar (Options::user_name, or the last set_user()).
+const std::string& user_name();
 void shutdown();
 void render();                         // call between ImGui::NewFrame() and ImGui::Render()
 

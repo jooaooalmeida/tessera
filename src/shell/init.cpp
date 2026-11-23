@@ -70,6 +70,9 @@ void shell::init(const Options& o) {
     overlays_init();
 }
 
+const Options& shell::options() { return ctx().opt; }
+const std::string& shell::user_name() { return ctx().user_name; }
+
 void shell::shutdown() {
     if (!g_ctx) return;
     // fonts we added go with us, so init() again doesn't stack a second copy in the atlas

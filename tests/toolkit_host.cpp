@@ -519,7 +519,7 @@ void toolkit_host(const ts::shell::Options& base) {
         }, {.draggable = false, .listed = false, .anchor = ts::overlay::Anchor::TopLeft, .offset = {20, 20}});
         ts::shell::set_open(false);
         frame(60);
-        CHECK(skip.visible() && !skip.opts.draggable && size.x == 0.f);
+        CHECK(skip.visible() && !skip.opts().draggable && size.x == 0.f);
         size = ImVec2(tracks_max.x - at.x, tracks_max.y - at.y);
         // anchored to the bottom-right corner, the offset in from the edges
         CHECK(near(at.x + size.x, 1280.f - ts::style::dp(24), 1.f) && near(at.y + size.y, 800.f - ts::style::dp(96), 1.f));

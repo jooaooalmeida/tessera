@@ -115,14 +115,14 @@ struct OverlayState {
     bool toast_hovered = false;     // wants_mouse(): Tessera-drawn things that aren't ImGui windows
     std::vector<std::unique_ptr<Overlay>> overlays;
     int overlays_sub_at = -1;               // where Settings > Overlays goes once an overlay exists
+    int overlay_seq = 0;                    // registration counter (ties in Opts::order)
+    std::unordered_map<Row*, std::pair<int, int>> overlay_rows;   // Settings > Overlays rows: (order, registration)
     bool keybinds_registered = false;       // the built-in keybind list (registered once the app has binds)
     Overlay* dragging = nullptr;
     bool overlay_hovered = false;
     float grid_t = 0.f;
     ImVec2 snap_guides = ImVec2(-1, -1);   // x / y of a centre guide being snapped to
     ImVec2 drag_offset;
-    std::function<std::vector<std::string>()> watermark_fn;
-    std::function<float()> ping_fn;
 };
 
 // shell/*: the menu window, tabs, search, profile and the built-in settings

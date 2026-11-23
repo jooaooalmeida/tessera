@@ -50,10 +50,10 @@ endif()
 # sources by module; tools/amalgamate.py walks the same directories
 file(GLOB _ts_lib_sources CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/foundation/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/style/*.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/overlays/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/shell/*.cpp)
-# Built-in components are written like user code (ground rule 2): they compile with the public
-# headers only, so reaching for an internal doesn't build.
-file(GLOB _ts_component_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/components/*.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/shell/*.cpp)
+# Built-in components and overlays are written like user code (ground rule 2): they compile with
+# the public headers only, so reaching for an internal doesn't build.
+file(GLOB _ts_component_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/components/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/overlays/*.cpp)
 add_library(tessera_public_only OBJECT ${_ts_component_sources})
 target_include_directories(tessera_public_only PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(tessera_public_only PRIVATE imgui)
@@ -86,7 +86,7 @@ if(TESSERA_BUILD_TESTS)
             COMMENT "Amalgamating single_include/tessera.h")
         add_custom_target(tessera_single_header DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/single_include/tessera.h)
     endif()
-    add_executable(tessera_smoke tests/smoke_test.cpp tests/toolkit_host.cpp tests/component_test.cpp)
+    add_executable(tessera_smoke tests/smoke_test.cpp tests/toolkit_host.cpp tests/component_test.cpp tests/overlay_test.cpp)
     target_link_libraries(tessera_smoke PRIVATE imgui)
     target_include_directories(tessera_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/single_include)
     if(TARGET tessera_single_header)
