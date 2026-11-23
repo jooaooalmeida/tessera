@@ -8,6 +8,7 @@ compile_commands.json
 
 # runtime files written by the demos
 configs/
+scripts/
 imgui.ini
 
 # local development screenshots (the ones used in the README live in docs/screenshots)
