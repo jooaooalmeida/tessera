@@ -178,18 +178,15 @@ Ref<int> shell::Group::segmented(std::string_view id, std::string_view label, st
     return add<component::Segmented>(id, label, def, std::move(o));
 }
 Ref<ImVec4> shell::Group::color(std::string_view id, std::string_view label, ImVec4 def, bool alpha) {
-    auto r = make_ref<ImVec4>(detail::state(this), IT_Color, id, label, def);
-    r.row()->alpha = alpha;
-    detail::color_companion(r.row()->s);
+    auto r = add<component::Color>(id, label, def, alpha);
+    detail::color_companion(r.setting());
     return r;
 }
 Ref<Keybind> shell::Group::keybind(std::string_view id, std::string_view label, ImGuiKeyChord def, BindMode mode) {
-    return make_ref<Keybind>(detail::state(this), IT_Key, id, label, Keybind(def, mode));
+    return add<component::KeybindRow>(id, label, Keybind(def, mode));
 }
 Ref<std::string> shell::Group::input(std::string_view id, std::string_view label, std::string def, std::string hint) {
-    auto r = make_ref<std::string>(detail::state(this), IT_Input, id, label, def);
-    r.row()->hint = std::move(hint);
-    return r;
+    return add<component::Input>(id, label, std::move(def), std::move(hint));
 }
 Ref<std::vector<std::string>> shell::Group::list(std::string_view id, std::string_view label, std::vector<std::string> def, std::string hint) {
     auto r = make_ref<std::vector<std::string>>(detail::state(this), IT_List, id, label, def);

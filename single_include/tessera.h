@@ -6375,7 +6375,6 @@ namespace ts {
 bool bindable(Row& it) {
     if (it.comp) return it.s && it.comp->bindable_erased();
     switch (it.type) {
-    case IT_Color: return true;
     default: return false;
     }
 }
@@ -10510,7 +10509,6 @@ void color_button(Row& it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 
 float item_height(Row& it, float width) {
     if (it.comp) return it.comp->height(width);
     switch (it.type) {
-    case IT_Color: case IT_Key: case IT_Input: return K_FIELD;
     case IT_Curve: return 20_dp + 6_dp + 132_dp;
     case IT_List: return list_height(it);
     default: return K_ROW;
@@ -10829,18 +10827,6 @@ bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<st
     return changed;
 }
 
-static void draw_color_row(Row& it, float w) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - 48_dp), K_FIELD));
-    bool hov = ImGui::IsItemHovered();
-    tooltip_for(it, hov);
-    label_text(dl, it, p, K_FIELD, hov ? 1.f : 0.f, w - 48_dp);
-    color_button(it, it.s, it.color_state, ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp), it.alpha);
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, K_FIELD));
-}
-
 // Key row: label, and a chip on the right (click to capture; right-click picks hold / toggle / always).
 bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -10858,11 +10844,6 @@ bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w) {
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, K_FIELD));
     return changed;
-}
-
-static void draw_key_row(Row& it, float w) {
-    Setting* s = it.s;
-    if (key_row_core(item_row(it), (Keybind*)s->ptr(), s, w)) { s->latch = false; fire_changed(s); }
 }
 
 static int input_resize(ImGuiInputTextCallbackData* d) {
@@ -10899,10 +10880,6 @@ bool input_core(const RowSpec& r, std::string* sp, const char* hint, float w) {
     return changed;
 }
 
-static void draw_input(Row& it, float w) {
-    if (input_core(item_row(it), (std::string*)it.s->ptr(), it.hint.c_str(), w)) fire_changed(it.s);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Validation: values from configs, the clipboard or value binds stay inside what the widget allows
 // ---------------------------------------------------------------------------------------------
@@ -10917,9 +10894,6 @@ void clamp_value(Setting* s, Value& v) {
     }
     switch (it->type) {
     case IT_Curve: normalize_curve(v.cv); break;
-    case IT_Color:
-        v.c = ImVec4(saturate(v.c.x), saturate(v.c.y), saturate(v.c.z), saturate(v.c.w));
-        break;
     default: break;
     }
 }
@@ -10983,7 +10957,6 @@ bool item_modified(Row& it) {
 static float label_center_y(Row& it, float w) {
     switch (it.type) {
     case IT_Curve: case IT_List: return 10_dp;
-    case IT_Color: case IT_Key: case IT_Input: return K_FIELD * 0.5f;
     default: return -1.f;
     }
 }
@@ -11073,9 +11046,6 @@ void draw_item(Row& it, float w) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     if (it.comp) draw_component(it, w);
     else switch (it.type) {
-    case IT_Color: draw_color_row(it, w); break;
-    case IT_Key: draw_key_row(it, w); break;
-    case IT_Input: draw_input(it, w); break;
     case IT_Curve: draw_curve(it, w); break;
     case IT_List: draw_list(it, w); break;
     default: break;
@@ -11951,6 +11921,31 @@ void Button::draw(Ctx& c) {
 
 } // namespace component
 } // namespace ts
+// ---- components/color.cpp ----------------------------------------------------------------------
+// component::Color: a swatch that opens the colour picker (with animation modes).
+
+#include <algorithm>
+
+namespace ts {
+namespace component {
+
+bool Color::draw(Ctx& c, ImVec4& value) {
+    (void)value;   // edited through the setting: the picker also edits its animation companion
+    Row& it = *row();
+    ImVec2 p = c.row.min;
+    float w = c.row.w(), h = style::metrics().field;
+    ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - 38_dp - 10_dp), h));
+    bool hov = ImGui::IsItemHovered();
+    tooltip(hov);
+    draw_label(c, p, h, hov ? 1.f : 0.f, w - 48_dp);
+    color_button(it, it.s, state_, ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp), alpha_);   // fires its own changes
+    return false;
+}
+
+void Color::clamp(ImVec4& v) const { v = ImVec4(std::clamp(v.x, 0.f, 1.f), std::clamp(v.y, 0.f, 1.f), std::clamp(v.z, 0.f, 1.f), std::clamp(v.w, 0.f, 1.f)); }
+
+} // namespace component
+} // namespace ts
 // ---- components/combo.cpp ----------------------------------------------------------------------
 // component::Combo, Multi and FileCombo: a field that opens a list of options.
 
@@ -12061,6 +12056,31 @@ void Custom::draw(Ctx& c) {
     ImGui::PopItemWidth();
     ImGui::EndGroup();
     last_h_ = std::max(1.f, ImGui::GetItemRectSize().y);
+}
+
+} // namespace component
+} // namespace ts
+// ---- components/input.cpp ----------------------------------------------------------------------
+// component::Input: a text field.
+
+namespace ts {
+namespace component {
+
+bool Input::draw(Ctx& c, std::string& value) { return input_core(item_row(*row()), &value, hint_.c_str(), c.row.w()); }
+
+} // namespace component
+} // namespace ts
+// ---- components/keybind.cpp --------------------------------------------------------------------
+// component::KeybindRow: a key chip; click to capture, right-click for hold / toggle / always.
+
+namespace ts {
+namespace component {
+
+bool KeybindRow::draw(Ctx& c, Keybind& value) {
+    Setting* s = row()->s;   // the capture is keyed by the setting, so Var::active() can tell it's capturing
+    if (!key_row_core(item_row(*row()), &value, s, c.row.w())) return false;
+    s->latch = false;        // a new key starts untoggled
+    return true;
 }
 
 } // namespace component
@@ -12398,7 +12418,7 @@ static void collect_binds(std::vector<BindRow>& out) {
                     if (it->bind && it->s->stored().b && ((Keybind*)it->bind->ptr())->key != ImGuiKey_None) {
                         key_label(*(Keybind*)it->bind->ptr(), kb, sizeof kb);
                         out.push_back({it->bind->path, it->label, kb, detail::active(it->s)});
-                    } else if (it->type == IT_Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {
+                    } else if (it->s && it->s->kind == Kind::Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {
                         key_label(*(Keybind*)it->s->ptr(), kb, sizeof kb);
                         out.push_back({it->s->path, it->label, kb, detail::active(it->s)});
                     }
@@ -24341,18 +24361,15 @@ Ref<int> shell::Group::segmented(std::string_view id, std::string_view label, st
     return add<component::Segmented>(id, label, def, std::move(o));
 }
 Ref<ImVec4> shell::Group::color(std::string_view id, std::string_view label, ImVec4 def, bool alpha) {
-    auto r = make_ref<ImVec4>(detail::state(this), IT_Color, id, label, def);
-    r.row()->alpha = alpha;
-    detail::color_companion(r.row()->s);
+    auto r = add<component::Color>(id, label, def, alpha);
+    detail::color_companion(r.setting());
     return r;
 }
 Ref<Keybind> shell::Group::keybind(std::string_view id, std::string_view label, ImGuiKeyChord def, BindMode mode) {
-    return make_ref<Keybind>(detail::state(this), IT_Key, id, label, Keybind(def, mode));
+    return add<component::KeybindRow>(id, label, Keybind(def, mode));
 }
 Ref<std::string> shell::Group::input(std::string_view id, std::string_view label, std::string def, std::string hint) {
-    auto r = make_ref<std::string>(detail::state(this), IT_Input, id, label, def);
-    r.row()->hint = std::move(hint);
-    return r;
+    return add<component::Input>(id, label, std::move(def), std::move(hint));
 }
 Ref<std::vector<std::string>> shell::Group::list(std::string_view id, std::string_view label, std::vector<std::string> def, std::string hint) {
     auto r = make_ref<std::vector<std::string>>(detail::state(this), IT_List, id, label, def);
@@ -25158,15 +25175,13 @@ static void theme_files_ui(float w) {
 static void palette_row(Group& g, bool dark, int idx, const char* id, const char* label) {
     Context& c = ctx();
     std::string full = std::string(dark ? "dark_" : "light_") + id;
-    Row* it = g.new_row(IT_Color, full, label);
-    it->s = make_setting(g.path(full), Kind::Color);
-    it->s->cur.c = it->s->def.c = palette_default(dark).c[idx];
-    it->s->owner = it;
-    it->s->local = true;
-    it->s->theme = true;
-    it->alpha = idx == PAL_Border;
+    Setting* s = make_setting(g.path(full), Kind::Color);
+    s->cur.c = s->def.c = palette_default(dark).c[idx];
+    s->local = true;
+    s->theme = true;
+    Row* it = add_row_for(&g, full, label, std::make_unique<component::Color>(idx == PAL_Border), s);
     it->visible = [dark] { return raw(ctx().dark) == dark; };
-    c.pal[dark ? 1 : 0][idx] = it->s;
+    c.pal[dark ? 1 : 0][idx] = s;
 }
 
 static std::vector<std::string> language_files(std::vector<std::string>* names) {

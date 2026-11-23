@@ -116,7 +116,7 @@ static void collect_binds(std::vector<BindRow>& out) {
                     if (it->bind && it->s->stored().b && ((Keybind*)it->bind->ptr())->key != ImGuiKey_None) {
                         key_label(*(Keybind*)it->bind->ptr(), kb, sizeof kb);
                         out.push_back({it->bind->path, it->label, kb, detail::active(it->s)});
-                    } else if (it->type == IT_Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {
+                    } else if (it->s && it->s->kind == Kind::Key && it->s != c.menu_key.setting() && ((Keybind*)it->s->ptr())->key != ImGuiKey_None) {
                         key_label(*(Keybind*)it->s->ptr(), kb, sizeof kb);
                         out.push_back({it->s->path, it->label, kb, detail::active(it->s)});
                     }

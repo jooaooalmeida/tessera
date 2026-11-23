@@ -731,7 +731,6 @@ void color_button(Row& it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 
 float item_height(Row& it, float width) {
     if (it.comp) return it.comp->height(width);
     switch (it.type) {
-    case IT_Color: case IT_Key: case IT_Input: return K_FIELD;
     case IT_Curve: return 20_dp + 6_dp + 132_dp;
     case IT_List: return list_height(it);
     default: return K_ROW;
@@ -1050,18 +1049,6 @@ bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<st
     return changed;
 }
 
-static void draw_color_row(Row& it, float w) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, w - 48_dp), K_FIELD));
-    bool hov = ImGui::IsItemHovered();
-    tooltip_for(it, hov);
-    label_text(dl, it, p, K_FIELD, hov ? 1.f : 0.f, w - 48_dp);
-    color_button(it, it.s, it.color_state, ImVec2(p.x + w - 38_dp, p.y + 6_dp), ImVec2(38_dp, 20_dp), it.alpha);
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, K_FIELD));
-}
-
 // Key row: label, and a chip on the right (click to capture; right-click picks hold / toggle / always).
 bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1079,11 +1066,6 @@ bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w) {
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, K_FIELD));
     return changed;
-}
-
-static void draw_key_row(Row& it, float w) {
-    Setting* s = it.s;
-    if (key_row_core(item_row(it), (Keybind*)s->ptr(), s, w)) { s->latch = false; fire_changed(s); }
 }
 
 static int input_resize(ImGuiInputTextCallbackData* d) {
@@ -1120,10 +1102,6 @@ bool input_core(const RowSpec& r, std::string* sp, const char* hint, float w) {
     return changed;
 }
 
-static void draw_input(Row& it, float w) {
-    if (input_core(item_row(it), (std::string*)it.s->ptr(), it.hint.c_str(), w)) fire_changed(it.s);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Validation: values from configs, the clipboard or value binds stay inside what the widget allows
 // ---------------------------------------------------------------------------------------------
@@ -1138,9 +1116,6 @@ void clamp_value(Setting* s, Value& v) {
     }
     switch (it->type) {
     case IT_Curve: normalize_curve(v.cv); break;
-    case IT_Color:
-        v.c = ImVec4(saturate(v.c.x), saturate(v.c.y), saturate(v.c.z), saturate(v.c.w));
-        break;
     default: break;
     }
 }
@@ -1204,7 +1179,6 @@ bool item_modified(Row& it) {
 static float label_center_y(Row& it, float w) {
     switch (it.type) {
     case IT_Curve: case IT_List: return 10_dp;
-    case IT_Color: case IT_Key: case IT_Input: return K_FIELD * 0.5f;
     default: return -1.f;
     }
 }
@@ -1294,9 +1268,6 @@ void draw_item(Row& it, float w) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     if (it.comp) draw_component(it, w);
     else switch (it.type) {
-    case IT_Color: draw_color_row(it, w); break;
-    case IT_Key: draw_key_row(it, w); break;
-    case IT_Input: draw_input(it, w); break;
     case IT_Curve: draw_curve(it, w); break;
     case IT_List: draw_list(it, w); break;
     default: break;

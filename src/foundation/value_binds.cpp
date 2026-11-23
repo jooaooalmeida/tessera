@@ -14,7 +14,6 @@ namespace ts {
 bool bindable(Row& it) {
     if (it.comp) return it.s && it.comp->bindable_erased();
     switch (it.type) {
-    case IT_Color: return true;
     default: return false;
     }
 }

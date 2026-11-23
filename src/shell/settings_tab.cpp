@@ -330,15 +330,13 @@ static void theme_files_ui(float w) {
 static void palette_row(Group& g, bool dark, int idx, const char* id, const char* label) {
     Context& c = ctx();
     std::string full = std::string(dark ? "dark_" : "light_") + id;
-    Row* it = g.new_row(IT_Color, full, label);
-    it->s = make_setting(g.path(full), Kind::Color);
-    it->s->cur.c = it->s->def.c = palette_default(dark).c[idx];
-    it->s->owner = it;
-    it->s->local = true;
-    it->s->theme = true;
-    it->alpha = idx == PAL_Border;
+    Setting* s = make_setting(g.path(full), Kind::Color);
+    s->cur.c = s->def.c = palette_default(dark).c[idx];
+    s->local = true;
+    s->theme = true;
+    Row* it = add_row_for(&g, full, label, std::make_unique<component::Color>(idx == PAL_Border), s);
     it->visible = [dark] { return raw(ctx().dark) == dark; };
-    c.pal[dark ? 1 : 0][idx] = it->s;
+    c.pal[dark ? 1 : 0][idx] = s;
 }
 
 static std::vector<std::string> language_files(std::vector<std::string>* names) {
