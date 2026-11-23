@@ -58,9 +58,9 @@ ImGui::CreateContext();
 ImGui_ImplGlfw_InitForOpenGL(window, true);       // your backends, as usual
 ImGui_ImplOpenGL3_Init(glsl);
 
-ts::Options opt;                                  // (1) once, after the backends,
+ts::shell::Options opt;                           // (1) once, after the backends,
 opt.title = "My App";                             //     before the first frame
-ts::init(opt);
+ts::shell::init(opt);
 
 // ... build your menu here (step 4) ...
 
@@ -71,19 +71,19 @@ while (running) {
 
     // ... your app ...
 
-    ts::render();                                 // (2) every frame, between NewFrame and Render
+    ts::shell::render();                          // (2) every frame, between NewFrame and Render
 
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
 
-ts::shutdown();                                   // (3) before ImGui::DestroyContext()
+ts::shell::shutdown();                            // (3) before ImGui::DestroyContext()
 ImGui_ImplOpenGL3_Shutdown();
 ImGui_ImplGlfw_Shutdown();
 ImGui::DestroyContext();
 ```
 
-`ts::init()` adds Tessera's fonts to ImGui's font atlas and makes them the default, so call it
+`ts::shell::init()` adds Tessera's fonts to ImGui's font atlas and makes them the default, so call it
 before the first `NewFrame()`. The menu starts open; **Insert** shows and hides it
 (`opt.menu_key` changes that, and users can rebind it in Settings > Interface).
 
@@ -101,10 +101,10 @@ on/off switch in Settings > Overlays:
   bind: a toggle's `.keybind()`, a `group.keybind(...)` row, or a value bind (`.hotkey(...)` in
   code, or one a user adds from a control's right-click menu). Binds that turn up later, even
   while the app runs, bring it in then, with its saved state and position.
-  `opt.keybind_list = ts::KeybindListMode::Always` offers it from the start,
-  `ts::KeybindListMode::Never` never does.
-- Your own: `ts::overlay::graph`, `ts::overlay::spectators` and `ts::overlay::custom` each add a
-  switch of their own.
+  `opt.keybind_list = ts::shell::KeybindListMode::Always` offers it from the start,
+  `ts::shell::KeybindListMode::Never` never does.
+- Your own: `ts::overlay::graph`, `ts::overlay::spectators`, `ts::overlay::custom` and overlay
+  classes of your own (`ts::overlay::add`, section 9) each add a switch of their own.
 
 Settings > Overlays only appears while at least one overlay exists, so an app with
 `opt.watermark = false`, no binds and no overlays of its own doesn't show it at all.
@@ -115,7 +115,7 @@ Menus are built from tabs, optional subtabs, and groups (the cards). Each settin
 handle you keep:
 
 ```cpp
-auto& scene = ts::tab("Scene", TS_ICON_SHAPES);          // a sidebar tab with a Lucide icon
+auto& scene = ts::shell::tab("Scene", TS_ICON_SHAPES);   // a sidebar tab with a Lucide icon
 auto& look  = scene.group("Circle");                     // a card (use .subtab("Name") for subtabs)
 
 auto show   = look.toggle("show", "Show circle", true).color(ImVec4(0.06f, 0.73f, 0.51f, 1.f));
@@ -126,7 +126,7 @@ auto shape  = look.segmented("fill", "Style", {"Outline", "Filled"}, 1);
 auto spin = scene.group("Motion").toggle("spin", "Spin", true)
                 .keybind(ImGuiKey_S, ts::BindMode::Toggle)
                 .tooltip("Turns with S as well.");
-look.button("Say hello", [] { ts::notify("Hello", "Buttons run any code."); });
+look.button("Say hello", [] { ts::shell::notify("Hello", "Buttons run any code."); });
 ```
 
 The first argument is an **id**. Ids are how settings are saved in configs and found by
@@ -136,7 +136,8 @@ translations, so pick them once and keep them. The full path is `tab.subtab.id`,
 Available widgets: `toggle`, `checkbox`, `slider` (float or int), `range`, `combo`, `multi`,
 `select`, `segmented`, `color`, `keybind`, `input`, `list`, `curve`, `button`, `text`,
 `separator`, `preview`, `custom` (raw ImGui inside a card), plus `header_toggle` for a switch in
-a card's header. Icons are `TS_ICON_*` constants (every [Lucide](https://lucide.dev/icons) icon,
+a card's header. Each is a component (`ts::component::Slider`...): `g.add<C>(...)` adds those and
+your own (section 9). Icons are `TS_ICON_*` constants (every [Lucide](https://lucide.dev/icons) icon,
 named in upper case with underscores).
 
 ## 5. Use the values
@@ -152,14 +153,14 @@ ImVec4 c = show.color_var().live();          // the colour right now (users can 
 - `handle.value()` reads the value. Change it with `handle.set(v)`.
 - `handle.active()` says whether the setting is in effect right now: what the menu shows as on
   and usable. A row greyed out by its group's header switch or by `enabled_if`, or hidden by
-  `visible_if`, is not active. A toggle or checkbox must also be on, and if it has a key bound
-  (`.keybind()`), the key condition must hold: held, toggled on, or always. Use `active()` to
+  `visible_if`, is not active. A toggle or checkbox must also be on, and if the row has a key
+  attached (`.keybind()`), the key condition must hold: held, toggled on, or always. Use `active()` to
   decide whether a feature runs, and `value()` for the value itself.
 - `colour.live()` gives a colour as it should be drawn now; users can animate colours.
 - `keybind.pressed()` says whether a keybind's key went down this frame.
 - `curve.eval(t)` gives a curve's value at `t` (0 to 1).
 
-Handles are cheap to copy and stay valid until `ts::shutdown()`.
+Handles are cheap to copy and stay valid until `ts::shell::shutdown()`.
 
 ### From other files
 
@@ -181,7 +182,7 @@ struct Settings {
     ts::Var<int>    sides, shape;
 };
 extern Settings settings;
-void build_menu();   // once, after ts::init()
+void build_menu();   // once, after ts::shell::init()
 ```
 
 ```cpp
@@ -190,7 +191,7 @@ void build_menu();   // once, after ts::init()
 Settings settings;
 
 void build_menu() {
-    auto& scene = ts::tab("Scene", TS_ICON_SHAPES);
+    auto& scene = ts::shell::tab("Scene", TS_ICON_SHAPES);
     auto& look  = scene.group("Circle");
     auto show = look.toggle("show", "Show circle", true).color();
     settings.show       = show;
@@ -211,7 +212,7 @@ if (settings.spin.active()) angle += speed * dt;
 ImVec4 c = settings.show_color.live();
 ```
 
-**Look them up by path.** No shared header needed: `ts::get<T>(path)` finds a setting by its
+**Look them up by path.** No shared header needed: `ts::settings::get<T>(path)` finds a setting by its
 path, `tab.subtab.id`. The parts are the tab and subtab names in lower case, with spaces turned
 into underscores, then the id. Group names aren't part of it, and a tab without subtabs has no
 subtab part:
@@ -220,8 +221,8 @@ subtab part:
 |---|---|
 | `radius` in tab "Scene" (no subtabs) | `scene.radius` |
 | `fov` in tab "Aimbot", subtab "Field of View" | `aimbot.field_of_view.fov` |
-| the colour attached to a toggle with `.color()` | `scene.show.color` |
-| the key attached to a toggle with `.keybind()` | `scene.spin.key` |
+| the colour attached to a row with `.color()` | `scene.show.color` |
+| the key attached to a row with `.keybind()` | `scene.spin.key` |
 
 `T` must match the widget: `bool` for toggles and checkboxes, `float` or `int` for sliders (as
 created), `int` for combos, selects and segmented, `uint64_t` for multi, `ImVec2` for range,
@@ -240,8 +241,8 @@ static ts::Var<float> radius;
 static ts::Var<bool>  spin;
 
 void game_init() {                                  // after the menu is built
-    radius = ts::get<float>("scene.radius");
-    spin   = ts::get<bool>("scene.spin");
+    radius = ts::settings::get<float>("scene.radius");
+    spin   = ts::settings::get<bool>("scene.spin");
     IM_ASSERT(radius.valid() && spin.valid());
 }
 
@@ -252,7 +253,7 @@ void game_frame(float dt) {
 ```
 
 The menu shows labels, not paths. To see the paths, write a translation template with
-`ts::export_language_template("paths.lang")`. Among the group titles and tooltips, each setting
+`ts::i18n::export_template("paths.lang")`. Among the group titles and tooltips, each setting
 appears as `path = English label`. Attached `.color` and `.key` aren't listed.
 
 ### Binding, reacting and setting
@@ -280,12 +281,12 @@ if (!io.WantCaptureMouse)    handle_game_mouse();
 if (!io.WantCaptureKeyboard) handle_game_keys();
 ```
 
-`ts::is_open()` tells you whether the menu is showing, for example to free the cursor in a game.
+`ts::shell::is_open()` tells you whether the menu is showing, for example to free the cursor in a game.
 
-`ts::wants_mouse()` and `ts::wants_keyboard()` are the Tessera-aware versions of those flags:
+`ts::input::wants_mouse()` and `ts::input::wants_keyboard()` are the Tessera-aware versions of those flags:
 they also count toasts, open popovers, overlay drags, interactive overlays and key capture.
 Apps that render only when something changes (tools, players, editors) can ask
-`ts::needs_frame()` after `ts::render()`: it stays true while an animation, toast, tooltip delay or
+`ts::shell::needs_frame()` after `ts::shell::render()`: it stays true while an animation, toast, tooltip delay or
 popover fade is running. Tessera clamps its own animation step to 1/30 s, so the first frame after
 an idle stretch still animates instead of jumping to the end.
 
@@ -358,23 +359,32 @@ cl /std:c++20 /O2 /EHsc /utf-8 /I single_include /I %I% /I %I%\backends /I glfw\
 In **Visual Studio**, add `tessera.h` and `tessera.cpp` to the project and set
 *C/C++ > Language > C++ Language Standard* to C++20.
 
-## 9. Custom controls and overlays
+## 9. Components and overlays
 
-The built-in items cover most settings. When you need your own control, or Tessera-looking UI
-outside the menu (your app's windows, a HUD, a player's control bar), use the **UI toolkit**: the
-same helpers the menu draws with, documented as stable API. Lengths are design pixels at 100%
-scale, colours come from the theme and animations follow the user's *Animation speed* and
-*Reduce motion*, so your controls follow every setting the menu does. The demo's **Toolkit** tab
-is built only from these calls.
+Tessera has three layers, and it builds its own features from the same public ones you get:
+
+1. **Foundation modules**: `ts::style`, `ts::animation`, `ts::draw`, `ts::font`, `ts::input`,
+   `ts::settings`, `ts::config`, `ts::theme`, `ts::i18n` and `ts::ui`.
+2. **Components** (kinds of rows in a group) and **overlays** (things on screen), written against
+   the public `ts::component` and `ts::overlay` APIs. The built-in ones are written exactly like
+   yours.
+3. **The shell** (`ts::shell`): the menu window, sidebar, top bar, search and Settings pages.
+
+So when you need a control of your own, or Tessera-looking UI outside the menu (your app's
+windows, a HUD, a player's control bar), you use the same pieces the built-ins use. Lengths are
+design pixels at 100% scale, colours come from the theme and animations follow the user's
+*Animation speed* and *Reduce motion*. The demo's **Toolkit** tab has a component and an overlay
+of its own, and the [API reference](reference/README.md) has a page per module.
 
 ### The pieces
 
 | Namespace | What it gives you |
 |---|---|
-| `ts::style` | `colors()` (the live theme: `surface`, `raised`, `text`, `muted`, `accent`, `on_accent`, `danger`...), `accent(t)` (animated accents), `col(c)` (an `ImU32` with fades applied), `dp(px)`, `text_size()`, `font()`, `rounding()`, `metrics()` |
-| `ts::motion` | `anim(key, target, speed)` (eased values), `ease_out`, `distance(px)` (0 with Reduce motion), `reduced()`, `dt()` |
+| `ts::style` | `colors()` (the live theme: `surface`, `raised`, `text`, `muted`, `accent`, `on_accent`, `danger`...), `accent(t)` (animated accents), `col(c)` (an `ImU32` with fades applied), `mix`, `dp(px)` and the `_dp` literal, `text_size()`, `rounding()`, `metrics()` |
+| `ts::animation` | `anim(key, target, speed)` (eased values), `factor`, `ease_toward`, `ease_out`, `distance(px)` (0 with Reduce motion), `reduced()`, `dt()` |
 | `ts::Box` | a rectangle you carve: `take_left/right/top/bottom(size, gap)`, `inset`, `left/right(w, h)` (vertically centred) |
-| `ts::draw` | `text_in(box, text, {...})` (centred on the cap height), `icon_in`, `card`, `shadow`, `field`, `badge`, `gradient_rect`, `checker`, `check_mark`, `arc` |
+| `ts::draw` | `text_in(box, text, {...})` (centred on the cap height), `icon_in`, `card`, `shadow`, `field`, `badge`, `gradient_rect`, `checker`, `check_mark`, `arc`, `polyline`, `stroke` |
+| `ts::font` | the body and bold fonts, `icon(name)` for Lucide icons by name |
 | `ts::ui` | controls on plain values (`toggle`, `checkbox`, `slider`, `range`, `segmented`, `combo`, `multi`, `input`, `color`, `keybind`, `button`, `icon_button`, `badge`), `tooltip`, popovers, context menus and menu rows |
 
 Options are structs with designated initialisers (C++20): `ts::ui::button("Save", {.icon = TS_ICON_SAVE, .primary = true})`.
@@ -382,7 +392,7 @@ List the fields you set in the order the header declares them.
 
 ### Controls in your own windows
 
-`ts::ui` controls work in any ImGui window, before or after `ts::render()`. Labels follow ImGui's
+`ts::ui` controls work in any ImGui window, before or after `ts::shell::render()`. Labels follow ImGui's
 convention: `"Loop##loop"` shows "Loop"; a label draws a full menu row (label on the left, control
 on the right, as wide as the window), `"##loop"` draws just the control:
 
@@ -420,17 +430,55 @@ if (ts::ui::begin_context_menu("file")) {
 }
 ```
 
-### Custom controls in a group
+### A component of your own
 
-`Group::control<T>` adds a row whose control you draw. Tessera carves the row, draws the label
-(search highlight, modified dot, tooltip icon, badge), shows the tooltip, greys the row for
-`enabled_if` or the header switch, and gives it the right-click menu (reset, copy, paste, and
-value binds for `bool`, `int` and `float`). Return `true` when you changed the value: the change
-goes into undo, `on_change` and the config, like any built-in item.
+A component is a kind of row. Derive from `ts::component::Component<T>`, where `T` is a type
+Tessera stores (`bool`, `int`, `float`, `ImVec4`, `ImVec2`, `ts::Keybind`, `uint64_t`,
+`std::string`, `std::vector<std::string>`, `ts::Curve`), and add it with `Group::add<C>`. Tessera
+owns the row: label (search highlight, modified dot, tooltip icon, badge), tooltip, greying for
+`enabled_if` and the header switch, the right-click menu (reset, copy, paste, value binds), undo,
+configs and search. You draw the control and return `true` when you changed the value:
 
 ```cpp
-auto folder = g.control<std::string>("video_dir", "Video folder", "", [](ts::ControlCtx& c, std::string& v) {
-    ts::Box b = c.control;                                    // the control column; c.row, c.label too
+class Stars : public ts::component::Component<int> {
+public:
+    bool draw(ts::component::Ctx& c, int& v) override {
+        bool changed = false;
+        float s = ts::style::dp(22);
+        ts::Box stars = c.control.take_right(5 * s);      // c.row, c.label and c.control are carved for you
+        for (int i = 0; i < 5; i++) {
+            ts::Box star = stars.take_left(s).left(s, s);
+            ImGui::SetCursorScreenPos(star.min);
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("##star", star.size())) { v = i + 1; changed = true; }
+            ImGui::PopID();
+            ts::draw::icon_in(star, TS_ICON_STAR, {.color = i < v ? ts::style::colors().warning : ts::style::colors().faint, .dl = c.dl});
+        }
+        return changed;
+    }
+    void clamp(int& v) const override { v = std::clamp(v, 0, 5); }                  // configs, paste and binds stay in range
+    std::string format(const int& v) const override { return std::to_string(v) + " / 5"; }
+};
+
+auto rating = group.add<Stars>("rating", "Rating", 3).tooltip("How good it was");
+```
+
+Per-row state (an editor, a drag, animations) goes in the class: there is one instance per row.
+Other hooks, all with defaults: `height(width)` (pixels; `ts::style::metrics()` has the standard
+row heights), `layout()` (`Label`: Tessera draws the label column; `Full`: you get the whole row
+and call `draw_label()` or let a `ts::ui` control draw it after `next_control_is_row(c)`),
+`control_width`, `bindable`, `search_text`, `options` (for "next option" value binds),
+`strings` (translatable text such as option names) and `attachment_line` (where an attached
+colour swatch sits). Display-only rows derive from `Component<void>`.
+
+### A row drawn by a function
+
+For a one-off row that needs no state of its own, `Group::control<T>` takes the drawing function
+directly (it's a `ts::component::Lambda<T>`):
+
+```cpp
+auto folder = g.control<std::string>("video_dir", "Video folder", "", [](ts::component::Ctx& c, std::string& v) {
+    ts::Box b = c.control;
     ImGui::SetCursorScreenPos(b.take_right(ts::style::dp(84), ts::style::dp(8)).min);
     bool changed = false;
     if (ts::ui::button("Browse", {.icon = TS_ICON_FOLDER_OPEN, .size = {84, 32}})) changed = pick_folder(v);
@@ -441,16 +489,51 @@ auto folder = g.control<std::string>("video_dir", "Video folder", "", [](ts::Con
     .menu_item("Detect automatically", TS_ICON_WAND_SPARKLES, [] { detect_folder(); });
 ```
 
-`T` is any type Tessera stores (`bool`, `int`, `float`, `ImVec4`, `ImVec2`, `ts::Keybind`,
-`uint64_t`, `std::string`, `std::vector<std::string>`, `ts::Curve`); write `control<std::string>`
-for text. `ts::ControlOpts` sets the row height (design px, 32 by default), the control column's
-width, or `full_width` for no label column. `Group::custom_row(fn, opts)` gives display-only
-content the same row box. `.menu_item(label, icon, fn)` works on every setting, built-in or not.
+`ts::component::Opts` sets the row height (design px, 32 by default), the control column's width,
+or `full_width` for no label column. `Group::custom_row(fn, opts)` gives display-only content the
+same row box. `.menu_item(label, icon, fn)` works on every setting, built-in or not, and
+`.color()` / `.keybind()` attach a colour swatch or an activation key to any row.
+
+### An overlay of your own
+
+An overlay draws on screen every frame, menu open or not. Derive from `ts::overlay::Overlay` and
+register it with `ts::overlay::add<O>`. Tessera owns its visibility (and its toggle in Settings >
+Overlays), placement (anchor, dragging, snapping, saving), fades and, for interactive overlays,
+its window. You draw at `c.pos` and return the size you used; the fade is already applied:
+
+```cpp
+class Compass : public ts::overlay::Overlay {
+public:
+    ts::overlay::Opts defaults() const override { return {.anchor = ts::overlay::Anchor::Top, .offset = {0, 20}}; }
+    ImVec2 draw(ts::overlay::Ctx& c) override {
+        ImVec2 size(ts::style::dp(120), ts::style::dp(40));
+        ts::draw::card(ts::Box::at(c.pos, size), 1.f, -1.f, c.dl);
+        ts::draw::text_in(ts::Box::at(c.pos, size), degrees_.value() ? heading_text() : north_.c_str(), {.align = ts::draw::Align::Center, .dl = c.dl});
+        return size;
+    }
+    // its own options, listed under its toggle in Settings > Overlays (shown while it's on)
+    void settings(ts::shell::Group& g) override { degrees_ = g.toggle("compass_degrees", "Show degrees", true); }
+    // its own translatable text: key settings.overlays.compass.north
+    void strings(ts::component::Strings& s) override { s.text("north", north_src_, north_); }
+    bool live() const override { return true; }   // live data: shell::needs_frame() stays true while it's shown
+private:
+    ts::Var<bool> degrees_;
+    std::string north_src_ = "North", north_ = "North";
+};
+
+ts::overlay::add<Compass>("compass", "Compass");
+Compass* compass = ts::overlay::find<Compass>("compass");   // typed lookup
+```
+
+`Opts::order` sets where it sits among overlays (drawing order and its row in Settings >
+Overlays): the watermark is 0, the keybind list 10, others 100 by default. The built-in watermark,
+keybind list, spectators and graph are ordinary overlays like this one. List overlays can reuse
+`ts::overlay::ListRows` (rows that fade in and out by key) and `list_header`.
 
 ### Overlays as host UI
 
 Overlays are draggable by default and listed in Settings > Overlays. For your app's own on-screen
-UI, `ts::OverlayOpts` changes that:
+UI, `ts::overlay::Opts` changes that, in `defaults()` or with the `ts::overlay::custom` short form:
 
 ```cpp
 auto& bar = ts::overlay::custom("player_bar", "Player bar", [](ImDrawList* dl, ImVec2 pos, float) {
@@ -460,7 +543,7 @@ auto& bar = ts::overlay::custom("player_bar", "Player bar", [](ImDrawList* dl, I
     if (ts::ui::icon_button("##play", playing ? TS_ICON_PAUSE : TS_ICON_PLAY, {.flat = true})) playing = !playing;
     // ... a seek slider, a subtitles popover ...
     return box.size();
-}, {.draggable = false, .listed = false, .interactive = true, .anchor = ts::Anchor::Bottom, .offset = {0, 28}});
+}, {.draggable = false, .listed = false, .interactive = true, .anchor = ts::overlay::Anchor::Bottom, .offset = {0, 28}});
 bar.set_visible(controls_shown);   // the app decides
 ```
 
@@ -472,11 +555,19 @@ bar.set_visible(controls_shown);   // the app decides
 | `anchor`, `offset` | `None`, `{16, 16}` | a screen edge, corner or the centre, and the distance in from it (design px); resolution-independent |
 | `visible` | `true` | shown at start (for listed overlays, the default of their toggle) |
 
-Overlays made with options fade through the style alpha: draw with `ts::draw` or `ts::style::col`
-and your drawing fades with the overlay (the function gets `alpha = 1`). While the menu is open, a
-draggable interactive overlay is a drag target and its controls rest; a fixed one stays usable.
-`draggable`, `interactive`, `anchor` and `offset` can change at any time through `overlay.opts`,
-also on the built-in overlays (`ts::overlay::graph(...).opts.anchor = ts::Anchor::Bottom`).
+Every overlay fades through the style alpha: draw with `ts::draw` or `ts::style::col` and your
+drawing fades with it (`overlay::custom`'s function always gets `alpha = 1`). While the menu is
+open, a draggable interactive overlay is a drag target and its controls rest; a fixed one stays
+usable. `draggable`, `interactive`, `anchor` and `offset` can change at any time through
+`overlay.opts()`, also on the built-in overlays (`ts::overlay::graph(...).opts().anchor = ts::overlay::Anchor::Bottom`).
+
+### A shell of your own
+
+The shell is built from public calls too, so a host can draw its own: `ts::shell::tabs()`,
+`current_tab()`, `open()`, `search()`, the `Tab` / `Subtab` / `Group` accessors (`label()`,
+`subtabs()`, `groups()`, `rows()`), `ts::shell::RowView` to place and draw rows, and
+`modified()` / `reset()` / `copy()` / `paste()` on a tab, page or card. See the
+[shell reference](reference/shell.md).
 
 ## Optional extras
 
@@ -532,15 +623,15 @@ Only system DLLs such as `KERNEL32.dll`, `USER32.dll` and `d3d11.dll` should be 
 
 **Inside a DLL, set the file paths.** Tessera's files (section 7) and ImGui's `imgui.ini` go to
 the working directory, which in a DLL is the host program's folder. Turn off `imgui.ini` and
-point Tessera somewhere of your own before `ts::init()`:
+point Tessera somewhere of your own before `ts::shell::init()`:
 
 ```cpp
 ImGui::GetIO().IniFilename = nullptr;
 
-ts::Options opt;
+ts::shell::Options opt;
 opt.config_dir   = base + "\\configs";
 opt.language_dir = base + "\\lang";
-ts::init(opt);
+ts::shell::init(opt);
 ```
 
 Here `base` is a folder you choose, for example under `%APPDATA%`.
@@ -548,7 +639,7 @@ Here `base` is a folder you choose, for example under `%APPDATA%`.
 ### Your own fonts
 
 By default Tessera uses Inter with the Lucide icons merged in. To use your
-own text font, set `opt.load_fonts = false` and pass yours with `ts::set_fonts(body, bold)` after
+own text font, set `opt.load_fonts = false` and pass yours with `ts::font::set(body, bold)` after
 loading them. The icons need Lucide merged into those fonts, so keeping the built-in fonts is
 the simple option.
 
@@ -562,12 +653,12 @@ type.
 
 | symptom | fix |
 |---|---|
-| `undefined reference to ts::init` (or other `ts::` functions) | `tessera.cpp` isn't being compiled, or it's missing `#define TESSERA_IMPLEMENTATION` |
+| `undefined reference to ts::shell::init` (or other `ts::` functions) | `tessera.cpp` isn't being compiled, or it's missing `#define TESSERA_IMPLEMENTATION` |
 | `multiple definition of ts::...` | `TESSERA_IMPLEMENTATION` is defined in more than one file. Keep it only in `tessera.cpp` |
 | `#error "Define TESSERA_IMPLEMENTATION before including any ImGui header..."` | In `tessera.cpp`, move the define and include above every other include |
 | `'imgui.h' file not found` | Add ImGui's folder to the include path (`-I path/to/imgui`) |
 | errors mentioning `ImFontBaked`, `ImTextureRef` or `PushFont` arguments | Your ImGui is older than 1.92. Update it |
 | `undefined reference to std::filesystem` on old GCC | GCC 8: add `-lstdc++fs`, or use GCC 9+ |
-| the menu doesn't appear | Check that `ts::render()` runs between `NewFrame()` and `Render()`, and press Insert |
+| the menu doesn't appear | Check that `ts::shell::render()` runs between `NewFrame()` and `Render()`, and press Insert |
 | blurry text on a high-DPI screen | Make sure your backend sets `io.DisplayFramebufferScale` (all of ImGui's do), and consider FreeType |
 | the game reacts to clicks on the menu | Check `io.WantCaptureMouse` / `io.WantCaptureKeyboard` before handling input |
