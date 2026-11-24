@@ -233,14 +233,14 @@ void toolkit_host(const ts::shell::Options& base) {
         CHECK(!ts::shell::needs_frame());          // idle: a power-saving host can stop rendering
         CHECK(!ts::input::wants_mouse() && !ts::input::wants_keyboard());
 
-        // after a 5 s idle stretch the host hands over a 5 s delta: Tessera steps at most 1/30 s,
-        // so animations started now still animate instead of finishing in one frame
+        // after a 5 s idle stretch the host hands over a 5 s delta: that was sleep, not animation, so
+        // Tessera takes a short first step and animations started now animate from their start
         static int key;
         ts::animation::anim(&key, 0.f);
         frame(1, 5.f);
-        CHECK(near(ts::animation::dt(), 1.f / 30.f, 1e-4f));
+        CHECK(near(ts::animation::dt(), 1.f / 240.f, 1e-5f));
         float v = ts::animation::anim(&key, 1.f);
-        CHECK(v > 0.05f && v < 0.6f);
+        CHECK(v > 0.f && v < 0.2f);
         CHECK(ts::shell::needs_frame());           // that animation moved this frame
         frame(120);
         CHECK(!ts::shell::needs_frame());

@@ -22,7 +22,7 @@ void moving();
 float ease_out(float t);  // cubic, t in 0..1
 float distance(float px);  // px, or 0 with Reduce motion: use for slides and nudges
 bool reduced();
-float dt();  // this frame's animation delta in seconds (clamped)
+float dt();  // this frame's animation delta in seconds (clamped; short after an idle stretch, see shell::needs_frame)
 float speed();  // the user's Animation speed (1 = normal): divide timed animations' lengths by it
 float ease_in_out(float t);  // smooth start and end (smoothstep), t in 0..1: for timed animations
 double time();  // seconds since init

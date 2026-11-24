@@ -197,7 +197,11 @@ static void draw_menu() {
 void shell::render() {
     Context& c = ctx();
     ImGuiIO& io = ImGui::GetIO();
-    c.dt = std::min(std::max(io.DeltaTime, 1e-5f), kMaxDt);
+    // After a quiet frame an on-demand host may have slept: what starts now (a toast posted before
+    // render(), a fade, a popover) takes a short first step. Something animated after the last
+    // render (busy_frame) means the host kept going, so the delta is real.
+    bool woke = c.quiet && c.busy_frame < c.render_frame;
+    c.dt = std::min(std::max(io.DeltaTime, 1e-5f), woke ? kIdleDt : kMaxDt);
     c.time += std::max(io.DeltaTime, 0.f);
     c.render_frame = ImGui::GetFrameCount();
     c.fade = c.panel = 1.f;
@@ -268,6 +272,7 @@ void shell::render() {
     c.in_render = false;
     pop_style();
     if (c.body) ImGui::PopFont();
+    c.quiet = !shell::needs_frame();   // what an on-demand host sees now: it may sleep until the next frame
 }
 
 } // namespace ts

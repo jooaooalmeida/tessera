@@ -1,6 +1,7 @@
 // The reworked shell and what came with it, through the public API only: high contrast edges,
 // slider stepping, clamped defaults, date ranges, the code editor, modals, the Settings screen,
-// the Configs and Scripts tabs, full-width cards and opting out of the built-in screens.
+// the Configs and Scripts tabs, full-width cards, on-demand hosts' first frame after idling and
+// opting out of the built-in screens.
 #include "smoke.h"
 
 #include <algorithm>
@@ -311,6 +312,28 @@ void shell_test(const ts::shell::Options& base) {
         CHECK(ts::scripts::remove("beta"));
         frame(2);
         CHECK(ts::scripts::list().empty() && events.back() == "off beta");
+    }
+
+    // ---- on-demand hosts: the first frame after an idle stretch takes a short step -------------------
+    {   // a host that sleeps while needs_frame() is false: the time it slept isn't animation time, so a
+        // toast posted on waking starts at its start instead of most of the way in
+        ts::shell::set_open(false);
+        int settle = 0;
+        do frame(); while (ts::shell::needs_frame() && ++settle < 600);
+        CHECK(!ts::shell::needs_frame());
+        float stepped = -1.f;
+        g_host_ui = [] { ts::shell::notify("Saved", "", ts::shell::Toast::Info, 1.f); };   // before render, like a key handler
+        g_host_ui_after = [&stepped] { stepped = ts::animation::dt(); };
+        frame(1, 2.f);   // woke after 2 s asleep
+        g_host_ui = nullptr;
+        CHECK(stepped > 0.f && stepped <= 1.f / 200.f);
+        CHECK(ts::shell::needs_frame());                   // the toast keeps frames coming...
+        frame(1, 1.f / 60.f);
+        CHECK(std::fabs(stepped - 1.f / 60.f) < 1e-6f);   // ...with real steps
+        frame(1, 2.f);
+        CHECK(std::fabs(stepped - 1.f / 30.f) < 1e-6f);   // a long frame while busy is still clamped to 1/30 s
+        g_host_ui_after = nullptr;
+        frame(120);   // the toast goes
     }
 
     // ---- opting out: no Configs tab, no Scripts unless enabled ---------------------------------------

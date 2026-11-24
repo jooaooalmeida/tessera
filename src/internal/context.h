@@ -67,10 +67,11 @@ struct StyleState {
     std::vector<ImVec2> fade_stack; // (fade, panel) to restore
     // animation
     std::unordered_map<ImGuiID, float> anims;
-    float dt = 1.f / 60.f;          // animation delta: io.DeltaTime clamped to kMaxDt
+    float dt = 1.f / 60.f;          // animation delta: io.DeltaTime clamped to kMaxDt (kIdleDt after a quiet frame)
     double time = 0.0;              // real seconds since init
     // needs_frame(): the ImGui frame in which something last moved, and the frame of the last render
     int busy_frame = -1, render_frame = -1;
+    bool quiet = false;             // the last render ended with needs_frame() false (see kIdleDt)
 };
 
 // runtime/scripts.cpp: the opt-in Scripts tab
@@ -188,9 +189,12 @@ inline bool reduced_motion() { return ctx().reduced_motion.valid() && raw(ctx().
 // motion distance: 0 with reduced motion
 inline float motion_px(float v) { return reduced_motion() ? 0.f : v; }
 float anim_k(float speed);   // per-frame easing factor for a speed (applies anim speed / reduced motion)
-// The longest animation step: hosts that render on demand hand over a delta of seconds after an
-// idle stretch, which would finish every animation in one frame (a toast would just appear).
+// The longest animation step: a slow frame doesn't finish every animation in one go.
 constexpr float kMaxDt = 1.f / 30.f;
+// The step of the first frame after a quiet one (needs_frame() was false, so an on-demand host may
+// have slept since). That time was idle, not animation: even 1/30 s would put a toast born this
+// frame most of the way in on its first frame (ease_out), so it would seem to just appear.
+constexpr float kIdleDt = 1.f / 240.f;
 // something is still moving: needs_frame() stays true this frame
 inline void keep_animating() { ctx().busy_frame = ImGui::GetFrameCount(); }
 // v += (target - v) * k, snapped to target within eps; keeps needs_frame() true while it moves

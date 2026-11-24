@@ -2747,7 +2747,7 @@ void moving();
 float ease_out(float t);         // cubic, t in 0..1
 float distance(float px);        // px, or 0 with Reduce motion: use for slides and nudges
 bool reduced();
-float dt();                      // this frame's animation delta in seconds (clamped)
+float dt();                      // this frame's animation delta in seconds (clamped; short after an idle stretch, see shell::needs_frame)
 float speed();                   // the user's Animation speed (1 = normal): divide timed animations' lengths by it
 float ease_in_out(float t);      // smooth start and end (smoothstep), t in 0..1: for timed animations
 double time();                   // seconds since init
@@ -4469,8 +4469,10 @@ void render();                         // call between ImGui::NewFrame() and ImG
 // Whether Tessera still has something moving: an animation, a toast, a tooltip delay, a popover
 // fade, a key capture, a text cursor, or settings that save themselves shortly after a change.
 // Hosts that render on demand keep rendering while it's true (call it after ts::shell::render()). Live
-// data in overlays (graphs, the watermark's clock) is the host's call. Tessera clamps its own
-// animation step to 1/30 s, so the first frame after an idle stretch still animates.
+// data in overlays (graphs, the watermark's clock) is the host's call. The first frame after one
+// where this was false counts as waking from sleep: its animation step is 1/240 s whatever
+// ImGui's delta time says, so what starts in it (a toast posted before render(), a fade, a
+// popover) animates from its start. Other frames' steps are clamped to 1/30 s.
 bool needs_frame();
 bool is_open();
 void set_open(bool open);
@@ -5012,10 +5014,11 @@ struct StyleState {
     std::vector<ImVec2> fade_stack; // (fade, panel) to restore
     // animation
     std::unordered_map<ImGuiID, float> anims;
-    float dt = 1.f / 60.f;          // animation delta: io.DeltaTime clamped to kMaxDt
+    float dt = 1.f / 60.f;          // animation delta: io.DeltaTime clamped to kMaxDt (kIdleDt after a quiet frame)
     double time = 0.0;              // real seconds since init
     // needs_frame(): the ImGui frame in which something last moved, and the frame of the last render
     int busy_frame = -1, render_frame = -1;
+    bool quiet = false;             // the last render ended with needs_frame() false (see kIdleDt)
 };
 
 // runtime/scripts.cpp: the opt-in Scripts tab
@@ -5133,9 +5136,12 @@ inline bool reduced_motion() { return ctx().reduced_motion.valid() && raw(ctx().
 // motion distance: 0 with reduced motion
 inline float motion_px(float v) { return reduced_motion() ? 0.f : v; }
 float anim_k(float speed);   // per-frame easing factor for a speed (applies anim speed / reduced motion)
-// The longest animation step: hosts that render on demand hand over a delta of seconds after an
-// idle stretch, which would finish every animation in one frame (a toast would just appear).
+// The longest animation step: a slow frame doesn't finish every animation in one go.
 constexpr float kMaxDt = 1.f / 30.f;
+// The step of the first frame after a quiet one (needs_frame() was false, so an on-demand host may
+// have slept since). That time was idle, not animation: even 1/30 s would put a toast born this
+// frame most of the way in on its first frame (ease_out), so it would seem to just appear.
+constexpr float kIdleDt = 1.f / 240.f;
 // something is still moving: needs_frame() stays true this frame
 inline void keep_animating() { ctx().busy_frame = ImGui::GetFrameCount(); }
 // v += (target - v) * k, snapped to target within eps; keeps needs_frame() true while it moves
@@ -26556,7 +26562,11 @@ static void draw_menu() {
 void shell::render() {
     Context& c = ctx();
     ImGuiIO& io = ImGui::GetIO();
-    c.dt = std::min(std::max(io.DeltaTime, 1e-5f), kMaxDt);
+    // After a quiet frame an on-demand host may have slept: what starts now (a toast posted before
+    // render(), a fade, a popover) takes a short first step. Something animated after the last
+    // render (busy_frame) means the host kept going, so the delta is real.
+    bool woke = c.quiet && c.busy_frame < c.render_frame;
+    c.dt = std::min(std::max(io.DeltaTime, 1e-5f), woke ? kIdleDt : kMaxDt);
     c.time += std::max(io.DeltaTime, 0.f);
     c.render_frame = ImGui::GetFrameCount();
     c.fade = c.panel = 1.f;
@@ -26627,6 +26637,7 @@ void shell::render() {
     c.in_render = false;
     pop_style();
     if (c.body) ImGui::PopFont();
+    c.quiet = !shell::needs_frame();   // what an on-demand host sees now: it may sleep until the next frame
 }
 
 } // namespace ts

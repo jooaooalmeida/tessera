@@ -306,8 +306,10 @@ void render();                         // call between ImGui::NewFrame() and ImG
 // Whether Tessera still has something moving: an animation, a toast, a tooltip delay, a popover
 // fade, a key capture, a text cursor, or settings that save themselves shortly after a change.
 // Hosts that render on demand keep rendering while it's true (call it after ts::shell::render()). Live
-// data in overlays (graphs, the watermark's clock) is the host's call. Tessera clamps its own
-// animation step to 1/30 s, so the first frame after an idle stretch still animates.
+// data in overlays (graphs, the watermark's clock) is the host's call. The first frame after one
+// where this was false counts as waking from sleep: its animation step is 1/240 s whatever
+// ImGui's delta time says, so what starts in it (a toast posted before render(), a fade, a
+// popover) animates from its start. Other frames' steps are clamped to 1/30 s.
 bool needs_frame();
 bool is_open();
 void set_open(bool open);
