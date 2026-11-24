@@ -117,6 +117,12 @@ public:
     Ref<T> control(std::string_view id, std::string_view label, T def, std::type_identity_t<component::Fn<T>> draw, component::Opts o = {}) {
         return add<component::Lambda<T>>(id, label, std::move(def), std::move(draw), o);
     }
+    // The same with state S kept per row, handed to draw every frame (component::LambdaWithState):
+    //   g.control<int, Scroll>("track", "Track", 0, [](ts::component::Ctx& c, int& v, Scroll& st) { ... });
+    template <class T, class S>
+    Ref<T> control(std::string_view id, std::string_view label, T def, std::type_identity_t<component::StateFn<T, S>> draw, component::Opts o = {}) {
+        return add<component::LambdaWithState<T, S>>(id, label, std::move(def), std::move(draw), o);
+    }
     // The same row box and colours for display-only content (no value).
     Group& custom_row(std::function<void(component::Ctx&)> fn, component::Opts o = {}) { return add<component::Lambda<void>>({}, std::move(fn), o); }
     // An inset canvas you draw into, e.g. a live preview of the settings around it.

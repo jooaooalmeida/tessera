@@ -104,8 +104,17 @@ public:
     // reports their width in Ctx::attachments. Default: the end of the label column (Layout::Label),
     // or the part of the first field-high line left of control_width() (Layout::Full).
     virtual Box attachment_line(const Ctx& c) const;
+    // The slider options Ref::step / log_scale / ticks / stop / soft_range write to, if the
+    // component has any. Default: nullptr (those calls do nothing).
+    virtual ui::SliderOpts* slider_opts() { return nullptr; }
+    // After the row went back to its default (right-click Reset, or a reset of its card, page or
+    // tab) or took a pasted value (right-click Paste, or a paste of its card, page or tab): drop
+    // per-row state that no longer fits (a selection, a scroll position). Default: nothing.
+    virtual void on_reset() {}
+    virtual void on_paste() {}
 
     // Type-erased entry points, implemented by Component<T>.
+    virtual bool menu_erased(void* value) { (void)value; return false; }
     virtual bool has_value() const = 0;                         // false for display-only rows
     virtual bool draw_erased(Ctx& c, void* value) = 0;          // value: a T*, or nullptr without one
     virtual void clamp_erased(void* value) const { (void)value; }
@@ -155,6 +164,10 @@ public:
     virtual bool bindable() const { return std::is_same_v<T, bool> || std::is_same_v<T, int> || std::is_same_v<T, float>; }
     // The value as text for the binds editor; "" (the default) uses Tessera's own formatting.
     virtual std::string format(const T& value) const { (void)value; return {}; }
+    // Rows of its own in the row's right-click menu, after Reset / Copy / Paste and any
+    // Ref::menu_item()s: draw ui::menu_item()s and return true when one changed the value (undo,
+    // on_change and configs follow). Default: none.
+    virtual bool menu(T& value) { (void)value; return false; }
 
     bool has_value() const final { return true; }                                                         // Base: a value row
 
@@ -167,6 +180,7 @@ public:
     void clamp_erased(void* value) const final { clamp(*static_cast<T*>(value)); }                        // Base: calls clamp()
     bool bindable_erased() const final { return bindable(); }                                             // Base: calls bindable()
     std::string format_erased(const void* value) const final { return format(*static_cast<const T*>(value)); }   // Base: calls format()
+    bool menu_erased(void* value) final { return menu(*static_cast<T*>(value)); }                          // Base: calls menu()
 };
 
 // A display-only row: no setting, no right-click menu.
@@ -212,16 +226,20 @@ public:
     // min, max: the range. fmt: printf format of the value, which also sets the precision values
     // are rounded to ("%.1f").
     Slider(float min, float max, std::string fmt = "%.1f") : min_(min), max_(max), fmt_(std::move(fmt)) {}
-    float height(float width) const override;   // style::metrics().slider
+    float height(float width) const override;   // style::metrics().slider (more with stops)
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, float& value) override;
     Box attachment_line(const Ctx& c) const override;   // the label line, before the value
-    void clamp(float& value) const override;     // into [min, max]
+    void clamp(float& value) const override;     // into [min, max] (not with soft_range), on the step
     std::string format(const float& value) const override;
+    ui::SliderOpts* slider_opts() override { return &opts_; }
+    void strings(Strings& s) override;           // the stops' labels
 
 private:
     float min_, max_;                // the range
     std::string fmt_;                // printf format
+    ui::SliderOpts opts_;            // step, log scale, ticks, stops
+    std::vector<std::string> stop_src_;   // stop labels as written
 };
 
 // The same for whole numbers (Group::slider with ints).
@@ -229,16 +247,20 @@ class IntSlider : public Component<int> {
 public:
     // min, max: the range. fmt: printf format of the value ("%d", "%d%%").
     IntSlider(int min, int max, std::string fmt = "%d") : min_(min), max_(max), fmt_(std::move(fmt)) {}
-    float height(float width) const override;   // style::metrics().slider
+    float height(float width) const override;   // style::metrics().slider (more with stops)
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, int& value) override;
     Box attachment_line(const Ctx& c) const override;   // the label line, before the value
-    void clamp(int& value) const override;       // into [min, max]
+    void clamp(int& value) const override;       // into [min, max] (not with soft_range), on the step
     std::string format(const int& value) const override;
+    ui::SliderOpts* slider_opts() override { return &opts_; }
+    void strings(Strings& s) override;           // the stops' labels
 
 private:
     int min_, max_;                  // the range
     std::string fmt_;                // printf format
+    ui::SliderOpts opts_;            // step, log scale, ticks, stops
+    std::vector<std::string> stop_src_;   // stop labels as written
 };
 
 // A two-handle slider (Group::range); the value is (low, high).
@@ -246,17 +268,21 @@ class Range : public Component<ImVec2> {
 public:
     // min, max: the range. fmt: printf format of each end ("%.0f").
     Range(float min, float max, std::string fmt = "%.0f") : min_(min), max_(max), fmt_(std::move(fmt)) {}
-    float height(float width) const override;   // style::metrics().slider
+    float height(float width) const override;   // style::metrics().slider (more with stops)
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, ImVec2& value) override;
     Box attachment_line(const Ctx& c) const override;   // the label line, before the value
-    void clamp(ImVec2& value) const override;    // both ends into [min, max], low <= high
+    void clamp(ImVec2& value) const override;    // both ends into [min, max], low <= high, on the step
     bool bindable() const override { return true; }
     std::string format(const ImVec2& value) const override;
+    ui::SliderOpts* slider_opts() override { return &opts_; }
+    void strings(Strings& s) override;           // the stops' labels
 
 private:
     float min_, max_;                // the range
     std::string fmt_;                // printf format of each end
+    ui::SliderOpts opts_;            // step, log scale, ticks, stops
+    std::vector<std::string> stop_src_;   // stop labels as written
 };
 
 // A field that opens a list of options (Group::combo); the value is the option's index.
@@ -407,6 +433,7 @@ public:
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, Curve& value) override;
     void clamp(Curve& value) const override;     // sorted, inside the unit square, ends at x = 0 and 1
+    bool menu(Curve& value) override;            // presets: linear, ease in / out / in-out, S-curve
 
 private:
     int handle_ = -1;                // the point being dragged
@@ -524,10 +551,12 @@ public:
     bool draw(Ctx& c, int& value) override;
     void clamp(int& value) const override;       // into [min, max]
     std::string format(const int& value) const override;
+    ui::SliderOpts* slider_opts() override { return &opts_; }   // Ref::step changes the step
 
 private:
     int min_, max_, step_;           // the range and the step
     std::string fmt_;                // printf format
+    ui::SliderOpts opts_;            // step (> 0: overrides step_)
 };
 
 // A progress bar with the label and a percentage above it (Group::progress). Display-only: the app
@@ -745,6 +774,29 @@ public:
 private:
     std::function<void(Ctx&)> fn_;   // draws the row
     Opts opts_;                      // height and columns
+};
+
+// The same with state kept per row (a scroll position, an expanded flag, a cache): Tessera keeps
+// one S per row, value-initialised, and hands it to fn every frame (Group::control<T, S>).
+template <class T, class S> using StateFn = std::function<bool(Ctx&, T& value, S& state)>;
+template <class T, class S>
+class LambdaWithState : public Component<T> {
+public:
+    // fn draws the control; o sets the row's height and columns.
+    LambdaWithState(StateFn<T, S> fn, Opts o = {}) : fn_(std::move(fn)), opts_(o) {}
+    float height(float width) const override { (void)width; return std::round(style::dp(opts_.height > 0.f ? opts_.height : 32.f)); }
+    Layout layout() const override { return opts_.full_width ? Layout::Full : Layout::Label; }
+    float control_width(float width) const override {
+        return opts_.control_width > 0.f ? std::min(width, std::round(style::dp(opts_.control_width))) : Base::control_width(width);
+    }
+    float min_control_width() const override { return std::round(style::dp(opts_.min_width)); }
+    bool draw(Ctx& c, T& value) override { return fn_ && fn_(c, value, state_); }
+    S& state() { return state_; }   // the row's state
+
+private:
+    StateFn<T, S> fn_;   // draws the control
+    Opts opts_;          // height and columns
+    S state_{};          // kept between frames
 };
 
 } // namespace component

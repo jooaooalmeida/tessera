@@ -91,6 +91,13 @@ struct RowCarve {
 RowCarve carve_row(Row& it, float w);
 void draw_item(Row& it, float width);
 bool item_visible(Row& it);
+bool is_enabled(Row& it);                       // enabled_if() holds
+float label_tail(Row& it);                      // pixels after the label text: info icon, binds icon, badge
+void tooltip_for(Row& it, bool hovered);        // the row's tooltip
+struct RowSpec;
+void row_tip(const RowSpec& r, bool hovered);   // a RowSpec's tooltip
+int fmt_decimals(const std::string& fmt);       // digits after the point in a printf format (-1: none given)
+float quantize(float v, const std::string& fmt);   // rounded to the precision fmt shows
 bool item_modified(Row& it);
 void key_label(const Keybind& k, char* buf, size_t n);
 void process_keybinds();
@@ -150,7 +157,7 @@ void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover,
 RowSpec item_row(Row& it);   // a group row's label, tooltip and decorations
 bool toggle_core(const RowSpec& r, bool* v, float w, bool checkbox, float reserved = 0.f);
 enum { SliderFloat = 0, SliderInt = 1, SliderRange = 2 };
-bool slider_core(const RowSpec& r, int kind, void* v, float mn, float mx, const char* fmt, detail::SliderState& st, float w, bool compact);
+bool slider_core(const RowSpec& r, int kind, void* v, float mn, float mx, const char* fmt, const ui::SliderOpts& o, detail::SliderState& st, float w, bool compact);
 bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<std::string>& options, float w, bool field_only, bool* opened = nullptr);
 bool input_core(const RowSpec& r, std::string* s, const char* hint, float w, bool on_enter = false);
 bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w);

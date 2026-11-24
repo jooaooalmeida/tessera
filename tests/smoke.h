@@ -26,5 +26,7 @@ void overlay_test(const ts::shell::Options& o);
 void library_test(const ts::shell::Options& o);
 // the reworked shell: settings screen, configs and scripts tabs, modals, code editor, high contrast (shell_test.cpp)
 void shell_test(const ts::shell::Options& o);
+// the ui-expansion features: core options, slider options, confirmations, component hooks (expansion_test.cpp)
+void expansion_test(const ts::shell::Options& o);
 
 #define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); g_fail++; } } while (0)

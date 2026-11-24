@@ -16,7 +16,7 @@ namespace ts {
 // Helpers
 // ---------------------------------------------------------------------------------------------
 
-static bool is_enabled(Row& it) { return !it.enabled || it.enabled(); }
+bool is_enabled(Row& it) { return !it.enabled || it.enabled(); }
 bool item_visible(Row& it) { return !it.visible || it.visible(); }
 
 static float badge_w(Row& it) { return it.badge.empty() ? 0.f : std::round(text_w(ctx().bold, ctx().fs - 4_dp, it.badge.c_str()) + 10_dp) + 6_dp; }
@@ -44,7 +44,7 @@ static bool has_tip(const RowSpec& r) { return r.tooltip && *r.tooltip; }
 static float label_tail(const RowSpec& r) {
     return (has_tip(r) ? 18_dp : 0.f) + (r.item && has_binds(*r.item) ? 18_dp : 0.f) + (r.item ? badge_w(*r.item) : 0.f);
 }
-static float label_tail(Row& it) { return label_tail(item_row(it)); }
+float label_tail(Row& it) { return label_tail(item_row(it)); }
 
 // Label on the left of a row; max_w clips long labels before they reach the control.
 void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover, float max_w) {
@@ -82,17 +82,17 @@ void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover,
 }
 void label_text(ImDrawList* dl, Row& it, ImVec2 p, float h, float hover, float max_w) { row_label(dl, item_row(it), p, h, hover, max_w); }
 
-static void row_tip(const RowSpec& r, bool hovered) { if (has_tip(r)) tip(hovered, r.key, r.tooltip); }
-static void tooltip_for(Row& it, bool hovered) { tip(hovered, &it, it.tooltip.c_str()); }
+void row_tip(const RowSpec& r, bool hovered) { if (has_tip(r)) tip(hovered, r.key, r.tooltip); }
+void tooltip_for(Row& it, bool hovered) { tip(hovered, &it, it.tooltip.c_str()); }
 
-static int fmt_decimals(const std::string& fmt) {
+int fmt_decimals(const std::string& fmt) {
     size_t p = fmt.find('.');
     if (p == std::string::npos || p + 1 >= fmt.size()) return -1;
     return std::isdigit((unsigned char)fmt[p + 1]) ? fmt[p + 1] - '0' : -1;
 }
 
 // Round to the precision the user can see, so configs stay small and values look like what's shown.
-static float quantize(float v, const std::string& fmt) {
+float quantize(float v, const std::string& fmt) {
     int d = fmt_decimals(fmt);
     if (d < 0) return v;
     float m = std::pow(10.f, (float)d);
@@ -793,38 +793,6 @@ void color_button(Row* it, Setting* s, detail::ColorState& cs, ImVec2 a, ImVec2 
     if (changed & ColorEdit::Value) fire_changed(s);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Items
-// ---------------------------------------------------------------------------------------------
-// How a row is carved at a width. Layout::Label rows with a label put the label beside the control
-// or, when the control's minimum leaves the label too little room, on a line of its own above it.
-RowCarve carve_row(Row& it, float w) {
-    component::Base& comp = *it.comp;
-    RowCarve k;
-    k.labelled = comp.layout() == component::Layout::Label && !it.label.empty();
-    k.control_h = comp.height(w);
-    k.h = k.control_h;
-    k.cw = w;
-    if (!k.labelled) return k;
-    float natural = std::max(comp.control_width(w), comp.min_control_width());
-    float need = std::round(it.need_cw * 1_dp);
-    k.measure = need <= natural + 0.5f;   // a measured need not applied yet: keep measuring
-    k.cw = std::min(w, std::max(natural, need));
-    // the label keeps its full width when it can, and at least about a third of the row
-    float label_w = text_w(ctx().body, ctx().fs, it.label.c_str()) + label_tail(it) + (it.color ? 30_dp : 0.f);
-    float want = std::min(label_w, std::max(72_dp, std::round(w * 0.36f)));
-    if (w - k.cw - 8_dp < want) {
-        k.stacked = true;
-        k.cw = w;
-        k.label_h = std::round(style::metrics().field * 0.75f);
-        k.control_h = comp.height(w);
-        k.h = k.label_h + k.control_h;
-    }
-    return k;
-}
-
-float item_height(Row& it, float width) { return carve_row(it, width).h; }
-
 // Switch or checkbox row. reserved: pixels kept free left of the switch for attachments the
 // caller drew first (a toggle's colour swatch).
 bool toggle_core(const RowSpec& rs, bool* vp, float w, bool checkbox, float reserved) {
@@ -881,221 +849,6 @@ bool toggle_core(const RowSpec& rs, bool* vp, float w, bool checkbox, float rese
         dl->AddRectFilled(ka, kb, col(mix(raw(ctx().dark) ? T().muted : ImVec4(1, 1, 1, 1), ImVec4(1, 1, 1, 1), on)), kr);
     }
     return clicked;
-}
-
-static void slider_track(ImDrawList* dl, ImVec2 a, float w, float f0, float f1) {
-    const float th = 4_dp;
-    ImVec2 ta(a.x, a.y - th * 0.5f), tb(a.x + w, a.y + th * 0.5f);
-    fill_rect(dl, ta, tb, col(raw(ctx().dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), th * 0.5f);
-    if (f1 > f0) dl->AddRectFilled(ImVec2(a.x + w * f0, ta.y), ImVec2(a.x + w * f1, tb.y), col(T().accent), th * 0.5f);
-}
-
-static void slider_knob(ImDrawList* dl, ImVec2 c, float hv, float act) {
-    float halo = std::max(hv * 0.6f, act);
-    if (halo > 0.f) dl->AddCircleFilled(c, 7_dp + 5_dp * halo, col(T().accent, 0.18f * halo));
-    float r = 7_dp + act * 1_dp;
-    dl->AddCircleFilled(c + ImVec2(0, 1_dp), r, col(ImVec4(0, 0, 0, 0.25f)));
-    dl->AddCircleFilled(c, r, col(T().accent));
-    dl->AddCircleFilled(c, r - 2.5_dp, col(ImVec4(1, 1, 1, 1)));
-}
-
-static float slider_step(int kind, const char* fmt, float mn, float mx) {
-    if (kind == SliderInt) return 1.f;
-    int d = fmt_decimals(fmt);
-    return d >= 0 ? std::pow(10.f, (float)-d) : (mx - mn) / 100.f;
-}
-
-// The step of a click on an end of the track or a notch of the mouse wheel: the format's precision,
-// but no finer than a hundredth of the range, so a wheel crosses a slider in a sensible number of notches.
-static float slider_nudge(int kind, const char* fmt, float mn, float mx) {
-    float step = slider_step(kind, fmt, mn, mx);
-    float hundredth = (mx - mn) / 100.f;
-    if (step >= hundredth) return step;
-    float q = std::ceil(hundredth / step - 1e-4f) * step;   // a whole number of steps
-    if (kind == SliderInt) q = std::max(1.f, std::round(q));
-    return q;
-}
-
-// Slider row: label and value on top (click the value to type one), track below. Range sliders
-// have two knobs. compact: no label row, just the track (the value shows as a tooltip).
-bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const char* fmt, detail::SliderState& st, float w, bool compact) {
-    Context& c = ctx();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    bool is_int = kind == SliderInt;
-    bool is_range = kind == SliderRange;
-    float* fv = (float*)vp;
-    int* iv = (int*)vp;
-    ImVec2* rv = (ImVec2*)vp;
-    const float label_h = compact ? 0.f : 20_dp;
-    const float total_h = compact ? K_SLIDER - 20_dp : K_SLIDER;
-    bool changed = false;
-
-    char buf[64];
-    if (is_range) {
-        char a[24], b[24];
-        snprintf(a, sizeof a, fmt, rv->x);
-        snprintf(b, sizeof b, fmt, rv->y);
-        snprintf(buf, sizeof buf, "%s - %s", a, b);
-    } else if (is_int) snprintf(buf, sizeof buf, fmt, *iv);
-    else snprintf(buf, sizeof buf, fmt, *fv);
-    float vw = text_size(c.body, c.fs - 0.5_dp, buf).x;
-
-    auto begin_edit = [&] {
-        if (compact) return;
-        st.editing = true;
-        if (is_int) snprintf(st.edit_buf, sizeof st.edit_buf, "%d", *iv);
-        else {
-            int d = std::max(0, fmt_decimals(fmt));
-            snprintf(st.edit_buf, sizeof st.edit_buf, "%.*f", d, *fv);
-        }
-    };
-    auto commit = [&](float v) {
-        if (is_int) {
-            int nv = (int)clampf((float)std::lround(v), mn, mx);
-            if (nv != *iv) { *iv = nv; changed = true; }
-        } else {
-            float nv = clampf(quantize(v, fmt), mn, mx);
-            if (nv != *fv) { *fv = nv; changed = true; }
-        }
-    };
-
-    // value label: click it to type a value
-    bool was_editing = st.editing;
-    bool val_hov = false;
-    if (!is_range && !was_editing && !compact) {
-        ImGui::SetCursorScreenPos(ImVec2(p.x + w - vw - 8_dp, p.y));
-        if (ImGui::InvisibleButton("##val", ImVec2(vw + 8_dp, label_h))) begin_edit();
-        val_hov = ImGui::IsItemHovered();
-        tip(val_hov, &st.edit_buf, ui_text("ui.type_value"));
-    }
-
-    // track
-    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + label_h));
-    ImGui::InvisibleButton("##track", ImVec2(w, total_h - label_h));
-    bool hov = ImGui::IsItemHovered() || ImGui::IsItemActive();
-    bool act = ImGui::IsItemActive();
-    if (compact) tip(hov, &st, buf, true);   // no label row: the value shows while hovered or dragged
-    else row_tip(r, hov);
-    const float pad = 7_dp, tw = w - pad * 2.f;
-    float mouse_f = saturate((ImGui::GetIO().MousePos.x - (p.x + pad)) / tw);
-    float mouse_v = mn + (mx - mn) * mouse_f;
-    if (ImGui::IsItemActivated() && is_range) {
-        st.handle = std::fabs(mouse_v - rv->x) <= std::fabs(mouse_v - rv->y) ? 0 : 1;
-        if (rv->x == rv->y) st.handle = mouse_v > rv->y ? 1 : 0;
-    }
-    // the ends of the track step the value (holding repeats) instead of jumping to the end; a press
-    // on a knob that sits there still drags it
-    float nudge = slider_nudge(kind, fmt, mn, mx) * (ImGui::GetIO().KeyShift ? 10.f : 1.f);
-    auto knob_x = [&](float v) { return p.x + pad + tw * saturate((v - mn) / (mx - mn)); };
-    auto end_zone = [&](float x) { return x < p.x + pad + 9_dp ? -1 : x > p.x + w - pad - 9_dp ? 1 : 0; };
-    auto step_by = [&](int dir, int handle) {
-        if (is_range) {
-            ImVec2& rr = *rv;
-            if (handle == 0) { float nv = clampf(quantize(rr.x + dir * nudge, fmt), mn, rr.y); changed |= nv != rr.x; rr.x = nv; }
-            else { float nv = clampf(quantize(rr.y + dir * nudge, fmt), rr.x, mx); changed |= nv != rr.y; rr.y = nv; }
-        } else commit((is_int ? (float)*iv : *fv) + dir * nudge);
-    };
-    float mx_now = ImGui::GetIO().MousePos.x;
-    if (ImGui::IsItemActivated()) {
-        st.end_step = end_zone(mx_now);
-        float kr = 9_dp;
-        if (st.end_step != 0) {
-            bool on_knob = is_range ? (std::fabs(mx_now - knob_x(rv->x)) < kr || std::fabs(mx_now - knob_x(rv->y)) < kr)
-                                    : std::fabs(mx_now - knob_x(is_int ? (float)*iv : *fv)) < kr;
-            if (on_knob) st.end_step = 0;
-        }
-        if (st.end_step != 0) step_by(st.end_step, st.end_step < 0 ? 0 : 1);
-    } else if (act && st.end_step != 0 && end_zone(mx_now) == st.end_step && ImGui::IsMouseClicked(ImGuiMouseButton_Left, true)) {
-        step_by(st.end_step, st.end_step < 0 ? 0 : 1);
-    }
-    if (!act) st.end_step = 0;
-    // the mouse wheel steps a hovered slider (and keeps the page from scrolling under it)
-    if (ImGui::IsItemHovered() && !st.editing) {
-        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-        float wheel = ImGui::GetIO().MouseWheel;
-        if (wheel != 0.f) {
-            int dir = wheel > 0.f ? 1 : -1;
-            int handle = is_range ? (std::fabs(mx_now - knob_x(rv->x)) <= std::fabs(mx_now - knob_x(rv->y)) ? 0 : 1) : 0;
-            if (is_range && rv->x == rv->y) handle = dir > 0 ? 1 : 0;
-            step_by(dir, handle);
-        }
-    }
-    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !is_range && st.end_step == 0) begin_edit();
-    if (act && st.end_step == 0) {
-        if (is_range) {
-            ImVec2& rr = *rv;
-            float q = quantize(mouse_v, fmt);
-            if (st.handle == 0) { float nv = std::min(q, rr.y); changed |= nv != rr.x; rr.x = nv; }
-            else { float nv = std::max(q, rr.x); changed |= nv != rr.y; rr.y = nv; }
-        } else commit(mouse_v);
-    }
-    // arrow keys nudge a hovered slider (Shift = 10 steps)
-    bool row_hov = ImGui::IsMouseHoveringRect(p, p + ImVec2(w, total_h)) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-    if (row_hov && !st.editing && !is_range && !ImGui::GetIO().WantTextInput && !c.search[0]) {
-        float step = slider_step(kind, fmt, mn, mx) * (ImGui::GetIO().KeyShift ? 10.f : 1.f);
-        float cur = is_int ? (float)*iv : *fv;
-        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow)) commit(cur + step);
-        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_DownArrow)) commit(cur - step);
-    }
-    float hv = anim(ImGui::GetID("h"), hov || row_hov ? 1.f : 0.f, 18.f);
-    float ac = anim(ImGui::GetID("a"), act ? 1.f : 0.f, 20.f);
-    float vh = anim(ImGui::GetID("vh"), val_hov ? 1.f : 0.f, 20.f);
-
-    if (!compact) {
-        row_label(dl, r, p, label_h, hv, w - vw - 16_dp);
-        if (!st.editing) {
-            Box vb(ImVec2(p.x + w - vw, p.y), ImVec2(p.x + w, p.y + label_h));
-            if (vh > 0.f) dl->AddRectFilled(vb.min - ImVec2(6_dp, 1_dp), vb.max + ImVec2(6_dp, 1_dp), col(T().hover, vh * 0.8f), 5_dp);
-            float lit = r.lit ? 1.f : std::max(ac, std::max(hv * 0.5f, vh));
-            text_in(dl, c.body, c.fs - 0.5_dp, vb, col(mix(T().muted, T().accent_text, lit)), buf, AlignRight);
-        }
-    }
-
-    float ty = std::round(p.y + label_h + (total_h - label_h) * 0.5f);
-    ImVec2 ta(p.x + pad, ty);
-    if (is_range) {
-        float f0 = anim(ImGui::GetID("f0"), saturate((rv->x - mn) / (mx - mn)), 28.f);
-        float f1 = anim(ImGui::GetID("f1"), saturate((rv->y - mn) / (mx - mn)), 28.f);
-        slider_track(dl, ta, tw, f0, f1);
-        slider_knob(dl, ImVec2(ta.x + tw * f0, ty), hv, act && st.handle == 0 ? ac : 0.f);
-        slider_knob(dl, ImVec2(ta.x + tw * f1, ty), hv, act && st.handle == 1 ? ac : 0.f);
-    } else {
-        float val = is_int ? (float)*iv : *fv;
-        float f = anim(ImGui::GetID("f"), saturate((val - mn) / (mx - mn)), 28.f);
-        slider_track(dl, ta, tw, 0.f, f);
-        slider_knob(dl, ImVec2(ta.x + tw * f, ty), hv, ac);
-    }
-
-    // inline value editor: a compact field in place of the value, same height as the label row
-    if (st.editing) {
-        const float eh = 24_dp;
-        float ew = std::max(72_dp, vw + 28_dp);
-        ImVec2 ea(std::round(p.x + w - ew), std::round(p.y + (label_h - eh) * 0.5f));
-        dl->AddRectFilled(ea, ea + ImVec2(ew, eh), col(T().raised), 6_dp);
-        stroke_rect(dl, ea, ea + ImVec2(ew, eh), col(T().accent), 6_dp, 1.f);
-        dl->AddRectFilled(ea - ImVec2(3_dp, 3_dp), ea + ImVec2(ew + 3_dp, eh + 3_dp), col(T().accent, 0.12f), 9_dp);
-        const float epad = 4_dp;
-        ImGui::SetCursorScreenPos(ImVec2(ea.x, text_top_for(c.body, c.fs, ea.y + eh * 0.5f) - epad));
-        ImGui::SetNextItemWidth(ew);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8_dp, epad));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
-        if (!was_editing) ImGui::SetKeyboardFocusHere();
-        push_text_colors(T().text, T().faint);
-        bool done = ImGui::InputText("##edit", st.edit_buf, sizeof st.edit_buf, ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-        ImGui::PopStyleColor(2);
-        ImGui::PopStyleVar(2);
-        bool cancel = ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape);
-        bool lost = was_editing && !ImGui::IsItemActive();
-        if (cancel) st.editing = false;
-        else if (done || lost) {
-            st.editing = false;
-            if (st.edit_buf[0]) commit((float)atof(st.edit_buf));
-        }
-    }
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, total_h));
-    return changed;
 }
 
 static std::string multi_summary(const std::vector<std::string>& options, uint64_t m) {
@@ -1243,202 +996,6 @@ bool input_core(const RowSpec& r, std::string* sp, const char* hint, float w, bo
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, K_FIELD));
     return changed;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Validation: values from configs, the clipboard or value binds stay inside what the widget allows
-// ---------------------------------------------------------------------------------------------
-void clamp_value(Setting* s, Value& v) {
-    Row* it = s ? s->owner : nullptr;
-    if (!it || it->s != s || v.kind != s->kind) return;   // companions (colour, key, binds) have no range
-    // values that aren't numbers fall back to the default, the rest go through the component
-    if (v.kind == Kind::Float && !std::isfinite(v.f)) v.f = s->def.f;
-    if (v.kind == Kind::Vec2 && (!std::isfinite(v.v.x) || !std::isfinite(v.v.y))) v.v = s->def.v;
-    it->comp->clamp_erased(v.ptr());
-}
-
-void sanitize(Setting* s) {
-    Value v = s->stored();
-    clamp_value(s, v);
-    if (!stored_equals(s, v)) store_value(s, v);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Right-click menu (reset / copy / paste / key binds) and the "changed" marker
-// ---------------------------------------------------------------------------------------------
-// A component's row: Tessera carves it, draws the label column (Layout::Label) and hands the rest
-// to the component, then fires the change.
-static void draw_component(Row& it, float w) {
-    component::Base& comp = *it.comp;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    RowCarve k = carve_row(it, w);
-    float h = k.h;
-    bool label_column = comp.layout() == component::Layout::Label;
-    bool labelled = k.labelled;
-    Box row = Box::at(p, ImVec2(w, h));
-    Box control, label;
-    if (k.stacked) {   // label on its own line, the control spans the row under it
-        label = Box::at(p, ImVec2(w, k.label_h));
-        control = Box(ImVec2(p.x, p.y + k.label_h), row.max);
-    } else {
-        control = Box(ImVec2(p.x + w - k.cw, p.y), row.max);
-        label = labelled ? Box(p, ImVec2(std::max(p.x, control.min.x - 8_dp), p.y + h)) : Box(p, ImVec2(p.x, p.y + h));
-    }
-    bool disabled = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
-    bool row_hov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(row.min, row.max);
-    if (labelled) {
-        ImGui::SetCursorScreenPos(p);
-        ImGui::InvisibleButton("##lbl", ImVec2(std::max(1.f, label.w()), label.h()));
-        tooltip_for(it, ImGui::IsItemHovered());
-    } else if (label_column) tooltip_for(it, row_hov);   // the control's own tooltips (drawn after) win
-    float hv = anim(ImGui::GetID("h"), row_hov ? 1.f : 0.f, 18.f);
-    float en = anim(ImGui::GetID("en"), disabled ? 0.f : 1.f, 16.f);
-    ControlCtx cx;
-    cx.row = row;
-    cx.label = label;
-    cx.control = control;
-    cx.hover = hv;
-    cx.enabled = en;
-    cx.disabled = disabled;
-    cx.dl = dl;
-    if (it.color) {   // attachments first: they take their own clicks
-        Box line = comp.attachment_line(cx);
-        color_button(&it, it.color, it.color_state, ImVec2(line.max.x - 24_dp, line.min.y + (line.h() - 18_dp) * 0.5f), ImVec2(24_dp, 18_dp), it.color_alpha);
-        cx.attachments = 30_dp;
-    }
-    if (labelled) label_text(dl, it, p, label.h(), hv, label.w() - cx.attachments);
-    ImGui::SetCursorScreenPos(control.min);
-    ImGui::PushID("##control");
-    ImGui::BeginGroup();
-    int vtx0 = dl->VtxBuffer.Size;
-    bool changed = comp.draw_erased(cx, it.s ? it.s->ptr() : nullptr);
-    ImGui::EndGroup();
-    ImGui::PopID();
-    // a control that drew into the label column needs more room than it was given: it gets what it
-    // took from the next frame on (beside the label if that still fits, above it otherwise)
-    if (labelled && !k.stacked && k.measure) {
-        float left = ImGui::GetItemRectMin().x;
-        for (int i = vtx0; i < dl->VtxBuffer.Size; i++) left = std::min(left, dl->VtxBuffer[i].pos.x);
-        if (control.min.x - left > 4_dp) it.need_cw = std::max(it.need_cw, std::ceil((control.max.x - left + 2_dp) / 1_dp));
-    }
-    if (changed && it.s) fire_changed(it.s);
-    ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(w, h));
-}
-
-bool item_modified(Row& it) {
-    auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
-    return mod(it.s) || mod(it.color);
-}
-
-static void item_context(Row& it, ImVec2 p, float w, float h) {
-    Context& c = ctx();
-    if (!it.s) return;
-    ImVec2& menu_pos = c.ctx_menu_at;
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && c.right_consumed_frame != ImGui::GetFrameCount() &&
-        ImGui::IsMouseHoveringRect(p, p + ImVec2(w, h)) && ImGui::IsWindowHovered()) {
-        popup_open("##ctx", false);
-        menu_pos = ImGui::GetIO().MousePos;
-        c.right_consumed_frame = ImGui::GetFrameCount();
-        // the menu acts on what was right-clicked: the colour swatch, or else the setting's value
-        it.ctx_color = it.color && it.swatch_max.x > it.swatch_min.x && ImGui::IsMouseHoveringRect(it.swatch_min, it.swatch_max);
-    }
-    bool on_color = it.ctx_color && it.color;
-    Setting* target = on_color ? it.color : it.s;
-    bool can_bind = !on_color && bindable(it) && it.s->vb;
-    int extra = on_color ? 0 : (int)it.menu.size();
-    float est = (can_bind ? 4 : 3) * 32_dp - 2_dp + (extra ? 9_dp + extra * 32_dp : 0.f);
-    if (!begin_popup_anim("##ctx", menu_pos + ImVec2(2_dp, 2_dp), 212_dp, 6_dp, est)) {
-        value_binds_popup(it);
-        return;
-    }
-    const float rw = 200_dp;
-    auto mod = [](Setting* s) { return s && (!s->is_default() || (s->fx && !s->fx->is_default()) || (s->vb && !s->vb->is_default())); };
-    bool modified = on_color ? mod(it.color) : mod(it.s);
-    if (menu_row("##reset", TS_ICON_ROTATE_CCW, ui_text("ui.reset_default"), nullptr, modified, rw)) {
-        auto rs = [](Setting* s) {
-            if (!s) return;
-            s->reset(); fire_changed(s);
-            if (s->fx) { s->fx->reset(); fire_changed(s->fx); }
-            if (s->vb) { s->vb->reset(); fire_changed(s->vb); }
-        };
-        if (on_color) rs(it.color);
-        else rs(it.s);
-        popup_close_current();
-    }
-    std::string v = value_to_text(target->stored());
-    std::string shown = v.size() > 14 ? v.substr(0, 13) + "..." : v;
-    for (char& ch : shown) if (ch == '\n') ch = ',';
-    if (menu_row("##copy", TS_ICON_COPY, ui_text(on_color ? "ui.copy_color" : "ui.copy_value"), shown.c_str(), true, rw)) { ImGui::SetClipboardText(v.c_str()); popup_close_current(); }
-    if (menu_row("##paste", TS_ICON_CLIPBOARD_PASTE, ui_text(on_color ? "ui.paste_color" : "ui.paste_value"), nullptr, true, rw)) {
-        const char* clip = ImGui::GetClipboardText();
-        Value nv;
-        if (clip && value_from_text(target->kind, clip, nv)) { clamp_value(target, nv); store_value(target, nv); fire_changed(target); }
-        else notify(ui_text("ui.cant_paste"), clip && *clip ? ui_text("ui.cant_paste_kind") : ui_text("ui.clipboard_empty"), Toast::Warning, 3.f);
-        popup_close_current();
-    }
-    bool open_binds = false;
-    if (can_bind) {
-        char n[16];
-        int count = (int)it.s->vbinds.size();
-        snprintf(n, sizeof n, "%d", count);
-        if (menu_row("##binds", TS_ICON_KEYBOARD, ui_text("ui.key_binds"), count ? n : nullptr, true, rw)) {
-            popup_close_current();
-            open_binds = true;
-        }
-    }
-    int run = -1;
-    if (extra) {
-        ImVec2 sp = ImGui::GetCursorScreenPos();
-        ImGui::Dummy(ImVec2(rw, 7_dp));
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(sp.x + 6_dp, std::floor(sp.y + 3_dp) + 0.5f), ImVec2(sp.x + rw - 6_dp, std::floor(sp.y + 3_dp) + 0.5f), col(T().border));
-        for (int i = 0; i < extra; i++) {
-            ImGui::PushID(i);
-            const Row::MenuEntry& m = it.menu[(size_t)i];
-            if (menu_row("##host", m.icon.empty() ? TS_ICON_CHEVRON_RIGHT : m.icon.c_str(), m.label.c_str(), nullptr, true, rw)) { run = i; popup_close_current(); }
-            ImGui::PopID();
-        }
-    }
-    end_popup_anim();
-    if (run >= 0 && it.menu[(size_t)run].fn) it.menu[(size_t)run].fn();   // outside the menu, so it may open popups of its own
-    if (open_binds) open_value_binds(menu_pos);   // outside the menu window, so the id is the item's
-    value_binds_popup(it);
-}
-
-void draw_item(Row& it, float w) {
-    Context& c = ctx();
-    c.in_widget = true;
-    ImGui::PushID((int)it.uid);
-    it.swatch_min = it.swatch_max = ImVec2(0, 0);   // set again if the swatch is drawn this frame
-    bool disabled = !is_enabled(it);
-    bool group_off = it.group && it.group->header_ && !*(bool*)it.group->header_->ptr();
-    if (disabled) ImGui::BeginDisabled();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    draw_component(it, w);
-    if (disabled) ImGui::EndDisabled();
-    float h = item_height(it, w);
-    // disabled rows explain themselves on hover
-    if ((disabled || group_off) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(p, p + ImVec2(w, h))) {
-        const char* why = group_off ? ui_text("ui.group_off") : (it.reason.empty() ? nullptr : it.reason.c_str());
-        if (why) tip(true, &it.reason, why, true);   // clicking a disabled row does nothing, so the reason stays up
-    }
-    // a small accent dot right after the label marks values that differ from their defaults
-    // (wherever the label was drawn this frame)
-    if (it.label_frame == ImGui::GetFrameCount() && !it.label.empty()) {
-        float ly = it.label_at.y - p.y + it.label_h * 0.5f;
-        float m = anim(ImGui::GetID("mod"), item_modified(it) ? 1.f : 0.f, 16.f);
-        if (m > 0.01f) {
-            float lx = it.label_at.x - p.x + text_w(c.body, c.fs, it.label.c_str()) + label_tail(it);
-            // stays clear of the control on the right: inside the label's room
-            float cap = it.label_end - p.x;
-            if (lx + 9_dp <= cap)   // when the label is clipped there's no free spot for it
-                ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + lx + 9_dp, p.y + ly), 2.5_dp * ease_out(m), col(T().accent, m * (disabled || group_off ? 0.4f : 0.9f)));
-        }
-    }
-    if (!disabled && !group_off) item_context(it, p, w, h);
-    ImGui::PopID();
-    c.in_widget = false;
 }
 
 } // namespace ts

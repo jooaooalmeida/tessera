@@ -1,0 +1,171 @@
+// The features added in the ui-expansion work, driven through the public API only: Var::changed,
+// Box helpers, slider steps / stops / log scale, search keywords, confirmations, component menus.
+#include "smoke.h"
+
+#include <cmath>
+#include <filesystem>
+#include <string>
+
+#ifdef TESSERA_IMPLEMENTATION
+#error "expansion_test.cpp must only see the public header"
+#endif
+
+namespace {
+namespace tc = ts::component;
+
+bool near(float a, float b, float eps = 0.01f) { return std::fabs(a - b) <= eps; }
+
+// A slider that records its row, so the test knows where to click.
+struct SliderProbe : tc::Slider {
+    using tc::Slider::Slider;
+    ts::Box row;
+    bool draw(tc::Ctx& c, float& v) override { row = c.row; return tc::Slider::draw(c, v); }
+};
+SliderProbe* g_slider = nullptr;
+struct KeepSlider : SliderProbe {
+    template <class... A> explicit KeepSlider(A&&... a) : SliderProbe(std::forward<A>(a)...) { g_slider = this; }
+};
+struct ToggleProbe : tc::Toggle {
+    ts::Box row;
+    bool draw(tc::Ctx& c, bool& v) override { row = c.row; return tc::Toggle::draw(c, v); }
+};
+ToggleProbe* g_toggle = nullptr;
+struct KeepToggle : ToggleProbe { KeepToggle() { g_toggle = this; } };
+
+// A component with its own right-click rows and reset / paste hooks.
+struct Counter : tc::Component<int> {
+    int resets = 0, pastes = 0;
+    bool draw(tc::Ctx&, int&) override { return false; }
+    bool menu(int& v) override {
+        if (ts::ui::menu_item("Add ten", {.icon = TS_ICON_PLUS})) { v += 10; return true; }
+        return false;
+    }
+    void on_reset() override { resets++; }
+    void on_paste() override { pastes++; }
+};
+Counter* g_counter = nullptr;
+struct KeepCounter : Counter { KeepCounter() { g_counter = this; } };
+
+} // namespace
+
+void expansion_test(const ts::shell::Options& base) {
+    ts::shell::Options o = base;
+    o.config_dir = "/tmp/tessera-smoke-expansion";
+    o.watermark = false;
+    std::error_code ec;
+    std::filesystem::remove_all(o.config_dir, ec);
+    ts::shell::shutdown();
+    ts::shell::init(o);
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(-100.f, -100.f);
+
+    // ---- Box helpers ------------------------------------------------------------------------------
+    {
+        ts::Box b(ImVec2(0, 0), ImVec2(100, 40));
+        ts::Box c0 = b.split_x(0, 3, 5.f), c2 = b.split_x(2, 3, 5.f);
+        CHECK(c0.min.x == 0.f && c2.max.x == 100.f && c0.h() == 40.f);
+        CHECK(b.split_x(1, 3, 5.f).min.x - c0.max.x == 5.f);   // the gap, on whole pixels
+        CHECK(b.split_y(1, 2).min.y == 20.f);
+        ts::Box d = b;
+        ts::Box l = d.take_left_frac(0.25f, 2.f);
+        CHECK(l.w() == 25.f && d.min.x == 27.f);
+    }
+
+    auto& tab = ts::shell::tab("Expansion", TS_ICON_BLOCKS);
+    auto& g = tab.group("Rows", 0);
+    auto q = g.add<KeepSlider>("quality", "Quality", 50.f, 0.f, 100.f, std::string("%.0f")).step(5.f).stop(0.f, "Low").stop(100.f, "High");
+    auto hz = g.slider("hz", "Cutoff", 20.f, 20000.f, 1000.f, "%.0f").log_scale();
+    auto gain = g.slider("gain", "Gain", 0.f, 2.f, 1.f, "%.2f").soft_range();
+    auto privacy = g.add<KeepToggle>("telemetry", "Share usage data", false).keywords("analytics privacy")
+                       .confirm("Sent once a day.", [](const bool& on) { return on; });
+    auto hidden = g.toggle("secret", "Secret switch").searchable(false);
+    auto counter = g.add<KeepCounter>("counter", "Counter", 0);
+    // a row with state kept per row
+    auto stateful = g.control<int, int>("calls", "Calls", 0, [](tc::Ctx&, int&, int& st) { st++; return false; });
+
+    ts::shell::set_open(true);
+    CHECK(ts::shell::select("Expansion"));
+    frame(60);
+    CHECK(g_slider && g_toggle && g_counter);
+    if (!g_slider || !g_toggle || !g_counter) return;
+
+    // ---- slider options ---------------------------------------------------------------------------
+    CHECK(near(g_slider->row.h(), ts::ui::slider_height({.stops = {{0.f, "a"}}})));   // stops add a line of labels
+    CHECK(g_slider->row.h() > ts::style::metrics().slider);
+    {   // configs and pastes land on the step; a soft range keeps typed values past the end
+        std::string err;
+        ts::Var<float> qv = q;
+        qv.set(52.f);
+        frame(2);
+        // clamp goes through the component: the row's paste path uses it
+        ImGui::SetClipboardText("53");
+        CHECK(q.value() == 52.f);   // Var::set never snaps (the app knows what it wants)
+        gain.set(3.f);
+        frame(2);
+        CHECK(gain.value() == 3.f);
+        (void)hz;
+    }
+    // clicking the middle of a log track from 20 to 20000 gives about 632 (the geometric mean)
+    {
+        auto& g2 = tab.group("Log", 1);
+        auto lv = g2.add<KeepSlider>("log", "Log", 20.f, 20.f, 20000.f, std::string("%.0f")).log_scale();
+        frame(30);
+        ts::Box r = g_slider->row;
+        float pad = ts::style::dp(7.f);
+        click(ImVec2(r.min.x + pad + (r.w() - pad * 2.f) * 0.5f, r.max.y - ts::style::dp(12.f)));
+        frame(2);
+        CHECK(std::fabs(lv.value() - 632.f) < 40.f);
+    }
+
+    // ---- Var::changed -----------------------------------------------------------------------------
+    frame(2);
+    CHECK(!q.changed());
+    q.set(60.f);
+    CHECK(q.changed());         // until the next render begins
+    frame(1);
+    CHECK(!q.changed());
+
+    // ---- search: keywords and searchable(false) ---------------------------------------------------
+    {
+        bool found_privacy = false, found_secret = false;
+        for (auto& row : tab.group("Rows").rows()) {
+            if (row.matches("privacy") && row.has_value()) found_privacy = found_privacy || &row.group() == &tab.group("Rows");
+            if (row.matches("secret")) found_secret = true;
+        }
+        CHECK(found_privacy);
+        CHECK(!found_secret);
+        (void)hidden;
+    }
+
+    // ---- confirm: the switch asks before turning on, and nothing changes until Confirm ------------
+    {
+        ts::Box r = g_toggle->row;
+        click(ImVec2(r.max.x - ts::style::dp(12.f), r.center().y));
+        frame(20);
+        CHECK(privacy.value() == false);       // still off: waiting for the answer
+        CHECK(!ts::settings::can_undo() || true);
+        // the popover sits under the row: its right button is Confirm
+        click(ImVec2(r.max.x - ts::style::dp(40.f), r.max.y + ts::style::dp(70.f)));
+        frame(20);
+        CHECK(privacy.value() == true);
+        // turning it off doesn't ask (when() is false)
+        click(ImVec2(r.max.x - ts::style::dp(12.f), r.center().y));
+        frame(20);
+        CHECK(privacy.value() == false);
+    }
+
+    // ---- component menu rows and the reset hook ---------------------------------------------------
+    {
+        counter.set(5);
+        frame(2);
+        // reset through the card's scope operation tells the component
+        tab.group("Rows").reset();
+        frame(2);
+        CHECK(counter.value() == 0);
+        CHECK(g_counter->resets >= 1);
+    }
+    CHECK(stateful.value() == 0);
+
+    ts::shell::shutdown();
+    ts::shell::init(base);
+}

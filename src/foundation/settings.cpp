@@ -261,7 +261,7 @@ Setting* make_setting(const std::string& path, Kind kind) {
 }
 
 void fire_changed(Setting* s) {
-    if (has_ctx()) ctx().last_change = ctx().time;
+    if (has_ctx()) { ctx().last_change = ctx().time; s->changed_seq = ctx().render_seq; }
     // a widget wrote over the value a bind is holding: the user's edit wins (see value_binds_frame)
     if (s->overridden && !s->user_edit && ctx().in_widget && !same_value(get_value(s), s->applied)) {
         s->user_edit = true;
@@ -453,6 +453,19 @@ void set_local(Setting* s) {
     s->local = true;
     if (s->fx) s->fx->local = true;
     if (s->vb) s->vb->local = true;
+}
+bool changed_recently(Setting* s) { return s && has_ctx() && s->changed_seq == ctx().render_seq; }
+void row_keywords(Row* it, std::string_view words) { it->keywords = std::string(words); }
+void row_searchable(Row* it, bool on) { it->searchable = on; }
+void row_step(Row* it, float step) { if (auto* o = it->comp->slider_opts()) o->step = step > 0.f ? step : 0.f; }
+void row_log_scale(Row* it, bool on) { if (auto* o = it->comp->slider_opts()) o->log = on; }
+void row_ticks(Row* it, int n) { if (auto* o = it->comp->slider_opts()) o->ticks = n >= 2 ? n : 0; }
+void row_stop(Row* it, float value, std::string_view label) { if (auto* o = it->comp->slider_opts()) o->stops.push_back({value, std::string(label)}); }
+void row_soft_range(Row* it, bool on) { if (auto* o = it->comp->slider_opts()) o->soft = on; }
+void row_confirm(Row* it, std::string_view reason, std::function<bool(const void*)> when) {
+    if (!it->s) return;
+    it->confirm_src = it->confirm = std::string(reason);
+    it->confirm_when = std::move(when);
 }
 void row_tooltip(Row* it, std::string_view t) { it->tooltip = it->tooltip_src = std::string(t); }
 void row_badge(Row* it, std::string_view t) { it->badge = it->badge_src = std::string(t); }

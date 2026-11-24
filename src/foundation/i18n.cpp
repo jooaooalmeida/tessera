@@ -32,6 +32,15 @@ static const UiString kUi[] = {
     {"ui.undone", "Undone"},
     {"ui.redone", "Redone"},
     {"ui.n_settings", "%d settings"},
+    {"ui.curve_presets", "Presets"},
+    {"ui.curve_linear", "Linear"},
+    {"ui.curve_ease_in", "Ease in"},
+    {"ui.curve_ease_out", "Ease out"},
+    {"ui.curve_ease_in_out", "Ease in-out"},
+    {"ui.curve_s", "S-curve"},
+    {"ui.confirm", "Confirm"},
+    {"ui.cancel", "Cancel"},
+    {"ui.confirm_change", "Change to %s?"},
     {"ui.to_light", "Switch to light theme"},
     {"ui.to_dark", "Switch to dark theme"},
     {"ui.expand_sidebar", "Expand sidebar"},
@@ -388,6 +397,7 @@ void apply_language() {
                     it->label = lookup(key, it->label_src);
                     it->tooltip = lookup(key + ".tooltip", it->tooltip_src);
                     if (!it->badge_src.empty()) it->badge = lookup(key + ".badge", it->badge_src);
+                    if (!it->confirm_src.empty()) it->confirm = lookup(key + ".confirm", it->confirm_src);
                     {
                         component::Strings s = detail::StringsAccess::make(key,
                             [](const std::string& k, const std::string& src, std::string& shown) { shown = lookup(k, src); },
@@ -521,6 +531,7 @@ bool i18n::export_template(const char* path) {
                     line(key, it->label_src);
                     if (!it->tooltip_src.empty()) line(key + ".tooltip", it->tooltip_src);
                     if (!it->badge_src.empty()) line(key + ".badge", it->badge_src);
+                    if (!it->confirm_src.empty()) line(key + ".confirm", it->confirm_src);
                     {
                         component::Strings s = detail::StringsAccess::make(key,
                             [&](const std::string& k, const std::string& src, std::string&) { if (!src.empty()) line(k, src); },

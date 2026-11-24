@@ -491,6 +491,7 @@ int main() {
     // the built-in components modelled on shadcn's catalogue
     library_test(o);
     shell_test(o);
+    expansion_test(o);
 
     // a saved language whose file was deleted: one warning on start, then English
     {

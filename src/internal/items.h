@@ -55,6 +55,16 @@ struct Row {
     ImVec2 swatch_min, swatch_max;   // attached colour swatch this frame (empty when not drawn)
     float need_cw = 0.f;        // design px: the control drew past the left of its column; it gets this much from now on
     bool ctx_color = false;     // the right-click menu was opened on the swatch: it acts on the colour
+    bool menu_rows = false;     // the component drew rows of its own in the right-click menu last time (menu())
+    // search (Ref::keywords / searchable)
+    std::string keywords;
+    bool searchable = true;
+    // Ref::confirm: the row edits a scratch copy; the setting changes when the user confirms
+    std::string confirm_src, confirm;   // the question, as written / translated
+    std::function<bool(const void*)> confirm_when;
+    Value confirm_scratch;      // what the control shows and edits
+    bool confirm_gesture = false;   // an edit is in progress (mouse held, field focused)
+    bool confirm_pending = false;   // asking: the popover is open
 };
 
 // Tessera's side of component::Base: the private link from a component to its row.

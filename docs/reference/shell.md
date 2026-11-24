@@ -104,6 +104,10 @@ A full-width button (icon: TS_ICON_* or nullptr; primary: filled with the accent
     //   g.control<int>("crf", "Quality", 23, [](ts::component::Ctx& c, int& v) { ... return changed; });
     template <class T>
     Ref<T> control(std::string_view id, std::string_view label, T def, std::type_identity_t<component::Fn<T>> draw, component::Opts o = {});
+    // The same with state S kept per row, handed to draw every frame (component::LambdaWithState):
+    //   g.control<int, Scroll>("track", "Track", 0, [](ts::component::Ctx& c, int& v, Scroll& st) { ... });
+    template <class T, class S>
+    Ref<T> control(std::string_view id, std::string_view label, T def, std::type_identity_t<component::StateFn<T, S>> draw, component::Opts o = {});
     // The same row box and colours for display-only content (no value).
     Group& custom_row(std::function<void(component::Ctx&)> fn, component::Opts o = {});
     // An inset canvas you draw into, e.g. a live preview of the settings around it.

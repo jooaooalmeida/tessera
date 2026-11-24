@@ -32,10 +32,21 @@ bool icon_button(const char* id, const char* icon, const IconButtonOpts& o = {})
 // something drawn there, like a colour swatch; the row's click area stops short of it.
 bool toggle(const char* label, bool* v, float reserve = 0.f);
 bool checkbox(const char* label, bool* v, float reserve = 0.f);
+// How a slider maps and snaps its value (Ref::step, log_scale, ticks, stop, soft_range set these on rows).
+struct SliderStop { float value; std::string label; };
+struct SliderOpts {
+    float step = 0.f;               // > 0: values snap to min + k * step
+    bool log = false;               // logarithmic track (needs min > 0)
+    int ticks = 0;                  // evenly spaced tick marks (>= 2)
+    std::vector<SliderStop> stops;  // labelled ticks under the track; the knob snaps to them when near
+    bool soft = false;              // typed values may go past min / max
+};
+// The height of a labelled slider row with these options (stops add a line of labels), pixels.
+float slider_height(const SliderOpts& o = {});
 // Without a visible label a slider is just the track and shows its value as a tooltip.
-bool slider(const char* label, float* v, float min, float max, const char* fmt = "%.1f");
-bool slider(const char* label, int* v, int min, int max, const char* fmt = "%d");
-bool range(const char* label, ImVec2* lo_hi, float min, float max, const char* fmt = "%.0f");
+bool slider(const char* label, float* v, float min, float max, const char* fmt = "%.1f", const SliderOpts& o = {});
+bool slider(const char* label, int* v, int min, int max, const char* fmt = "%d", const SliderOpts& o = {});
+bool range(const char* label, ImVec2* lo_hi, float min, float max, const char* fmt = "%.0f", const SliderOpts& o = {});
 bool segmented(const char* label, int* sel, std::initializer_list<const char*> options);
 bool segmented(const char* label, int* sel, const std::vector<std::string>& options);
 bool combo(const char* label, int* sel, const std::vector<std::string>& options);

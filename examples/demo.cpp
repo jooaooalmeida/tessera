@@ -363,6 +363,11 @@ void demo_build() {
         num.range("hours", "Working hours", 0.f, 24.f, 9.f, 17.f, "%.0f:00");
         num.stepper("copies", "Copies", 1, 99, 2).tooltip("Click or hold - and +, or hover and use the arrow keys.");
         num.stepper("margin", "Margin", 0, 64, 8, 4, "%d px");
+        num.slider("quality", "Quality", 0.f, 100.f, 50.f, "%.0f").stop(0.f, "Low").stop(50.f, "Medium").stop(100.f, "High").step(5.f)
+            .tooltip("Named stops: the knob snaps to them when dragged close. step(5): values move in fives.");
+        num.slider("frequency", "Cutoff frequency", 20.f, 20000.f, 1000.f, "%.0f Hz").log_scale().ticks(4)
+            .tooltip("log_scale(): 20 Hz to 20 kHz, with as much room for the low end as the high end.");
+        num.slider("gain", "Gain", 0.f, 2.f, 1.f, "%.2fx").soft_range().tooltip("soft_range(): click the value and type 3 to go past the end.");
         auto& dates = lib.subtab("Inputs").group("Dates and colours", 1);
         dates.date("release", "Release date", -1000000).tooltip("A calendar in the language's own month names and date format.");
         dates.date("deadline", "Deadline", component::date_days(2026, 12, 24), component::date_days(2026, 1, 1), component::date_days(2027, 12, 31))
@@ -436,6 +441,9 @@ void demo_build() {
             .menu_item("Paste example", TS_ICON_CLIPBOARD, [] { settings::get<std::string>("components.row_features.webhook").set("https://example.com/hook"); })
             .tooltip("menu_item(): an app action in the row's right-click menu.");
         rf.input("device", "Device name", "This PC").local().tooltip("local(): saved per machine, never in shared configs.");
+        rf.toggle("telemetry", "Share usage data", false).keywords("analytics privacy tracking")
+            .confirm("Usage data is sent to our servers once a day.", [](const bool& on) { return on; })
+            .tooltip("confirm(): asks before turning on. keywords(): search finds it as \"privacy\".");
 
         auto& hg = lib.subtab("Row features").group("Card header switch", 1);
         hg.header_toggle("enabled", true);

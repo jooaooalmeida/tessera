@@ -204,6 +204,7 @@ void shell::render() {
     c.dt = std::min(std::max(io.DeltaTime, 1e-5f), woke ? kIdleDt : kMaxDt);
     c.time += std::max(io.DeltaTime, 0.f);
     c.render_frame = ImGui::GetFrameCount();
+    c.render_seq++;
     c.fade = c.panel = 1.f;
     c.fade_stack.clear();
     // scale changes apply once the mouse is released, so a slider doesn't move under the cursor

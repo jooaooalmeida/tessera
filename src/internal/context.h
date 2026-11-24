@@ -22,6 +22,7 @@ struct SettingsState {
     std::unordered_map<uint32_t, Setting*> by_key;
     bool in_widget = false;         // inside draw_item: value changes there are the user's edits
     double last_change = -10.0;     // when a setting last changed (configs and per-machine values save shortly after)
+    int render_seq = 0;             // bumped as each shell::render() begins (Var::changed)
     // undo
     std::vector<Value> shadow;
     std::vector<HistoryEntry> undo, redo;

@@ -23,6 +23,25 @@ float CurveEditor::height(float width) const {
 
 void CurveEditor::clamp(Curve& value) const { value.normalize(); }
 
+// Presets in the right-click menu (CSS easing curves).
+bool CurveEditor::menu(Curve& value) {
+    struct Preset { const char* key; ImVec4 bezier; bool linear; };
+    static const Preset presets[] = {
+        {"ui.curve_linear", ImVec4(0.f, 0.f, 1.f, 1.f), true},
+        {"ui.curve_ease_in", ImVec4(0.42f, 0.f, 1.f, 1.f), false},
+        {"ui.curve_ease_out", ImVec4(0.f, 0.f, 0.58f, 1.f), false},
+        {"ui.curve_ease_in_out", ImVec4(0.42f, 0.f, 0.58f, 1.f), false},
+        {"ui.curve_s", ImVec4(0.8f, 0.f, 0.2f, 1.f), false},
+    };
+    bool changed = false;
+    ui::menu_header(i18n::builtin("ui.curve_presets"));
+    for (const Preset& p : presets) {
+        Curve c = p.linear ? Curve() : Curve::from_bezier(p.bezier);
+        if (ui::menu_item(i18n::builtin(p.key), {.icon = TS_ICON_SPLINE, .checked = c == value})) { value = c; changed = true; }
+    }
+    return changed;
+}
+
 bool CurveEditor::draw(Ctx& cx, Curve& cv) {
     const style::Colors& t = style::colors();
     ImDrawList* dl = cx.dl;

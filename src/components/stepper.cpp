@@ -5,6 +5,7 @@
 #include "tessera/tessera.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace ts {
@@ -22,6 +23,7 @@ bool Stepper::draw(Ctx& c, int& value) {
     Box mid = field;
     Box minus = mid.take_left(h), plus = mid.take_right(h);
     int before = value;
+    const int step_ = opts_.step > 0.f ? std::max(1, (int)std::lround(opts_.step)) : this->step_;   // Ref::step wins
 
     // the buttons repeat while held (io.KeyRepeatDelay / KeyRepeatRate)
     ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);

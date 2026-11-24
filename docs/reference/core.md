@@ -105,6 +105,15 @@ struct Box {
     Box take_right(float width, float gap = 0.f);
     Box take_top(float height, float gap = 0.f);
     Box take_bottom(float height, float gap = 0.f);
+    // The same with a fraction (0..1) of the box's width or height, rounded to whole pixels.
+    Box take_left_frac(float f, float gap = 0.f);
+    Box take_right_frac(float f, float gap = 0.f);
+    Box take_top_frac(float f, float gap = 0.f);
+    Box take_bottom_frac(float f, float gap = 0.f);
+    // Column i of n equally wide columns with gap pixels between them (edges on whole pixels, so
+    // neighbours never overlap or leave a seam). split_y: the same for rows.
+    Box split_x(int i, int n, float gap = 0.f) const;
+    Box split_y(int i, int n, float gap = 0.f) const;
     // a box of the given size centred vertically at the right / left edge
     Box right(float width, float height) const;
     Box left(float width, float height) const;

@@ -27,11 +27,12 @@ bool RowView::matches(std::string_view query) const {
     }
     if (words.empty()) return true;   // nothing to match: everything does
     const Row& it = *row_;
+    if (!it.searchable) return false;
     detail::GroupState& g = *it.group;
     detail::SubtabState& sub = *g.parent_;
     detail::TabState& tab = *sub.parent_;
     std::string hay = lower_utf8(it.label + " " + it.label_src + " " + it.id + " " + it.tooltip + " " + g.label_ + " " + sub.label_ + " " + tab.label_);
-    hay += " " + lower_utf8(it.comp->search_text());
+    hay += " " + lower_utf8(it.comp->search_text()) + " " + lower_utf8(it.keywords);
     for (auto& w : words) if (hay.find(w) == std::string::npos) return false;
     return true;
 }
@@ -163,8 +164,11 @@ static int scope_modified(const std::vector<Setting*>& ss) {
     for (Setting* s : ss) if (!s->is_default()) n++;
     return n;
 }
+// The row a setting is the value of (not a colour or bind companion), or nullptr.
+static Row* value_row(Setting* s) { return s->owner && s->owner->s == s ? s->owner : nullptr; }
 static void scope_reset(const std::vector<Setting*>& ss) {
     for (Setting* s : ss) if (!s->is_default()) { s->reset(); fire_changed(s); }
+    for (Setting* s : ss) if (Row* r = value_row(s)) r->comp->on_reset();
 }
 static std::string scope_copy(const std::vector<Setting*>& ss) {
     // defaults included: the copy says exactly which settings it covers
@@ -186,6 +190,7 @@ static bool scope_paste(const std::vector<Setting*>& ss, std::string_view text, 
     if (!decode_filtered(blob.data(), blob.size(), &err, in_both, &matched, &entries)) return fail(err);
     if (entries > 0 && matched == 0) return fail(ui_text(other));
     decode_filtered(blob.data(), blob.size(), nullptr, [&hit](Setting& s) { return std::find(hit.begin(), hit.end(), &s) != hit.end(); });
+    for (Setting* s : hit) if (Row* r = value_row(s)) r->comp->on_paste();
     return true;
 }
 

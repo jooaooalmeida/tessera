@@ -122,19 +122,19 @@ bool toggle(const char* label, bool* v, float reserve) {
 bool checkbox(const char* label, bool* v, float reserve) {
     return control(label, [&](RowSpec& r, bool labelled) { return toggle_core(r, v, row_width(labelled, 18_dp), true, reserve); });
 }
-bool slider(const char* label, float* v, float min, float max, const char* fmt) {
+bool slider(const char* label, float* v, float min, float max, const char* fmt, const SliderOpts& o) {
     return control(label, [&](RowSpec& r, bool labelled) {
-        return slider_core(r, SliderFloat, v, min, max, fmt, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
+        return slider_core(r, SliderFloat, v, min, max, fmt, o, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
     });
 }
-bool slider(const char* label, int* v, int min, int max, const char* fmt) {
+bool slider(const char* label, int* v, int min, int max, const char* fmt, const SliderOpts& o) {
     return control(label, [&](RowSpec& r, bool labelled) {
-        return slider_core(r, SliderInt, v, (float)min, (float)max, fmt, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
+        return slider_core(r, SliderInt, v, (float)min, (float)max, fmt, o, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
     });
 }
-bool range(const char* label, ImVec2* lo_hi, float min, float max, const char* fmt) {
+bool range(const char* label, ImVec2* lo_hi, float min, float max, const char* fmt, const SliderOpts& o) {
     return control(label, [&](RowSpec& r, bool labelled) {
-        return slider_core(r, SliderRange, lo_hi, min, max, fmt, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
+        return slider_core(r, SliderRange, lo_hi, min, max, fmt, o, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
     });
 }
 bool segmented(const char* label, int* sel, const std::vector<std::string>& options) {

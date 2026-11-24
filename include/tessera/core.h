@@ -103,6 +103,17 @@ bool key_pressed(Setting* s);
 ImVec4 live_color(Setting* s, float along);
 Setting* row_setting(Row* it);
 void row_menu(Row* it, std::string_view label, const char* icon, std::function<void()> fn);
+bool changed_recently(Setting* s);   // Var::changed()
+void row_keywords(Row* it, std::string_view words);
+void row_searchable(Row* it, bool on);
+// slider options (component::Base::slider_opts); no effect on rows without them
+void row_step(Row* it, float step);
+void row_log_scale(Row* it, bool on);
+void row_ticks(Row* it, int n);
+void row_stop(Row* it, float value, std::string_view label);
+void row_soft_range(Row* it, bool on);
+// Ref::confirm: when() gets a pointer to the new value (nullptr: always ask)
+void row_confirm(Row* it, std::string_view reason, std::function<bool(const void*)> when);
 } // namespace detail
 
 // A stable handle to a value owned by Tessera (or bound to one of yours). Cheap to copy;
@@ -118,6 +129,9 @@ public:
     void set(const T& v) { *static_cast<T*>(detail::value(s_)) = v; detail::changed(s_); }   // fires on_change, marks config dirty
     bool valid() const { return s_ != nullptr; }
     Setting* setting() const { return s_; }
+    // The value changed since the last ts::shell::render() began: by the user in the menu, a key
+    // bind, a config, undo or Var::set(). Poll it after render() instead of keeping an on_change.
+    bool changed() const { return detail::changed_recently(s_); }
 
     // Whether the setting is in effect right now, i.e. the menu shows it as on and usable:
     //  - not greyed out: its group's header switch is on and its enabled_if() / visible_if() hold
@@ -172,6 +186,36 @@ public:
     Ref& menu_item(std::string_view label, const char* icon, std::function<void()> fn) { detail::row_menu(row_, label, icon, std::move(fn)); return *this; }
     Ref& menu_item(std::string_view label, std::function<void()> fn) { return menu_item(label, nullptr, std::move(fn)); }
 
+    // --- search ---
+    // Extra words the menu's search finds this row by ("recoil spray" for "Compensation").
+    Ref& keywords(std::string_view words) { detail::row_keywords(row_, words); return *this; }
+    // false: the menu's search never lists this row (it still shows on its page).
+    Ref& searchable(bool on) { detail::row_searchable(row_, on); return *this; }
+
+    // --- sliders (and steppers for step()); ignored by other rows ---
+    // Values snap to min + k * step: dragging, the arrow keys, the wheel and typed values.
+    Ref& step(float s) { detail::row_step(row_, s); return *this; }
+    // The track is logarithmic, so small values get as much room as large ones (min must be > 0).
+    Ref& log_scale(bool on = true) { detail::row_log_scale(row_, on); return *this; }
+    // n evenly spaced tick marks along the track (n >= 2; 0 removes them).
+    Ref& ticks(int n) { detail::row_ticks(row_, n); return *this; }
+    // A named stop: a labelled tick under the track at value; the knob snaps to it when dragged
+    // close. Call once per stop ("Low", "Medium", "High").
+    Ref& stop(float value, std::string_view label) { detail::row_stop(row_, value, label); return *this; }
+    // A typed value may go past min / max (the track still spans min..max). Configs keep it too.
+    Ref& soft_range(bool on = true) { detail::row_soft_range(row_, on); return *this; }
+
+    // Ask before the user's change applies: a popover under the row says reason and offers Cancel /
+    // Confirm, and the value only changes on Confirm (during a drag the row shows the new value, the
+    // setting keeps the old one). when(new_value) false: no question. Configs, binds and Var::set()
+    // never ask.
+    Ref& confirm(std::string_view reason, std::function<bool(const T&)> when = nullptr) {
+        std::function<bool(const void*)> w;
+        if (when) w = [when](const void* v) { return when(*static_cast<const T*>(v)); };
+        detail::row_confirm(row_, reason, std::move(w));
+        return *this;
+    }
+
     // --- attachments: settings that belong to the row, saved and reset with it ---
     // Attach a colour swatch to the row (stored as "<path>.color"). It sits where the row's
     // component puts attachments (before a switch, at the end of a label) and follows active().
@@ -204,6 +248,21 @@ struct Box {
     Box take_right(float width, float gap = 0.f) { Box r(ImVec2(max.x - width, min.y), max); max.x -= width + gap; return r; }
     Box take_top(float height, float gap = 0.f) { Box r(min, ImVec2(max.x, min.y + height)); min.y += height + gap; return r; }
     Box take_bottom(float height, float gap = 0.f) { Box r(ImVec2(min.x, max.y - height), max); max.y -= height + gap; return r; }
+    // The same with a fraction (0..1) of the box's width or height, rounded to whole pixels.
+    Box take_left_frac(float f, float gap = 0.f) { return take_left(std::round(w() * f), gap); }
+    Box take_right_frac(float f, float gap = 0.f) { return take_right(std::round(w() * f), gap); }
+    Box take_top_frac(float f, float gap = 0.f) { return take_top(std::round(h() * f), gap); }
+    Box take_bottom_frac(float f, float gap = 0.f) { return take_bottom(std::round(h() * f), gap); }
+    // Column i of n equally wide columns with gap pixels between them (edges on whole pixels, so
+    // neighbours never overlap or leave a seam). split_y: the same for rows.
+    Box split_x(int i, int n, float gap = 0.f) const {
+        float cw = (w() - gap * (float)(n - 1)) / (float)n;
+        return Box(ImVec2(std::round(min.x + (cw + gap) * (float)i), min.y), ImVec2(std::round(min.x + (cw + gap) * (float)i + cw), max.y));
+    }
+    Box split_y(int i, int n, float gap = 0.f) const {
+        float rh = (h() - gap * (float)(n - 1)) / (float)n;
+        return Box(ImVec2(min.x, std::round(min.y + (rh + gap) * (float)i)), ImVec2(max.x, std::round(min.y + (rh + gap) * (float)i + rh)));
+    }
     // a box of the given size centred vertically at the right / left edge
     Box right(float width, float height) const { float y = std::round(min.y + (h() - height) * 0.5f); return Box(ImVec2(max.x - width, y), ImVec2(max.x, y + height)); }
     Box left(float width, float height) const { float y = std::round(min.y + (h() - height) * 0.5f); return Box(ImVec2(min.x, y), ImVec2(min.x + width, y + height)); }

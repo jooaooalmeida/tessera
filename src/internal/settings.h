@@ -62,6 +62,7 @@ struct Setting {
     Value saved;               // the real value while overridden
     Value applied;             // the value of the bind that is holding it
     bool user_edit = false;    // edited on its widget while overridden: kept when the key is released
+    int changed_seq = -1;      // render_seq when it last changed (Var::changed)
 
     void* ptr();
     bool is_default();
