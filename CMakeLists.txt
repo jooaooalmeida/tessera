@@ -158,7 +158,7 @@ if(TESSERA_BUILD_EXAMPLES)
     # Win32 + Direct3D 11: Windows
     if(WIN32)
         tessera_demo(tessera_demo_dx11 examples/win32_dx11/main.cpp ${IMGUI_DIR}/backends/imgui_impl_win32.cpp ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp)
-        target_link_libraries(tessera_demo_dx11 PRIVATE d3d11 dxgi d3dcompiler dwmapi)
+        target_link_libraries(tessera_demo_dx11 PRIVATE d3d11 dxgi d3dcompiler dwmapi windowscodecs ole32)
     endif()
 
     # SDL3 + OpenGL 3 (opt-in: downloads and builds SDL3)
