@@ -37,6 +37,8 @@ template <class T> T& raw(const Var<T>& v) { return *static_cast<T*>(detail::val
 // whole interface follows the user's scale setting. Fonts are re-rasterised at the scaled size.
 // ---------------------------------------------------------------------------------------------
 using detail::g_dp;
+using detail::g_round;
+using detail::g_dense;
 using namespace style::literals;   // 30_dp
 inline float dp(float v) { return v * g_dp; }
 

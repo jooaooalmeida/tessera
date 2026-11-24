@@ -131,7 +131,7 @@ float scripts_page_ui(float w) {
 
         float on = animation::anim(ImGui::GetID("on"), s.enabled ? 1.f : 0.f, 16.f);
         Box tile = Box::at(ImVec2(rb.min.x + 10_dp, rb.center().y - 17_dp), ImVec2(34_dp, 34_dp));
-        draw::fill(tile, style::mix(t.raised, style::with_alpha(t.accent, 0.16f), on), 9_dp, 1.f, dl);
+        draw::fill(tile, style::mix(t.raised, style::with_alpha(t.accent, 0.16f), on), 9_rd, 1.f, dl);
         draw::icon_in(tile, err ? TS_ICON_TRIANGLE_ALERT : TS_ICON_FILE_CODE, {.color = err ? t.danger : style::mix(t.muted, t.accent_text, on), .px = 16_dp, .dl = dl});
 
         // right: switch, menu, edit

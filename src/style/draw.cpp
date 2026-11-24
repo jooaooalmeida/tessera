@@ -340,7 +340,7 @@ float draw_badge(ImDrawList* dl, ImVec2 lc, const char* text, float alpha) {
     float fs = c.fs - 4_dp;
     float w = std::round(text_w(c.bold, fs, text) + 10_dp), h = 16_dp;
     Box b = Box::at(ImVec2(std::round(lc.x), std::round(lc.y - h * 0.5f)), ImVec2(w, h));
-    dl->AddRectFilled(b.min, b.max, col(t.accent, 0.16f * alpha), 5_dp);
+    dl->AddRectFilled(b.min, b.max, col(t.accent, 0.16f * alpha), 5_rd);
     text_in(dl, c.bold, fs, b, col(t.accent_text, alpha), text, AlignCenter);
     return w;
 }

@@ -26,7 +26,7 @@ ImVec2 SpectatorList::draw(Ctx& c) {
     float rows_h = row * animation::ease_out(rows_.empty_t);
     for (auto& r : rows_.rows) rows_h += row * animation::ease_out(r.t);
     float h = std::round(head + rows_h + 8_dp);
-    draw::card(Box(p, p + ImVec2(w, h)), 1.f, 10_dp, dl);
+    draw::card(Box(p, p + ImVec2(w, h)), 1.f, 10_rd, dl);
     list_header(dl, p, w, head, TS_ICON_EYE, i18n::builtin("ui.spectators"), (int)now.size());
 
     dl->PushClipRect(p + ImVec2(0, head), p + ImVec2(w, h - 2_dp), true);
@@ -49,7 +49,7 @@ ImVec2 SpectatorList::draw(Ctx& c) {
         if (!s.detail.empty()) {
             float dw = std::round(draw::text_size(s.detail.c_str(), {.size = style::TextSize::Tiny}).x + 12_dp);
             Box chip = line.take_right(dw, 8_dp).right(dw, 18_dp);
-            dl->AddRectFilled(chip.min, chip.max, style::col(t.raised, ra), 5_dp);
+            dl->AddRectFilled(chip.min, chip.max, style::col(t.raised, ra), 5_rd);
             draw::text_in(chip, s.detail.c_str(), {.color = t.muted, .alpha = ra, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = dl});
         }
         draw::text_in(line, s.name.c_str(), {.color = t.text, .alpha = ra, .size = style::TextSize::Small, .dl = dl});

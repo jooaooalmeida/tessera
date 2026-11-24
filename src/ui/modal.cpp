@@ -74,7 +74,7 @@ bool begin_modal(const char* id, const ModalOpts& o) {
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
     bool backdrop_click = st.open && frame != st.opened_frame && ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
     float round = area.min.x == 0.f && area.min.y == 0.f ? 0.f : 12_dp;
-    ImGui::GetWindowDrawList()->AddRectFilled(area.min, area.max, ImGui::GetColorU32(ImVec4(0, 0, 0, (raw(c.dark) ? 0.55f : 0.32f) * e)), round);
+    ImGui::GetWindowDrawList()->AddRectFilled(area.min, area.max, ImGui::GetColorU32(with_alpha(T().scrim, T().scrim.w * e)), round);
     ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
@@ -101,10 +101,10 @@ bool begin_modal(const char* id, const ModalOpts& o) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     Box card(pos, pos + size);
     dl->PushClipRectFullScreen();
-    draw_shadow(dl, card.min, card.max, 14_dp, 1.f, 0.8f);
+    draw_shadow(dl, card.min, card.max, 14_rd, 1.f, 0.8f);
     dl->PopClipRect();
-    dl->AddRectFilled(card.min, card.max, panel_col(T().surface), 12_dp);
-    stroke_rect(dl, card.min, card.max, panel_col(T().edge.w > T().border.w ? T().edge : T().border), 12_dp, 1.f);
+    dl->AddRectFilled(card.min, card.max, panel_col(T().surface), 12_rd);
+    stroke_rect(dl, card.min, card.max, panel_col(T().edge.w > T().border.w ? T().edge : T().border), 12_rd, 1.f);
 
     // header: icon, title, subtitle, close
     const float hh = 52_dp, pad = dp(o.padding);
@@ -118,7 +118,7 @@ bool begin_modal(const char* id, const ModalOpts& o) {
     }
     if (o.icon && *o.icon) {
         Box ib = head.take_left(30_dp, 10_dp).left(30_dp, 30_dp);
-        dl->AddRectFilled(ib.min, ib.max, col(with_alpha(T().accent, 0.14f)), 8_dp);
+        dl->AddRectFilled(ib.min, ib.max, col(with_alpha(T().accent, 0.14f)), 8_rd);
         draw::icon_in(ib, o.icon, {.color = T().accent_text, .px = 16_dp, .dl = dl});
     }
     if (o.title) {

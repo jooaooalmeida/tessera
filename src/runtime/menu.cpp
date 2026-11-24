@@ -85,9 +85,9 @@ static void draw_menu() {
     int dl_vtx0 = dl->VtxBuffer.Size, bg_vtx0 = bg->VtxBuffer.Size;
 
     // the base: shadow, page and sidebar side by side (never stacked, so it fades evenly) and the edges
-    draw_shadow(bg, wp, wp + ws, 12_dp, 1.f);
-    dl->AddRectFilled(ImVec2(wp.x + sw, wp.y), wp + ws, panel_col(t.bg), 12_dp, TS_ROUND_RIGHT);
-    dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), panel_col(t.sidebar), 12_dp, TS_ROUND_LEFT);
+    draw_shadow(bg, wp, wp + ws, 12_rd, 1.f);
+    dl->AddRectFilled(ImVec2(wp.x + sw, wp.y), wp + ws, panel_col(t.bg), 12_rd, TS_ROUND_RIGHT);
+    dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), panel_col(t.sidebar), 12_rd, TS_ROUND_LEFT);
     dl->AddLine(ImVec2(wp.x + sw - 0.5f, wp.y), ImVec2(wp.x + sw - 0.5f, wp.y + ws.y), panel_col(t.border));
 
     draw_sidebar(dl, wp, ws, sw, c.sidebar_t);
@@ -179,7 +179,7 @@ static void draw_menu() {
     if (top_a > 0.f) dl->AddRectFilledMultiColor(c0, ImVec2(c1.x, c0.y + 18_dp), col(t.bg, top_a), col(t.bg, top_a), clear, clear);
     if (bot_a > 0.f) dl->AddRectFilledMultiColor(ImVec2(c0.x, c1.y - 22_dp), c1, clear, clear, col(t.bg, bot_a), col(t.bg, bot_a));
 
-    dl->AddRect(wp, wp + ws, panel_col(t.border), 12_dp);
+    dl->AddRect(wp, wp + ws, panel_col(t.border), 12_rd);
 
     // open / close: the whole window scales up slightly from its centre as it fades in
     float sc = reduced_motion() ? 1.f : 0.965f + 0.035f * e;
@@ -218,6 +218,9 @@ void shell::render() {
         popups_close_all();
     }
     g_dp = c.scale;
+    g_round = c.scale * style::roundness();
+    static const float kDensity[3] = {0.86f, 1.f, 1.14f};   // Compact, Normal, Comfortable
+    g_dense = kDensity[(int)style::density()];
     c.fs = std::round(c.opt.font_size * c.scale * 2.f) * 0.5f;
     if (c.first_frame) {
         c.first_frame = false;

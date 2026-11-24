@@ -56,6 +56,8 @@ void shell::init(const Options& o) {
     c.open_t = 0.f;
     c.scale = o.scale;
     g_dp = o.scale;
+    detail::g_round = o.scale;
+    detail::g_dense = 1.f;
     c.fs = o.font_size * o.scale;
     c.user_name = o.user_name;
     c.user_status = o.user_status;
@@ -123,6 +125,8 @@ void shell::set_user(std::string_view name, const Text& status, ImTextureID avat
 }
 void theme::set_dark(bool d) { ctx().dark.set(d); }
 void theme::set_accent(ImVec4 a) { ctx().accent.set(a); }
+void theme::set_density(style::Density d) { ctx().density.set((int)d); }
+void theme::set_roundness(float r) { ctx().roundness.set((int)std::lround(std::clamp(r, 0.f, 2.f) * 100.f)); }
 void shell::set_scale(float s) { ctx().scale_pct.set((int)std::lround(clampf(s, 0.75f, 2.f) * 100.f)); }
 float shell::scale() { return ctx().scale; }
 

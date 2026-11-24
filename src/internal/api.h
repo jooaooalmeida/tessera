@@ -222,6 +222,7 @@ void shell_ui_reset();   // Tessera shut down: the shell forgets its pages
 // own height (shell/configs_page.cpp)
 std::unique_ptr<component::Base> page_row(float (*fn)(float width));
 float configs_page_ui(float w);    // the Configs tab: the library; returns its height
+std::unique_ptr<component::Base> contrast_check_row();   // Settings > Theme > Colours: WCAG contrast of the palette
 void configs_footer_ui(float w);   // and its reset / folder line
 float scripts_page_ui(float w);    // the Scripts tab (scripts::enable); returns its height
 void scripts_open_editor(std::string_view name);   // scripts::edit: the page's editor modal

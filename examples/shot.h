@@ -15,6 +15,7 @@
 //     --size WxH        window size in points (default 1280x800)
 //     --configs DIR     use this config folder as-is (default: a fresh temporary one)
 //     --scale F         interface scale (1.25 = 125%)   --lang FILE  load a language file
+//     --set PATH=VALUE  set a setting before the first frame (bool, int or float), e.g. settings.theme.shape.roundness=0
 //   tessera_demo --export-lang FILE    write a translation template with every key, then exit
 #pragma once
 #include "imgui.h"
@@ -47,6 +48,7 @@ struct Args {
     const char* lang = nullptr;
     const char* export_lang = nullptr;
     const char* configs = nullptr;
+    std::vector<std::string> sets;   // --set path=value
 };
 
 inline ImVec2 parse_xy(const char* s) { float x = 0, y = 0; sscanf(s, "%f,%f", &x, &y); return ImVec2(x, y); }
@@ -78,6 +80,7 @@ inline Args parse(int argc, char** argv) {
         else if (is("--lang")) a.lang = argv[++i];
         else if (is("--export-lang")) a.export_lang = argv[++i];
         else if (is("--configs")) a.configs = argv[++i];
+        else if (is("--set")) a.sets.push_back(argv[++i]);
         else if (!strcmp(argv[i], "--light")) a.light = true;
         else if (!strcmp(argv[i], "--closed")) a.closed = true;
         else if (!strcmp(argv[i], "--toasts")) a.toasts = true;
@@ -103,6 +106,15 @@ inline bool after_init(const Args& a, int* exit_code) {
         if (a.tab) ts::shell::select(a.tab, a.sub);
         if (a.closed) ts::shell::set_open(false);
         if (a.scale > 0.f) ts::shell::set_scale(a.scale);
+        for (const std::string& s : a.sets) {
+            size_t eq = s.find('=');
+            if (eq == std::string::npos) continue;
+            std::string path = s.substr(0, eq), v = s.substr(eq + 1);
+            if (auto b = ts::settings::get<bool>(path); b.valid()) b.set(v == "1" || v == "true" || v == "on");
+            else if (auto n = ts::settings::get<int>(path); n.valid()) n.set(atoi(v.c_str()));
+            else if (auto f = ts::settings::get<float>(path); f.valid()) f.set((float)atof(v.c_str()));
+            else fprintf(stderr, "--set: no bool, int or float setting '%s'\n", path.c_str());
+        }
     }
     if (a.export_lang) {
         bool ok = ts::i18n::export_template(a.export_lang);

@@ -47,10 +47,10 @@ ImVec2 Watermark::draw(Ctx& c) {
     for (auto& s : segs) w += 1.f + gap + (s.icon ? iw + igap : 0.f) + draw::text_size(s.text.c_str(), body).x + gap;
     w = std::round(w);
     Box row = Box::at(p, ImVec2(w, h));
-    draw::card(row, 1.f, 9_dp, dl);
+    draw::card(row, 1.f, 9_rd, dl);
     row = row.inset(gap, 0.f);
     Box logo = row.take_left(logo_s, 8_dp).left(logo_s, logo_s);
-    dl->AddRectFilled(logo.min, logo.max, style::col(t.accent), 6_dp);
+    dl->AddRectFilled(logo.min, logo.max, style::col(t.accent), 6_rd);
     draw::icon_in(logo, opt.logo_icon, {.color = t.on_accent, .px = 12_dp, .dl = dl});
     draw::TextOpts title = bold;
     title.color = t.text;

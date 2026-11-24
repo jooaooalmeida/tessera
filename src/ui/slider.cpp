@@ -9,7 +9,7 @@
 
 namespace ts {
 
-#define K_SLIDER (44_dp)
+#define K_SLIDER (style::metrics().slider)
 #define K_SLIDER_STOPS (14_dp)   // the line of stop labels under the track
 
 static void slider_track(ImDrawList* dl, ImVec2 a, float w, float f0, float f1) {
@@ -76,7 +76,7 @@ bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const
     const SliderMap map(mn, mx, o);
     const float stops_h = o.stops.empty() ? 0.f : K_SLIDER_STOPS;
     const float label_h = compact ? 0.f : 20_dp;
-    const float track_h = K_SLIDER - 20_dp;   // the track's band, centred on the track
+    const float track_h = K_SLIDER - 20_dp;   // the track's band, centred on the track (follows the density)
     const float total_h = label_h + track_h + stops_h;
     bool changed = false;
 
@@ -212,7 +212,7 @@ bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const
         row_label(dl, r, p, label_h, hv, w - vw - 16_dp);
         if (!st.editing) {
             Box vb(ImVec2(p.x + w - vw, p.y), ImVec2(p.x + w, p.y + label_h));
-            if (vh > 0.f) dl->AddRectFilled(vb.min - ImVec2(6_dp, 1_dp), vb.max + ImVec2(6_dp, 1_dp), col(T().hover, vh * 0.8f), 5_dp);
+            if (vh > 0.f) dl->AddRectFilled(vb.min - ImVec2(6_dp, 1_dp), vb.max + ImVec2(6_dp, 1_dp), col(T().hover, vh * 0.8f), 5_rd);
             float lit = r.lit ? 1.f : std::max(ac, std::max(hv * 0.5f, vh));
             text_in(dl, c.body, c.fs - 0.5_dp, vb, col(mix(T().muted, T().accent_text, lit)), buf, AlignRight);
         }
@@ -260,9 +260,9 @@ bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const
         const float eh = 24_dp;
         float ew = std::max(72_dp, vw + 28_dp);
         ImVec2 ea(std::round(p.x + w - ew), std::round(p.y + (label_h - eh) * 0.5f));
-        dl->AddRectFilled(ea, ea + ImVec2(ew, eh), col(T().raised), 6_dp);
-        stroke_rect(dl, ea, ea + ImVec2(ew, eh), col(T().accent), 6_dp, 1.f);
-        dl->AddRectFilled(ea - ImVec2(3_dp, 3_dp), ea + ImVec2(ew + 3_dp, eh + 3_dp), col(T().accent, 0.12f), 9_dp);
+        dl->AddRectFilled(ea, ea + ImVec2(ew, eh), col(T().raised), 6_rd);
+        stroke_rect(dl, ea, ea + ImVec2(ew, eh), col(T().accent), 6_rd, 1.f);
+        dl->AddRectFilled(ea - ImVec2(3_dp, 3_dp), ea + ImVec2(ew + 3_dp, eh + 3_dp), col(T().accent, 0.12f), 9_rd);
         const float epad = 4_dp;
         ImGui::SetCursorScreenPos(ImVec2(ea.x, text_top_for(c.body, c.fs, ea.y + eh * 0.5f) - epad));
         ImGui::SetNextItemWidth(ew);

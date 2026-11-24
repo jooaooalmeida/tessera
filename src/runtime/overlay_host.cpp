@@ -344,7 +344,7 @@ void overlays_frame() {
         if (hov) hovered = &o;
         if (s.opts.draggable) {
             float hl = anim(ImHashStr(s.id.c_str()), (hov || c.dragging == &o) ? 1.f : 0.f, 16.f);
-            if (hl > 0.01f) stroke_rect(odl, p - ImVec2(3_dp, 3_dp), p + s.size + ImVec2(3_dp, 3_dp), col(c.theme.accent, 0.8f * hl), 12_dp, 1.5_dp);
+            if (hl > 0.01f) stroke_rect(odl, p - ImVec2(3_dp, 3_dp), p + s.size + ImVec2(3_dp, 3_dp), col(c.theme.accent, 0.8f * hl), 12_rd, 1.5_dp);
             tip(hov && !c.dragging, &o, ui_text("ui.drag_to_move"));
         }
     }

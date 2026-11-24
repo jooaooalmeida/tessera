@@ -65,7 +65,7 @@ void highlight_matches(ImDrawList* dl, ImFont* f, float size, const Box& tb, con
             float x0 = tb.min.x + f->CalcTextSizeA(size, FLT_MAX, 0.f, text, text + at).x;
             float x1 = tb.min.x + f->CalcTextSizeA(size, FLT_MAX, 0.f, text, text + at + w.size()).x;
             x1 = std::min(x1, tb.max.x);
-            if (x1 > x0) dl->AddRectFilled(ImVec2(x0 - 2_dp, cy - h), ImVec2(x1 + 2_dp, cy + h), col(c.theme.accent, 0.24f), 4_dp);
+            if (x1 > x0) dl->AddRectFilled(ImVec2(x0 - 2_dp, cy - h), ImVec2(x1 + 2_dp, cy + h), col(c.theme.accent, 0.24f), 4_rd);
             at += w.size();
         }
     }

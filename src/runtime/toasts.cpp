@@ -60,7 +60,7 @@ void toasts_frame() {
         ImVec4 tint = t.type == Toast::Success ? th.success : t.type == Toast::Warning ? th.warning : t.type == Toast::Error ? th.danger : th.info;
         const char* icon = t.type == Toast::Success ? TS_ICON_CHECK : t.type == Toast::Warning ? TS_ICON_TRIANGLE_ALERT : t.type == Toast::Error ? TS_ICON_X : TS_ICON_INFO;
         push_panel_fade(e);   // card first, then its content (see push_panel_fade)
-        draw_card(dl, a, b, 1.f, 12_dp);
+        draw_card(dl, a, b, 1.f, 12_rd);
         const float ce = 1.f;
 
         // icon in a tinted disc, centred on the text block (near the title when the body is long)
@@ -73,8 +73,8 @@ void toasts_frame() {
         // time left: a full-width bar flush with the bottom edge, following the card's corners
         float left = 1.f - saturate(t.age / t.duration);
         const float bar_h = 3_dp;
-        fill_clipped(dl, ImVec2(a.x, b.y - bar_h), b, a, b, 12_dp, col(tint, 0.14f * ce));
-        fill_clipped(dl, ImVec2(a.x, b.y - bar_h), ImVec2(a.x + w * left, b.y), a, b, 12_dp, col(tint, 0.9f * ce));
+        fill_clipped(dl, ImVec2(a.x, b.y - bar_h), b, a, b, 12_rd, col(tint, 0.14f * ce));
+        fill_clipped(dl, ImVec2(a.x, b.y - bar_h), ImVec2(a.x + w * left, b.y), a, b, 12_rd, col(tint, 0.9f * ce));
 
         Box title(ImVec2(a.x + text_x, block_top), ImVec2(a.x + text_x + text_w_max, block_top + title_h));
         text_in(dl, c.bold, title_fs, title, col(th.text, ce), t.title.c_str());

@@ -60,7 +60,7 @@ void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw, float collapse
     } else {
         animation::snap(ImGui::GetID("logo_hov"), 0.f);
     }
-    dl->AddRectFilled(logo, logo + ImVec2(32_dp, 32_dp), style::col(style::mix(t.accent, t.hover, logo_hv)), 9_dp);
+    dl->AddRectFilled(logo, logo + ImVec2(32_dp, 32_dp), style::col(style::mix(t.accent, t.hover, logo_hv)), 9_rd);
     draw::icon_at(logo + ImVec2(16_dp, 16_dp), opt.logo_icon, {.color = t.on_accent, .alpha = 1.f - logo_hv, .px = 18_dp, .dl = dl});
     if (logo_hv > 0.f) draw::icon_at(logo + ImVec2(16_dp, 16_dp), TS_ICON_PANEL_LEFT_OPEN, {.color = t.text, .alpha = logo_hv, .px = 16_dp, .dl = dl});
     if (label_a > 0.f) {
@@ -74,7 +74,7 @@ void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw, float collapse
         bool chov = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride) && !is_collapsed && cp.x + cb <= wp.x + sw;
         if (cclick && chov && collapsed.valid()) collapsed.set(true);
         float h = animation::anim(ImGui::GetID("col_hov"), chov ? 1.f : 0.f, 18.f);
-        if (h > 0.f) dl->AddRectFilled(cp, cp + ImVec2(cb, cb), style::col(t.hover, h * 0.7f * label_a), 7_dp);
+        if (h > 0.f) dl->AddRectFilled(cp, cp + ImVec2(cb, cb), style::col(t.hover, h * 0.7f * label_a), 7_rd);
         draw::icon_at(cp + ImVec2(cb * 0.5f, cb * 0.5f), TS_ICON_PANEL_LEFT_CLOSE, {.color = style::mix(t.faint, t.text, h), .alpha = label_a, .px = 15_dp, .dl = dl});
         ui::tooltip(chov, collapsed.setting(), i18n::builtin("ui.collapse_sidebar"));
         dl->PopClipRect();
@@ -102,7 +102,7 @@ void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw, float collapse
         bool act = current == tab && !searching;
         float h = animation::anim(ImGui::GetID("hov"), hov && !act ? 1.f : 0.f, 18.f);
         float a = animation::anim(ImGui::GetID("act"), act ? 1.f : 0.f, 16.f);
-        if (h > 0.f) dl->AddRectFilled(ImVec2(x0, ry), ImVec2(x0 + rw, ry + row_h), style::col(t.hover, h * 0.55f), 8_dp);
+        if (h > 0.f) dl->AddRectFilled(ImVec2(x0, ry), ImVec2(x0 + rw, ry + row_h), style::col(t.hover, h * 0.55f), 8_rd);
         if (act) active_y = ry;
         row_y[tab] = ry - wp.y;
         ImVec4 ic = style::mix(style::mix(t.muted, t.text, h), t.accent_text, a);
@@ -165,9 +165,9 @@ void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw, float collapse
         float y1 = ty != row_y.end() ? ty->second : active_y - wp.y;
         float y0 = fy != row_y.end() ? fy->second : y1;
         float iy = std::round(wp.y + y0 + (y1 - y0) * slide);
-        dl->AddRectFilled(ImVec2(x0, iy), ImVec2(x0 + rw, iy + row_h), style::col(t.raised), 8_dp);
-        dl->AddRect(ImVec2(x0, iy), ImVec2(x0 + rw, iy + row_h), style::col(t.border), 8_dp);
-        dl->AddRectFilled(ImVec2(wp.x, iy + 11_dp), ImVec2(wp.x + 3_dp, iy + row_h - 11_dp), style::col(t.accent), 2_dp, shell_ui::kSidebarRoundRight);
+        dl->AddRectFilled(ImVec2(x0, iy), ImVec2(x0 + rw, iy + row_h), style::col(t.raised), 8_rd);
+        dl->AddRect(ImVec2(x0, iy), ImVec2(x0 + rw, iy + row_h), style::col(t.border), 8_rd);
+        dl->AddRectFilled(ImVec2(wp.x, iy + 11_dp), ImVec2(wp.x + 3_dp, iy + row_h - 11_dp), style::col(t.accent), 2_rd, shell_ui::kSidebarRoundRight);
     }
     split.Merge(dl);
 
@@ -184,7 +184,7 @@ void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw, float collapse
     if (phov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ui::open_popover("##profile_menu");
     bool popen = ui::popover_open("##profile_menu");
     float ph = animation::anim(ImGui::GetID("prof_hov"), phov || popen ? 1.f : 0.f, 18.f);
-    if (ph > 0.f) dl->AddRectFilled(prof.min, prof.max, style::col(t.hover, ph * 0.6f), 8_dp);
+    if (ph > 0.f) dl->AddRectFilled(prof.min, prof.max, style::col(t.hover, ph * 0.6f), 8_rd);
     if (collapse > 0.5f) ui::tooltip(phov && !popen, &st, shell::user_name().c_str());
     {
         // fixed x while expanded; the collapsed rail centres it
@@ -212,7 +212,7 @@ void draw_sidebar(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float sw, float collapse
         float h = animation::anim(ImGui::GetID("gear_hov"), ghov ? 1.f : 0.f, 18.f);
         float lit = animation::anim(ImGui::GetID("gear_on"), on ? 1.f : 0.f, 16.f);
         float bga = std::max(h * 0.7f, lit);
-        if (bga > 0.f) dl->AddRectFilled(bp, bp + ImVec2(btn, btn), style::col(t.hover, bga * label_a), 8_dp);
+        if (bga > 0.f) dl->AddRectFilled(bp, bp + ImVec2(btn, btn), style::col(t.hover, bga * label_a), 8_rd);
         draw::icon_at(bp + ImVec2(btn * 0.5f, btn * 0.5f), TS_ICON_SETTINGS, {.color = style::mix(style::mix(t.muted, t.text, h), t.accent_text, lit), .alpha = label_a, .px = 16_dp, .dl = dl});
         ui::tooltip(ghov, &opt, i18n::builtin("ui.settings"));
     }

@@ -171,6 +171,8 @@ struct ShellState {
     Var<int> scale_pct;
     Var<bool> reduced_motion;
     Var<bool> high_contrast;
+    Var<int> density;               // style::Density (theme)
+    Var<int> roundness;             // corner roundness in percent, 0..200 (theme)
     Var<std::string> language;
     Var<std::string> last_config;   // name of the config loaded or saved last (per machine)
     Var<bool> load_last;            // load it on start

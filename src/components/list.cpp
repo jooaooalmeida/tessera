@@ -62,7 +62,7 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
     snprintf(n, sizeof n, "%d", (int)v.size());
     float nw = std::max(18_dp, draw::text_size(n, {.size = style::TextSize::Tiny}).x + 12_dp);
     Box badge = Box::at(ImVec2(p.x + w - nw, p.y + 1_dp), ImVec2(nw, 18_dp));
-    draw::fill(badge, t.raised, 9_dp, 1.f, dl);
+    draw::fill(badge, t.raised, 9_rd, 1.f, dl);
     draw::text_in(badge, n, {.color = t.muted, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = dl});
 
     list_sync(st, v);
@@ -75,8 +75,8 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
     st.shown = shown;
     float box_rows = std::max(1.f, shown);
     ImVec2 la(p.x, p.y + 24_dp), lb(p.x + w, la.y + box_rows * rstep + 6_dp);
-    dl->AddRectFilled(la, lb, style::col(t.raised), 8_dp);
-    dl->AddRect(la, lb, style::col(t.border), 8_dp);
+    dl->AddRectFilled(la, lb, style::col(t.raised), 8_rd);
+    dl->AddRect(la, lb, style::col(t.border), 8_rd);
     float empty = animation::anim(ImGui::GetID("empty"), v.empty() ? 1.f : 0.f, 18.f);
     if (empty > 0.01f)
         draw::text_in(Box(la, ImVec2(lb.x, la.y + rstep + 6_dp)), i18n::builtin("ui.list_empty"),
@@ -106,16 +106,16 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
                 float e = s * 2_dp * lift_t;
                 dl->AddRectFilled(ra - ImVec2(e, e - 3_dp * lift_t), rb + ImVec2(e, e + 3_dp * lift_t), style::col(t.shadow, 0.10f * lift_t * a), 6_dp + e);
             }
-            dl->AddRectFilled(ra, rb, style::col(style::mix(t.raised, style::dark() ? t.hover : t.surface, lift_t), a), 6_dp);
-            draw::stroke(Box(ra, rb), t.accent, 6_dp, 1.f, 0.6f * lift_t * a, dl);
-        } else if (h_t > 0.f) dl->AddRectFilled(ra, rb, style::col(t.hover, h_t * 0.5f * a), 6_dp);
+            dl->AddRectFilled(ra, rb, style::col(style::mix(t.raised, style::dark() ? t.hover : t.surface, lift_t), a), 6_rd);
+            draw::stroke(Box(ra, rb), t.accent, 6_rd, 1.f, 0.6f * lift_t * a, dl);
+        } else if (h_t > 0.f) dl->AddRectFilled(ra, rb, style::col(t.hover, h_t * 0.5f * a), 6_rd);
         Box row = Box(ra, rb).inset(8_dp, 0.f);
         draw::icon_in(row.take_left(14_dp, 8_dp), TS_ICON_GRIP_VERTICAL, {.color = style::mix(t.faint, lift_t > 0.5f ? t.accent_text : t.muted, std::max(h_t, lift_t)), .alpha = a, .px = 13_dp, .dl = dl});
         row.take_right(26_dp, 4_dp);
         draw::text_in(row, key.c_str(), {.color = t.text, .alpha = a, .size = style::TextSize::Control, .dl = dl});
         if (h_t > 0.01f && lift_t < 0.5f) {
             ImVec2 xa(x0 + rw - 26_dp, ra.y + (hh - 22_dp) * 0.5f);
-            if (x_t > 0.f) dl->AddRectFilled(xa, xa + ImVec2(22_dp, 22_dp), style::col(style::with_alpha(t.danger, 0.14f), x_t * a), 6_dp);
+            if (x_t > 0.f) dl->AddRectFilled(xa, xa + ImVec2(22_dp, 22_dp), style::col(style::with_alpha(t.danger, 0.14f), x_t * a), 6_rd);
             draw::icon_at(xa + ImVec2(11_dp, 11_dp), TS_ICON_X, {.color = style::mix(t.faint, t.danger, x_t), .alpha = h_t * a, .px = 13_dp, .dl = dl});
         }
         float sc = 1.f + 0.025f * lift_t;   // comes forward a little

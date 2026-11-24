@@ -41,14 +41,29 @@ float text_size(TextSize s) {
 }
 float rounding(Shape s) {
     switch (s) {
-    case Shape::Small: return 6_dp;
-    case Shape::Control: return 8_dp;
-    case Shape::Card: return 10_dp;
-    case Shape::Window: return 12_dp;
+    case Shape::Small: return 6_rd;
+    case Shape::Control: return 8_rd;
+    case Shape::Card: return 10_rd;
+    case Shape::Window: return 12_rd;
     }
-    return 8_dp;
+    return 8_rd;
 }
-Metrics metrics() { return Metrics{30_dp, 32_dp, 44_dp, 34_dp, 6_dp, 14_dp}; }
+float radius(float v) { return v * detail::g_round; }
+Density density() { Context& c = ctx(); return c.density.valid() ? (Density)std::clamp(raw(c.density), 0, 2) : Density::Normal; }
+float roundness() { Context& c = ctx(); return c.roundness.valid() ? std::clamp(raw(c.roundness), 0, 200) / 100.f : 1.f; }
+Metrics metrics() {
+    // heights follow the density (whole pixels, so rows never straddle one); gaps and padding a little
+    auto h = [](float v) { return std::round(v * g_dp * g_dense); };
+    float sp = 0.5f + 0.5f * g_dense;
+    return Metrics{h(30), h(32), h(44), h(34), std::round(6_dp * sp), std::round(14_dp * sp)};
+}
+float contrast(ImVec4 fg, ImVec4 bg) {
+    auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+    auto lum = [&](ImVec4 c) { return 0.2126f * lin(c.x) + 0.7152f * lin(c.y) + 0.0722f * lin(c.z); };
+    ImVec4 f = ImVec4(fg.x * fg.w + bg.x * (1.f - fg.w), fg.y * fg.w + bg.y * (1.f - fg.w), fg.z * fg.w + bg.z * (1.f - fg.w), 1.f);
+    float a = lum(f), b = lum(bg);
+    return (std::max(a, b) + 0.05f) / (std::min(a, b) + 0.05f);
+}
 } // namespace style
 
 // ---------------------------------------------------------------------------------------------
@@ -108,12 +123,12 @@ void icon_at(ImVec2 center, const char* icon, const IconOpts& o) {
 }
 void icon_in(const Box& b, const char* icon, const IconOpts& o) { icon_at(b.center(), icon, o); }
 
-void card(const Box& b, float alpha, float rounding, ImDrawList* dl) { draw_card(dl_or(dl), b.min, b.max, alpha, rounding < 0.f ? 10_dp : rounding); }
+void card(const Box& b, float alpha, float rounding, ImDrawList* dl) { draw_card(dl_or(dl), b.min, b.max, alpha, rounding < 0.f ? 10_rd : rounding); }
 void shadow(const Box& b, float rounding, float alpha, float spread, ImDrawList* dl) { draw_shadow(dl_or(dl), b.min, b.max, rounding, alpha, spread); }
 void polyline(const ImVec2* points, int n, ImVec4 color, float thickness, ImDrawList* dl) { ts::polyline(dl_or(dl), points, n, col(color), thickness); }
 void stroke(const Box& b, ImVec4 color, float rounding, float thickness, float alpha, ImDrawList* dl) { stroke_rect(dl_or(dl), b.min, b.max, col(color, alpha), rounding, thickness); }
 void scale_vertices(int vtx0, ImVec2 center, float scale, ImDrawList* dl) { scale_verts(dl_or(dl), vtx0, center, scale, false); }
-void fill(const Box& b, ImVec4 color, float rounding, float alpha, ImDrawList* dl) { fill_rect(dl_or(dl), b.min, b.max, col(color, alpha), rounding < 0.f ? 8_dp : rounding, alpha); }
+void fill(const Box& b, ImVec4 color, float rounding, float alpha, ImDrawList* dl) { fill_rect(dl_or(dl), b.min, b.max, col(color, alpha), rounding < 0.f ? 8_rd : rounding, alpha); }
 void field(const Box& b, float hover, float active, float rounding, ImDrawList* dl) { field_frame(dl_or(dl), b.min, b.max, hover, active, rounding); }
 float badge(ImVec2 lc, const char* text, float alpha, ImDrawList* dl) { return draw_badge(dl_or(dl), lc, text, alpha); }
 void gradient_rect(const Box& b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0, ImVec4 c1, ImDrawList* dl) {

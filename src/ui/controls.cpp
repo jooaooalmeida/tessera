@@ -8,9 +8,9 @@
 
 namespace ts {
 
-#define K_ROW (30_dp)      // toggles, checkboxes
-#define K_FIELD (32_dp)    // combos, colours, keybinds, inputs
-#define K_SLIDER (44_dp)
+#define K_ROW (style::metrics().row)        // toggles, checkboxes
+#define K_FIELD (style::metrics().field)    // combos, colours, keybinds, inputs
+#define K_SLIDER (style::metrics().slider)
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
@@ -105,7 +105,7 @@ void fill_rect(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 fill, float rounding, f
 }
 
 void field_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover, float active, float rounding) {
-    if (rounding < 0.f) rounding = 8_dp;
+    if (rounding < 0.f) rounding = 8_rd;
     dl->AddRectFilled(a, b, col(mix(T().raised, T().hover, hover * 0.6f)), rounding);
     ImVec4 edge = T().edge.w > T().border.w ? T().edge : T().border;   // High contrast: the stronger edge
     dl->AddRect(a, b, col(mix(edge, T().accent, active * 0.85f)), rounding);
@@ -215,10 +215,10 @@ bool popup_window(ImGuiID gid, PopupState& st, ImVec2 pos, ImVec2 size, float pa
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRectFullScreen();   // the shadow lives outside the window
-    draw_shadow(dl, wp, wp + ws, 10_dp, 0.9f, 0.45f);
+    draw_shadow(dl, wp, wp + ws, 10_rd, 0.9f, 0.45f);
     dl->PopClipRect();
-    dl->AddRectFilled(wp, wp + ws, panel_col(mix(T().surface, T().raised, raw(c.dark) ? 0.5f : 0.f)), 10_dp);
-    dl->AddRect(wp, wp + ws, panel_col(T().border), 10_dp);
+    dl->AddRectFilled(wp, wp + ws, panel_col(mix(T().surface, T().raised, raw(c.dark) ? 0.5f : 0.f)), 10_rd);
+    dl->AddRect(wp, wp + ws, panel_col(T().border), 10_rd);
     return true;
 }
 
@@ -323,8 +323,8 @@ bool small_button(const char* id, const char* icon, const char* label, ImVec2 si
     ImVec4 line = mix(edge, with_alpha(t.accent, 0.f), pm);
     fill = mix(fill, with_alpha(t.danger, 0.14f + 0.10f * h), dg);
     line = mix(line, with_alpha(t.danger, 0.45f), dg);
-    dl->AddRectFilled(a + inset, b - inset, col(fill), 8_dp);
-    if (line.w > 0.004f) stroke_rect(dl, a + inset, b - inset, col(line), 8_dp, 1.f);
+    dl->AddRectFilled(a + inset, b - inset, col(fill), 8_rd);
+    if (line.w > 0.004f) stroke_rect(dl, a + inset, b - inset, col(line), 8_rd, 1.f);
     ImVec4 fg = mix(mix(mix(t.muted, t.text, 0.55f + 0.45f * h), t.on_accent, pm), t.danger, dg);
     // icon + label centred as one group; a change of text slides the new one in
     LabelSwap& sw = label_swap(item, label, icon);
@@ -361,7 +361,7 @@ bool menu_item_ex(const char* id, const char* icon, const char* label, const cha
     float hv = anim(ImHashStr("h", 0, ImGui::GetItemID()), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
     if (!enabled) ImGui::EndDisabled();
     win->DC.CursorMaxPos.x = max_x;
-    if (hv > 0.f) dl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(danger ? with_alpha(T().danger, 0.12f) : T().hover, danger ? hv : hv * 0.7f), 6_dp);
+    if (hv > 0.f) dl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(danger ? with_alpha(T().danger, 0.12f) : T().hover, danger ? hv : hv * 0.7f), 6_rd);
     ImVec4 fg = !enabled ? T().faint : danger ? T().danger : mix(mix(T().muted, T().text, 0.7f), T().text, hv);
     if (checked && !danger && enabled) fg = T().accent_text;
     Box rb(ra + ImVec2(lead, 0.f), ra + ImVec2(rw - 10_dp, rh));
@@ -515,7 +515,7 @@ float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact,
     float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 18.f);
     float cap = anim(ImGui::GetID("c"), capturing ? 1.f : 0.f, 16.f);
     float pulse = capturing ? 0.55f + 0.45f * std::sin((float)c.time * 7.f) : 1.f;
-    field_frame(dl, pa, pa + ImVec2(w, h), hv, cap, 6_dp);
+    field_frame(dl, pa, pa + ImVec2(w, h), hv, cap, 6_rd);
     ImVec4 tc = kb.key == ImGuiKey_None && !capturing ? T().faint : (capturing ? T().accent_text : mix(T().muted, T().text, 0.7f + 0.3f * hv));
     Box content = Box::at(ImVec2(std::round(pa.x + (w - tw - mw) * 0.5f), pa.y), ImVec2(tw + mw, h));
     text_in(dl, c.body, fs, content.take_left(tw), col(tc, pulse), buf);
@@ -532,7 +532,7 @@ float key_chip_ex(Keybind& kb, const void* id, ImVec2 rt, float h, bool compact,
             const float rw = 140_dp, rh = 28_dp;
             if (ImGui::InvisibleButton("##m", ImVec2(rw, rh))) { kb.mode = (BindMode)i; *changed = true; popup_close_current(); }
             float rhv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 20.f);
-            if (rhv > 0.f) pdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().hover, rhv * 0.7f), 6_dp);
+            if (rhv > 0.f) pdl->AddRectFilled(ra, ra + ImVec2(rw, rh), col(T().hover, rhv * 0.7f), 6_rd);
             bool sel = (int)kb.mode == i;
             text_in(pdl, c.body, c.fs - 0.5_dp, Box::at(ra + ImVec2(10_dp, 0.f), ImVec2(100_dp, rh)), col(sel ? T().accent_text : T().text), names[i]);
             if (sel) draw_check(pdl, ra + ImVec2(rw - 24_dp, 6_dp), 16_dp, 1.f, col(T().accent_text), 1.75f);
@@ -579,8 +579,8 @@ static bool mini_slider(const char* id, const char* label, float* v, float mn, f
     float hv = anim(ImGui::GetID(id), (hov || act) ? 1.f : 0.f, 18.f);
     text_in(dl, c.body, c.fs - 1_dp, Box::at(p, ImVec2(lw, h)), col(T().muted), label);
     float cy = std::round(p.y + h * 0.5f), f = saturate((*v - mn) / (mx - mn));
-    fill_rect(dl, ImVec2(tx0, cy - 2_dp), ImVec2(tx1, cy + 2_dp), col(raw(c.dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), 2_dp);
-    dl->AddRectFilled(ImVec2(tx0, cy - 2_dp), ImVec2(tx0 + (tx1 - tx0) * f, cy + 2_dp), col(T().accent), 2_dp);
+    fill_rect(dl, ImVec2(tx0, cy - 2_dp), ImVec2(tx1, cy + 2_dp), col(raw(c.dark) ? T().hover : ImVec4(0.88f, 0.89f, 0.92f, 1.f)), 2_rd);
+    dl->AddRectFilled(ImVec2(tx0, cy - 2_dp), ImVec2(tx0 + (tx1 - tx0) * f, cy + 2_dp), col(T().accent), 2_rd);
     ImVec2 kc(tx0 + (tx1 - tx0) * f, cy);
     dl->AddCircleFilled(kc, 6_dp + hv, col(T().accent));
     dl->AddCircleFilled(kc, 3.5_dp + hv, col(ImVec4(1, 1, 1, 1)));
@@ -634,13 +634,13 @@ static int picker(ColorEdit& e, detail::ColorState& cs) {
             float hv = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
             ImGui::PopID();
             bool sel = cs.stop == i;
-            field_frame(dl, a, a + ImVec2(bw, bh), hv, sel ? 1.f : 0.f, 6_dp);
+            field_frame(dl, a, a + ImVec2(bw, bh), hv, sel ? 1.f : 0.f, 6_rd);
             ImVec4 sc = i == 0 ? base : fx.c2;
             Box row = Box::at(a, ImVec2(bw, bh)).inset(6_dp, 0.f);
             Box sw = row.take_left(16_dp, 8_dp).left(16_dp, 16_dp);
-            if (sc.w < 0.999f) checker(dl, sw.min, sw.max, 4_dp, 4_dp);
-            dl->AddRectFilled(sw.min, sw.max, col(sc), 4_dp);
-            dl->AddRect(sw.min, sw.max, col(T().border), 4_dp);
+            if (sc.w < 0.999f) checker(dl, sw.min, sw.max, 4_rd, 4_dp);
+            dl->AddRectFilled(sw.min, sw.max, col(sc), 4_rd);
+            dl->AddRect(sw.min, sw.max, col(T().border), 4_rd);
             text_in(dl, c.body, c.fs - 1_dp, row, col(sel ? T().text : T().muted), i == 0 ? ui_text("ui.fx_from") : ui_text("ui.fx_to"));
         }
         ImGui::SetCursorScreenPos(sp);
@@ -662,9 +662,9 @@ static int picker(ColorEdit& e, detail::ColorState& cs) {
     ImVec4 hue = hsv_to_rgb(hsv[0], 1.f, 1.f, 1.f);
     // white -> hue across, then transparent -> black down: two linear gradients on a real rounded rect
     ImVec2 q = p + ImVec2(w, sq_h);
-    gradient_rect(dl, p, q, 8_dp, p, ImVec2(q.x, p.y), ImVec4(1, 1, 1, 1), hue);
-    gradient_rect(dl, p, q, 8_dp, p, ImVec2(p.x, q.y), ImVec4(0, 0, 0, 0), ImVec4(0, 0, 0, 1));
-    dl->AddRect(p, q, col(ImVec4(1, 1, 1, 0.06f)), 8_dp);
+    gradient_rect(dl, p, q, 8_rd, p, ImVec2(q.x, p.y), ImVec4(1, 1, 1, 1), hue);
+    gradient_rect(dl, p, q, 8_rd, p, ImVec2(p.x, q.y), ImVec4(0, 0, 0, 0), ImVec4(0, 0, 0, 1));
+    dl->AddRect(p, q, col(ImVec4(1, 1, 1, 0.06f)), 8_rd);
     ImVec2 cur(p.x + hsv[1] * w, p.y + (1.f - hsv[2]) * sq_h);
     dl->AddCircleFilled(cur, 7_dp, col(hsv_to_rgb(hsv[0], hsv[1], hsv[2], 1.f)));
     dl->AddCircle(cur, 7_dp, col(ImVec4(1, 1, 1, 1)), 0, 2_dp);
@@ -702,16 +702,16 @@ static int picker(ColorEdit& e, detail::ColorState& cs) {
     ImGui::Dummy(ImVec2(1, 8_dp));
     ImVec2 rp = ImGui::GetCursorScreenPos();
     const float fh = 28_dp;
-    if (v.w < 0.999f) checker(dl, rp, rp + ImVec2(30_dp, fh), 6_dp, 6_dp);
-    dl->AddRectFilled(rp, rp + ImVec2(30_dp, fh), col(v), 6_dp);
-    dl->AddRect(rp, rp + ImVec2(30_dp, fh), col(T().border), 6_dp);
+    if (v.w < 0.999f) checker(dl, rp, rp + ImVec2(30_dp, fh), 6_rd, 6_dp);
+    dl->AddRectFilled(rp, rp + ImVec2(30_dp, fh), col(v), 6_rd);
+    dl->AddRect(rp, rp + ImVec2(30_dp, fh), col(T().border), 6_rd);
     char hexbuf[16];
     ImU32 u = ImGui::ColorConvertFloat4ToU32(v);
     if (alpha) snprintf(hexbuf, sizeof hexbuf, "#%02X%02X%02X%02X", u & 0xFF, (u >> 8) & 0xFF, (u >> 16) & 0xFF, u >> 24);
     else snprintf(hexbuf, sizeof hexbuf, "#%02X%02X%02X", u & 0xFF, (u >> 8) & 0xFF, (u >> 16) & 0xFF);
     ImVec2 fa = rp + ImVec2(38_dp, 0);
     bool fact = ImGui::GetActiveID() == ImGui::GetID("##hex");
-    field_frame(dl, fa, fa + ImVec2(w - 38_dp, fh), 0.f, fact ? 1.f : 0.f, 6_dp);
+    field_frame(dl, fa, fa + ImVec2(w - 38_dp, fh), 0.f, fact ? 1.f : 0.f, 6_rd);
     ImGui::SetCursorScreenPos(ImVec2(fa.x + 2_dp, text_top_for(c.body, c.fs, fa.y + fh * 0.5f) - 7_dp));
     ImGui::SetNextItemWidth(w - 42_dp);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8_dp, 7_dp));
@@ -831,8 +831,8 @@ bool toggle_core(const RowSpec& rs, bool* vp, float w, bool checkbox, float rese
     if (checkbox) {
         const float bs = 18_dp;
         ImVec2 ba(p.x, std::round(p.y + (K_ROW - bs) * 0.5f)), bb = ba + ImVec2(bs, bs);
-        dl->AddRectFilled(ba, bb, col(mix(mix(T().raised, T().hover, hv * 0.6f), T().accent, on)), 5_dp);
-        dl->AddRect(ba, bb, col(mix(mix(T().border, T().faint, hv * 0.6f), T().accent, on)), 5_dp);
+        dl->AddRectFilled(ba, bb, col(mix(mix(T().raised, T().hover, hv * 0.6f), T().accent, on)), 5_rd);
+        dl->AddRect(ba, bb, col(mix(mix(T().border, T().faint, hv * 0.6f), T().accent, on)), 5_rd);
         draw_check(dl, ba, bs, on, col(T().on_accent), 2.f);   // the tick draws itself in
         if (has_label(r) || has_tip(r) || r.item) row_label(dl, r, ImVec2(p.x + bs + 10_dp, p.y), K_ROW, hv, ax - p.x - bs - 10_dp);
     } else {
@@ -921,12 +921,12 @@ bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<st
             ImDrawList* rdl = ImGui::GetWindowDrawList();
             float rh = anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
             float rs = anim(ImGui::GetID("s"), is_sel ? 1.f : 0.f, 18.f);
-            if (rh > 0.f) rdl->AddRectFilled(ra, ra + ImVec2(rw, row_h), col(T().hover, rh * 0.7f), 6_dp);
+            if (rh > 0.f) rdl->AddRectFilled(ra, ra + ImVec2(rw, row_h), col(T().hover, rh * 0.7f), 6_rd);
             float tx = ra.x + 10_dp;
             if (multi) {
                 ImVec2 ba(ra.x + 9_dp, ra.y + 7_dp), bb = ba + ImVec2(14_dp, 14_dp);
-                rdl->AddRectFilled(ba, bb, col(mix(T().raised, T().accent, rs)), 4_dp);
-                rdl->AddRect(ba, bb, col(mix(T().border, T().accent, rs)), 4_dp);
+                rdl->AddRectFilled(ba, bb, col(mix(T().raised, T().accent, rs)), 4_rd);
+                rdl->AddRect(ba, bb, col(mix(T().border, T().accent, rs)), 4_rd);
                 draw_check(rdl, ba, 14_dp, rs, col(T().on_accent), 1.75f);
                 tx += 22_dp;
             }

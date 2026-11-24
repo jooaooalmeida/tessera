@@ -166,6 +166,30 @@ void expansion_test(const ts::shell::Options& base) {
     }
     CHECK(stateful.value() == 0);
 
+    // ---- theme shape and tokens ------------------------------------------------------------------
+    CHECK(near(ts::style::contrast(ImVec4(1, 1, 1, 1), ImVec4(0, 0, 0, 1)), 21.f));
+    CHECK(near(ts::style::contrast(ImVec4(0.5f, 0.5f, 0.5f, 1), ImVec4(0.5f, 0.5f, 0.5f, 1)), 1.f));
+    {
+        const float row = ts::style::metrics().row, r = ts::style::rounding();
+        ts::theme::set_density(ts::style::Density::Compact);
+        ts::theme::set_roundness(0.f);
+        frame(2);
+        CHECK(ts::style::density() == ts::style::Density::Compact);
+        CHECK(ts::style::metrics().row < row);
+        CHECK(ts::style::rounding() == 0.f && ts::style::radius(8.f) == 0.f);
+        std::string theme = ts::theme::export_text();   // the shape travels with the theme
+        ts::theme::reset();
+        frame(2);
+        CHECK(ts::style::metrics().row == row && ts::style::rounding() == r);
+        CHECK(ts::theme::import_text(theme));
+        frame(2);
+        CHECK(ts::style::density() == ts::style::Density::Compact && ts::style::roundness() == 0.f);
+        ts::theme::reset();
+        frame(2);
+        const ts::style::Colors& t = ts::style::colors();
+        CHECK(t.selection.w > 0.f && t.focus.w > 0.f && t.scrim.w > 0.f);
+    }
+
     ts::shell::shutdown();
     ts::shell::init(base);
 }

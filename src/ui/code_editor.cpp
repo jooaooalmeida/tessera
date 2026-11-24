@@ -262,7 +262,7 @@ bool code_editor(const char* id, std::string* text, const CodeEditorOpts& o) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiID frame_id = ImGui::GetID("##frame");
     float active_t = anim(frame_id, ImGui::GetStateStorage()->GetBool(frame_id) ? 1.f : 0.f, 18.f);
-    field_frame(dl, pos, pos + ImVec2(w, h), 0.f, active_t, 8_dp);
+    field_frame(dl, pos, pos + ImVec2(w, h), 0.f, active_t, 8_rd);
 
     ImFont* mono = font::mono();
     float fs = c.fs;

@@ -158,7 +158,7 @@ float configs_page_ui(float w) {
 
         // icon tile
         Box tile = Box::at(ImVec2(rb.min.x + 10_dp, rb.center().y - 17_dp), ImVec2(34_dp, 34_dp));
-        draw::fill(tile, is_loaded ? style::with_alpha(t.accent, 0.16f) : t.raised, 9_dp, 1.f, dl);
+        draw::fill(tile, is_loaded ? style::with_alpha(t.accent, 0.16f) : t.raised, 9_rd, 1.f, dl);
         draw::icon_in(tile, is_loaded ? TS_ICON_FILE_CHECK : TS_ICON_FILE, {.color = is_loaded ? t.accent_text : t.muted, .px = 16_dp, .dl = dl});
 
         // actions on the right: the main one, then the menu

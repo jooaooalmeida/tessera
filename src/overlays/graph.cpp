@@ -31,7 +31,7 @@ ImVec2 Graph::draw(Ctx& c) {
     ImVec2 p = c.pos;
     ImVec2 sz(style::dp(size.x), style::dp(size.y));
     ImVec2 b = p + sz;
-    draw::card(Box(p, b), 1.f, 10_dp, dl);
+    draw::card(Box(p, b), 1.f, 10_rd, dl);
     int n = (int)samples_.size();
     float cur = count_ ? samples_[(size_t)((head_ - 1 + n) % n)] : 0.f;
 

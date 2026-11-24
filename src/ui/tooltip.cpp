@@ -48,7 +48,7 @@ void tips_frame() {
     if (p.y + size.y > disp.y - 8_dp) p.y = m.y - 10_dp - size.y;
     p = ImVec2(std::floor(p.x), std::floor(p.y));
     push_panel_fade(a);
-    draw_card(dl, p, p + size, 1.f, 8_dp);
+    draw_card(dl, p, p + size, 1.f, 8_rd);
     add_text(dl, c.body, fs, p + ImVec2(10_dp, 7_dp), col(t.text), c.tip_text.c_str(), nullptr, wrap);
     pop_fade();
 }

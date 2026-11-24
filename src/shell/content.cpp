@@ -125,7 +125,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
                     ui::open_context_menu("##gmenu");
                 float vis = animation::anim(ImGui::GetID("gmv"), (card_hov || menu_open) ? 1.f : 0.f, 16.f);
                 float mh = animation::anim(ImGui::GetID("gmh"), (mhov || menu_open) ? 1.f : 0.f, 18.f);
-                if (mh > 0.01f) dl->AddRectFilled(mb.min, mb.max, style::col(t.hover, mh * 0.8f * vis), 6_dp);
+                if (mh > 0.01f) dl->AddRectFilled(mb.min, mb.max, style::col(t.hover, mh * 0.8f * vis), 6_rd);
                 if (vis > 0.01f) draw::icon_in(mb, TS_ICON_ELLIPSIS, {.color = style::mix(t.faint, t.text, mh), .alpha = vis, .px = 15_dp, .dl = dl});
                 group_menu(*g);
             }
@@ -165,14 +165,14 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
         bool selected = search[0] && st.search_sel >= 0 && st.search_sel < (int)st.search_items.size() && st.search_items[(size_t)st.search_sel] == it;
         float sel = animation::anim(it.id() ^ 0x5E1u, selected ? 1.f : 0.f, 20.f);
         if (sel > 0.01f) {
-            dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), style::col(t.accent, 0.07f * sel), 8_dp);
-            draw::stroke(Box(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp)), t.accent, 8_dp, 1.5_dp, 0.7f * sel, dl);
+            dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), style::col(t.accent, 0.07f * sel), 8_rd);
+            draw::stroke(Box(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp)), t.accent, 8_rd, 1.5_dp, 0.7f * sel, dl);
         }
         if (it == st.flash && st.flash_t > 0.f) {
             if (st.flash_scroll) { ImGui::SetScrollHereY(0.35f); st.flash_scroll = false; }
             float k = std::clamp(st.flash_t / 1.6f, 0.f, 1.f);
             float pulse = 0.5f + 0.5f * std::cos((1.f - k) * 3.14159265358979323846f * 4.f);
-            dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), style::col(t.accent, 0.16f * k * pulse + 0.04f * k), 8_dp);
+            dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), style::col(t.accent, 0.16f * k * pulse + 0.04f * k), 8_rd);
         }
         it.draw(inner);
         y += h + 6_dp;
@@ -182,8 +182,8 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
     y += pad - 6_dp;
     float h = std::round(y - pos.y);
     split.SetCurrentChannel(dl, 0);
-    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), style::col(t.surface), 10_dp);
-    dl->AddRect(pos, ImVec2(pos.x + w, pos.y + h), style::col(t.border), 10_dp);
+    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), style::col(t.surface), 10_rd);
+    dl->AddRect(pos, ImVec2(pos.x + w, pos.y + h), style::col(t.border), 10_rd);
     split.Merge(dl);
     return h;
 }

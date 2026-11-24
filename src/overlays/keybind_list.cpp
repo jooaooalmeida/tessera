@@ -35,7 +35,7 @@ ImVec2 KeybindList::draw(Ctx& c) {
     float rows_h = row * animation::ease_out(rows_.empty_t);
     for (auto& r : rows_.rows) rows_h += row * animation::ease_out(r.t);
     float h = std::round(head + rows_h + 8_dp);
-    draw::card(Box(p, p + ImVec2(w, h)), 1.f, 10_dp, dl);
+    draw::card(Box(p, p + ImVec2(w, h)), 1.f, 10_rd, dl);
     list_header(dl, p, w, head, TS_ICON_KEYBOARD, i18n::builtin("ui.keybinds"), (int)binds.size());
 
     dl->PushClipRect(p + ImVec2(0, head), p + ImVec2(w, h - 2_dp), true);
@@ -59,7 +59,7 @@ ImVec2 KeybindList::draw(Ctx& c) {
         Box line(ImVec2(p.x + 30_dp + slide, ry), ImVec2(p.x + w - 14_dp + slide, ry + row));
         float kw = std::round(draw::text_size(b.key.c_str(), {.size = style::TextSize::Tiny}).x + 12_dp);
         Box chip = line.take_right(kw, 8_dp).right(kw, 18_dp);
-        dl->AddRectFilled(chip.min, chip.max, style::col(style::mix(t.raised, t.accent, on * 0.18f), ra), 5_dp);
+        dl->AddRectFilled(chip.min, chip.max, style::col(style::mix(t.raised, t.accent, on * 0.18f), ra), 5_rd);
         draw::text_in(chip, b.key.c_str(), {.color = style::mix(t.muted, t.accent_text, on), .alpha = ra, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = dl});
         draw::text_in(line, b.label.c_str(), {.color = style::mix(t.muted, t.text, on), .alpha = ra, .size = style::TextSize::Small, .dl = dl});
         y += row * et;

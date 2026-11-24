@@ -97,6 +97,11 @@ void build_settings_tab() {
     c.accent.setting()->theme = true;
     if (c.accent.setting()->fx) c.accent.setting()->fx->theme = true;
     acc.custom(accent_presets_ui);
+    Group& shape = th.group("Shape", 0);
+    c.density = shape.segmented("density", "Density", {"Compact", "Normal", "Comfortable"}, 1).local().tooltip("How tightly rows are packed.");
+    c.density.setting()->theme = true;
+    c.roundness = shape.slider("roundness", "Corner rounding", 0, 200, 100, "%d%%").local().tooltip("0% gives square corners.");
+    c.roundness.setting()->theme = true;
     Group& files = th.group("Theme files", 0, false);
     files.custom(theme_files_ui);
     Group& colors = th.group("Colours", 1);
@@ -106,6 +111,7 @@ void build_settings_tab() {
     for (bool dark : {true, false})
         for (auto& r : rows) palette_row(colors, dark, r.idx, r.id, r.label);
     colors.text("Edits apply to the current mode. Switch between dark and light to edit the other palette.");
+    detail::add_row(&colors, {}, {}, Kind::Bool, nullptr, contrast_check_row());
 
     // --- Interface ---
     Subtab& uis = t.subtab("Interface");

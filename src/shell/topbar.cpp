@@ -21,7 +21,7 @@ static bool topbar_button(const char* id, ImVec2 p, float s, const char* icon, c
     float pr = animation::anim(ImGui::GetID("p"), ImGui::IsItemActive() && enabled ? 1.f : 0.f, 30.f);
     float en = animation::anim(ImGui::GetID("en"), enabled ? 1.f : 0.f, 16.f);
     ImVec2 in(pr, pr);
-    draw::fill(Box(p + in, p + ImVec2(s, s) - in), style::mix(t.raised, t.hover, hv), 9_dp, 1.f, dl);
+    draw::fill(Box(p + in, p + ImVec2(s, s) - in), style::mix(t.raised, t.hover, hv), 9_rd, 1.f, dl);
     draw::icon_at(p + ImVec2(s * 0.5f, s * 0.5f), icon, {.color = style::mix(t.muted, t.text, hv), .alpha = 0.35f + 0.65f * en, .px = 16_dp, .dl = dl});
     ui::tooltip(ImGui::IsItemHovered(), id, hint);
     return clicked;
@@ -113,7 +113,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         for (auto* s : subs) widths.push_back(std::round(draw::text_size(s->label().c_str(), control).x + tab_pad));
         float subs_w = subs_width(tab_pad);
         ImVec2 sa(std::round(x), std::round(a.y + (h - sh) * 0.5f));
-        draw::fill(Box(sa, sa + ImVec2(subs_w, sh)), t.raised, 9_dp, 1.f, dl);
+        draw::fill(Box(sa, sa + ImVec2(subs_w, sh)), t.raised, 9_rd, 1.f, dl);
         float sx = sa.x + pad;
         ImDrawListSplitter split;
         split.Split(dl, 2);
@@ -152,8 +152,8 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         float ind_w = widths[from] + (widths[to] - widths[from]) * slide;
         ImVec2 pa(sa.x + ind_x, sa.y + pad), pb(pa.x + ind_w, sa.y + sh - pad);
         bool dark = style::dark();
-        if (!dark) dl->AddRectFilled(pa + ImVec2(0, 1_dp), pb + ImVec2(0, 1.5_dp), style::col(t.shadow, 0.6f), 7_dp);
-        draw::fill(Box(pa, pb), dark ? t.hover : t.surface, 7_dp, 1.f, dl);
+        if (!dark) dl->AddRectFilled(pa + ImVec2(0, 1_dp), pb + ImVec2(0, 1.5_dp), style::col(t.shadow, 0.6f), 7_rd);
+        draw::fill(Box(pa, pb), dark ? t.hover : t.surface, 7_rd, 1.f, dl);
         split.Merge(dl);
         subs_end = sa.x + subs_w;
     } else if (show_subs) {
@@ -166,7 +166,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) shell_ui::request_scope_menu(tab, subs[(size_t)tab->current()]);
         bool open = ui::popover_open("##subs");
         float hv = animation::anim(ImGui::GetID("sdh"), hov ? 1.f : 0.f, 18.f);
-        draw::field(Box(da, da + ImVec2(dw, sh)), hv, open ? 1.f : 0.f, 9_dp, dl);
+        draw::field(Box(da, da + ImVec2(dw, sh)), hv, open ? 1.f : 0.f, 9_rd, dl);
         int cur = tab->current();
         draw::text_in(Box(da + ImVec2(12_dp, 0), da + ImVec2(dw - 26_dp, sh)), subs[(size_t)cur]->label().c_str(), {.color = t.text, .size = style::TextSize::Control, .dl = dl});
         draw::icon_at(ImVec2(da.x + dw - 15_dp, da.y + sh * 0.5f), open ? TS_ICON_CHEVRON_UP : TS_ICON_CHEVRON_DOWN, {.color = style::mix(t.muted, t.text, hv), .px = 13_dp, .dl = dl});
@@ -180,7 +180,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
                 ImDrawList* pdl = ImGui::GetWindowDrawList();
                 float rhv = animation::anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
                 bool sel = (int)i == cur;
-                if (rhv > 0.f) pdl->AddRectFilled(ra, ra + ImVec2(rw, rh), style::col(t.hover, rhv * 0.7f), 6_dp);
+                if (rhv > 0.f) pdl->AddRectFilled(ra, ra + ImVec2(rw, rh), style::col(t.hover, rhv * 0.7f), 6_rd);
                 draw::text_in(Box(ra + ImVec2(10_dp, 0), ra + ImVec2(rw - 28_dp, rh)), subs[i]->label().c_str(), {.color = sel ? t.accent_text : t.text, .size = style::TextSize::Control, .dl = pdl});
                 if (sel) draw::check_mark(ImVec2(ra.x + rw - 24_dp, ra.y + 6_dp), 16_dp, 1.f, t.accent_text, 1.75f, pdl);
                 ImGui::PopID();
@@ -206,8 +206,8 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         ImVec2 sa(limit - sw, tb.y);
         bool focused = st.search_active;   // as of last frame: the frame is drawn before the field
         float fa = animation::anim(ImGui::GetID("search_focus"), focused ? 1.f : 0.f, 16.f);
-        dl->AddRectFilled(sa, sa + ImVec2(sw, bs), style::col(t.raised), 9_dp);
-        dl->AddRect(sa, sa + ImVec2(sw, bs), style::col(style::mix(t.border, t.accent, fa * 0.8f)), 9_dp);
+        dl->AddRectFilled(sa, sa + ImVec2(sw, bs), style::col(t.raised), 9_rd);
+        dl->AddRect(sa, sa + ImVec2(sw, bs), style::col(style::mix(t.border, t.accent, fa * 0.8f)), 9_rd);
         draw::icon_at(ImVec2(sa.x + 17_dp, sa.y + bs * 0.5f), TS_ICON_SEARCH, {.color = style::mix(t.faint, t.accent_text, fa), .px = 15_dp, .dl = dl});
         ImGui::SetCursorScreenPos(ImVec2(sa.x + 28_dp, draw::text_top(sa.y + bs * 0.5f) - 7_dp));   // cap-centred
         ImGui::SetNextItemWidth(std::max(10.f, sw - (search[0] ? 58_dp : 36_dp)));
@@ -240,7 +240,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
             float kw = icon_w + draw::text_size(k, key_opts).x;
             ImVec2 ka(sa.x + sw - kw - 18_dp, sa.y + 8_dp), kb(sa.x + sw - 7_dp, sa.y + bs - 8_dp);
             if (ka.x > sa.x + 36_dp + draw::text_size(i18n::builtin("ui.search_placeholder"), body).x + 8_dp) {
-                dl->AddRectFilled(ka, kb, style::col(t.hover), 5_dp);
+                dl->AddRectFilled(ka, kb, style::col(t.hover), 5_rd);
                 Box kbox = Box(ka, kb);
                 Box inner = Box::at(ImVec2(std::round(kbox.center().x - kw * 0.5f), ka.y), ImVec2(kw, kb.y - ka.y));
                 if (topbar_mac()) draw::icon_in(inner.take_left(11_dp, 2_dp), TS_ICON_COMMAND, {.color = t.muted, .px = 11_dp, .dl = dl});
@@ -252,7 +252,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
             ImGui::SetCursorScreenPos(xb);
             if (ImGui::InvisibleButton("##clear", ImVec2(24_dp, 24_dp))) { search[0] = 0; shell::set_search(""); }
             bool xh = ImGui::IsItemHovered();
-            if (xh) dl->AddRectFilled(xb, xb + ImVec2(24_dp, 24_dp), style::col(t.hover), 6_dp);
+            if (xh) dl->AddRectFilled(xb, xb + ImVec2(24_dp, 24_dp), style::col(t.hover), 6_rd);
             draw::icon_at(xb + ImVec2(12_dp, 12_dp), TS_ICON_X, {.color = xh ? t.text : t.faint, .px = 14_dp, .dl = dl});
         }
     }

@@ -122,14 +122,14 @@ bool CurveEditor::draw(Ctx& cx, Curve& cv) {
         Box vb(ImVec2(p.x + w - vw - inset, p.y), ImVec2(p.x + w - inset, p.y + label_h));
         if (focus < 0) {   // a point count in a small pill
             Box pill = vb.inset(-6_dp, 1_dp);
-            draw::fill(pill, t.raised, 9_dp, 1.f, dl);
+            draw::fill(pill, t.raised, 9_rd, 1.f, dl);
         }
         draw::text_in(vb, val, {.color = focus >= 0 ? t.accent_text : t.muted, .size = style::TextSize::Hint, .align = draw::Align::Right, .dl = dl});
     }
 
     // canvas
-    dl->AddRectFilled(a, b, style::col(t.raised), 8_dp);
-    dl->AddRect(a, b, style::col(style::mix(t.border, t.faint, hov ? 0.4f : 0.f)), 8_dp);
+    dl->AddRectFilled(a, b, style::col(t.raised), 8_rd);
+    dl->AddRect(a, b, style::col(style::mix(t.border, t.faint, hov ? 0.4f : 0.f)), 8_rd);
     for (int i = 1; i < 4; i++) {   // quarter grid
         float gx = std::floor(ia.x + (ib.x - ia.x) * i / 4.f) + 0.5f, gy = std::floor(ia.y + (ib.y - ia.y) * i / 4.f) + 0.5f;
         dl->AddLine(ImVec2(gx, ia.y), ImVec2(gx, ib.y), style::col(t.border));

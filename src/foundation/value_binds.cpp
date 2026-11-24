@@ -231,7 +231,7 @@ void value_binds_popup(Row& it) {
         bool ahov = ImGui::IsItemHovered();
         float ah_t = anim(ImGui::GetID("ah"), ahov ? 1.f : 0.f, 18.f);
         tip(ahov, &b, ui_text("ui.vb_action_hint"));
-        dl->AddRectFilled(ap, ap + ImVec2(aw, ah), col(mix(T().raised, T().hover, ah_t)), 6_dp);
+        dl->AddRectFilled(ap, ap + ImVec2(aw, ah), col(mix(T().raised, T().hover, ah_t)), 6_rd);
         text_in(dl, c.body, c.fs - 1.5_dp, Box::at(ap, ImVec2(aw, ah)), col(mix(T().muted, T().text, ah_t)), action_name(it, b.action), AlignCenter);
         // value: bools flip, options step, numbers take the slider's current value
         ImVec2 vp(ap.x + aw + 8_dp, rp.y);
@@ -258,7 +258,7 @@ void value_binds_popup(Row& it) {
         ImGui::SetCursorScreenPos(xp);
         if (ImGui::InvisibleButton("##rm", ImVec2(24_dp, 24_dp))) remove = i;
         float xh = anim(ImGui::GetID("xh"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
-        if (xh > 0.f) dl->AddRectFilled(xp, xp + ImVec2(24_dp, 24_dp), col(with_alpha(T().danger, 0.14f), xh), 6_dp);
+        if (xh > 0.f) dl->AddRectFilled(xp, xp + ImVec2(24_dp, 24_dp), col(with_alpha(T().danger, 0.14f), xh), 6_rd);
         icon_centered(dl, xp + ImVec2(12_dp, 12_dp), 13_dp, col(mix(T().faint, T().danger, xh)), TS_ICON_X);
         ImGui::SetCursorScreenPos(rp);
         ImGui::Dummy(ImVec2(iw, rh));
