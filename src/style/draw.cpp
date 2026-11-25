@@ -14,10 +14,13 @@ namespace ts {
 // ---------------------------------------------------------------------------------------------
 // Drawing helpers
 // ---------------------------------------------------------------------------------------------
+// Right-to-left text is measured and drawn in display order (style/bidi.cpp)
 ImVec2 text_size(ImFont* f, float size, const char* s, const char* e) {
+    std::string tmp;
+    if (const char* d = display_text(s, e, tmp)) return f->CalcTextSizeA(size, FLT_MAX, 0.f, d);
     return f->CalcTextSizeA(size, FLT_MAX, 0.f, s, e);
 }
-float text_w(ImFont* f, float size, const char* s) { return f->CalcTextSizeA(size, FLT_MAX, 0.f, s).x; }
+float text_w(ImFont* f, float size, const char* s) { return text_size(f, size, s, nullptr).x; }
 
 // ImGui truncates text positions to whole *logical* pixels, which on a 2x screen moves glyphs by
 // up to a physical pixel. We snap to physical pixels ourselves and tell ImGui not to snap.
@@ -30,6 +33,22 @@ static ImVec2 snap_px(ImVec2 p) {
     return ImVec2(std::round(p.x * d) / d, std::round(p.y * d) / d);
 }
 void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const char* s, const char* e, float wrap) {
+    std::string tmp;
+    if (wrap > 0.f && has_rtl(s, e)) {   // wrap in reading order, then put each line in display order
+        const char* end = e ? e : s + strlen(s);
+        for (const char* at = s; at < end;) {
+            const char* brk = f->CalcWordWrapPosition(size, at, end, wrap);
+            const char* nl = (const char*)memchr(at, '\n', (size_t)(brk - at));
+            if (nl) brk = nl;
+            if (brk == at) brk = at + 1;
+            add_text(dl, f, size, p, c, at, brk, 0.f);
+            p.y += size;
+            at = brk;
+            while (at < end && (*at == ' ' || *at == '\n')) at++;
+        }
+        return;
+    }
+    if (const char* d = display_text(s, e, tmp)) { s = d; e = nullptr; }
 #if IMGUI_VERSION_NUM >= 19300
     dl->PushDrawFlag(ImDrawFlags_TextNoPixelSnap, true);
     dl->AddText(f, size, snap_px(p), c, s, e, wrap);

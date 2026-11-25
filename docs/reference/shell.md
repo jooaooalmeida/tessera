@@ -269,7 +269,11 @@ struct Options {
     ImVec2 size = ImVec2(800, 560);  // design px: the menu's size until the user resizes it
     float font_size = 14.f;  // design px: body text
     float scale = 1.f;  // default interface scale (users change it in Settings)
-    bool load_fonts = true;  // embed Inter + Lucide; set false to use your own (call ts::font::set)
+    bool load_fonts = true;  // load the text font and Lucide; set false to use your own (call ts::font::set)
+    font::Face text_font = font::Face::Inter;  // the embedded Inter, or the OS's UI font
+    // Fill in scripts the text font lacks (Chinese, Japanese, Korean, Arabic, Hebrew...) from fonts the
+    // OS has, so names and translations in them show. Memory-mapped: costs nothing until used.
+    bool system_fallback = true;
     ImGuiKey menu_key = ImGuiKey_Insert;  // shows and hides the menu (users rebind it in Settings)
     bool dark = true;  // start in dark mode (users switch in the top bar)
     ImVec4 accent = ImVec4(0.063f, 0.725f, 0.506f, 1.f);  // #10B981 emerald

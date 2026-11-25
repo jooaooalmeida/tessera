@@ -95,11 +95,43 @@ static ImFont* text_font(const TextOpts& o) { return font::get(o.weight); }
 static float text_px(const TextOpts& o) { return o.px > 0.f ? o.px : style::text_size(o.size); }
 
 void text_in(const Box& b, const char* s, const TextOpts& o) {
+    if (o.overflow == Overflow::Clip && text_w(text_font(o), text_px(o), s) > b.w() + 0.5f) {
+        ImDrawList* dl = dl_or(o.dl);
+        ImFont* f = text_font(o);
+        float px = text_px(o);
+        dl->PushClipRect(ImVec2(b.min.x, b.min.y - px), ImVec2(b.max.x, b.max.y + px), true);
+        add_text(dl, f, px, ImVec2(b.min.x, text_top_for(f, px, b.center().y)), col(text_color(o.color), o.alpha), s);
+        dl->PopClipRect();
+        return;
+    }
     ts::text_in(dl_or(o.dl), text_font(o), text_px(o), b, col(text_color(o.color), o.alpha), s, (ts::Align)o.align);
+}
+// Wrapped text cut to max_lines, the last line ending in an ellipsis ("" : fits as is).
+static std::string clamp_lines(ImFont* f, float px, const char* s, float wrap, int max_lines) {
+    if (max_lines <= 0 || wrap <= 0.f) return {};
+    const char* p = s;
+    const char* end = s + strlen(s);
+    for (int line = 0; line < max_lines; line++) {
+        if (p >= end) return {};
+        const char* brk = f->CalcWordWrapPosition(px, p, end, wrap);
+        const char* nl = (const char*)memchr(p, '\n', (size_t)(brk - p));
+        if (nl) brk = nl;
+        if (line == max_lines - 1) {
+            if (brk >= end) return {};
+            std::string last(p, end);
+            for (char& ch : last) if (ch == '\n') ch = ' ';
+            return std::string(s, p) + fit_text(f, px, last.c_str(), wrap);
+        }
+        p = brk;
+        while (p < end && (*p == ' ' || *p == '\n')) p++;
+    }
+    return {};
 }
 void text(ImVec2 p, const char* s, const TextOpts& o, float wrap) {
     ImFont* f = text_font(o);
     float px = text_px(o);
+    std::string clamped = clamp_lines(f, px, s, wrap, o.max_lines);
+    if (!clamped.empty()) s = clamped.c_str();
     if (o.align != Align::Left && wrap <= 0.f) {   // aligned about p.x: left edge, centre or right edge
         float w = text_w(f, px, s);
         p.x -= o.align == Align::Center ? w * 0.5f : w;
@@ -113,7 +145,10 @@ void initials(ImVec2 center, float radius, const std::string& name, ImVec4 bg, I
     initials_disc(dl_or(dl), center, radius, name, bg, fg, alpha);
 }
 ImVec2 text_size(const char* s, const TextOpts& o, float wrap) {
-    return text_font(o)->CalcTextSizeA(text_px(o), FLT_MAX, wrap, s);
+    std::string rtl;
+    if (const char* d = display_text(s, nullptr, rtl)) s = d;
+    std::string clamped = clamp_lines(text_font(o), text_px(o), s, wrap, o.max_lines);
+    return text_font(o)->CalcTextSizeA(text_px(o), FLT_MAX, wrap, clamped.empty() ? s : clamped.c_str());
 }
 float text_top(float center_y, const TextOpts& o) { return text_top_for(text_font(o), text_px(o), center_y); }
 float cap_height(style::TextSize s, style::Weight w) { return ts::cap_height(font::get(w), style::text_size(s)); }
@@ -138,6 +173,64 @@ void gradient_rect(const Box& b, float rounding, ImVec2 p0, ImVec2 p1, ImVec4 c0
     ts::gradient_rect(dl_or(dl), b.min, b.max, rounding, p0, p1, c0, c1);
 }
 void checker(const Box& b, float rounding, float cell, ImDrawList* dl) { ts::checker(dl_or(dl), b.min, b.max, rounding, cell); }
+
+std::string fit(const char* s, float max_w, const TextOpts& o) { return fit_text(text_font(o), text_px(o), s, max_w); }
+
+void spinner(ImVec2 center, float radius, ImVec4 color, float thickness, ImDrawList* dl) {
+    keep_animating();
+    float t = (float)ctx().time * animation::speed();
+    float spin = reduced_motion() ? 0.f : t * 5.2f;
+    // the arc grows and shrinks while it turns (with Reduce motion: a steady arc that pulses)
+    float breathe = 0.5f + 0.5f * std::sin(t * 2.4f);
+    float len = reduced_motion() ? 1.6f : 0.9f + 2.8f * breathe;
+    ImVec4 c = color.w < 0.f ? style::accent() : color;
+    if (reduced_motion()) c.w *= 0.55f + 0.45f * breathe;
+    dl = dl_or(dl);
+    dl->AddCircle(center, radius, col(with_alpha(c, c.w * 0.18f)), 0, dp(thickness));
+    ts::arc(dl, center, radius, spin, spin + len, col(c), dp(thickness));
+}
+
+void skeleton(const Box& b, float rounding, ImDrawList* dl) {
+    keep_animating();
+    dl = dl_or(dl);
+    if (rounding < 0.f) rounding = style::rounding(style::Shape::Small);
+    const Theme& t = ctx().theme;
+    ImVec4 base = mix(t.raised, t.hover, 0.5f);
+    fill_rect(dl, b.min, b.max, col(base), rounding);
+    if (reduced_motion()) return;
+    // a soft band of light sweeping left to right every 1.4 s, in screen space so neighbours line up
+    float period = 1.4f / animation::speed();
+    float f = std::fmod((float)ctx().time, period) / period;
+    float band = std::max(80_dp, b.w() * 0.35f);
+    float x = b.min.x - band + (b.w() + band * 2.f) * f;
+    ImVec4 lit = with_alpha(mix(t.hover, t.text, 0.08f), 1.f);
+    dl->PushClipRect(b.min, b.max, true);
+    int v0 = dl->VtxBuffer.Size;
+    dl->AddRectFilled(ImVec2(x - band * 0.5f, b.min.y), ImVec2(x + band * 0.5f, b.max.y), IM_COL32_WHITE, rounding);
+    ImVec4 l0 = with_alpha(lit, 0.f), l1 = with_alpha(lit, 0.55f * style_alpha_for(lit));
+    // fade the band in and out across its width
+    for (int i = v0; i < dl->VtxBuffer.Size; i++) {
+        float u = (dl->VtxBuffer[i].pos.x - (x - band * 0.5f)) / band;
+        float k = 1.f - std::fabs(u * 2.f - 1.f);
+        dl->VtxBuffer[i].col = ImGui::ColorConvertFloat4ToU32(mix(l0, l1, saturate(k)));
+    }
+    dl->PopClipRect();
+}
+
+void divider(const Box& b, const char* label, bool label_left, ImDrawList* dl) {
+    dl = dl_or(dl);
+    const Theme& t = ctx().theme;
+    float y = std::floor(b.center().y) + 0.5f;
+    ImU32 lc = col(t.border);
+    if (!label || !*label) { dl->AddLine(ImVec2(b.min.x, y), ImVec2(b.max.x, y), lc); return; }
+    float fs = style::text_size(style::TextSize::Hint);
+    float tw = std::min(text_w(ctx().body, fs, label), b.w() - 24_dp);
+    float gap = 8_dp;
+    float x0 = label_left ? b.min.x : std::round(b.center().x - tw * 0.5f);
+    if (!label_left) dl->AddLine(ImVec2(b.min.x, y), ImVec2(x0 - gap, y), lc);
+    ts::text_in(dl, ctx().body, fs, Box(ImVec2(x0, b.min.y), ImVec2(x0 + tw, b.max.y)), col(t.faint), label);
+    dl->AddLine(ImVec2(x0 + tw + gap, y), ImVec2(b.max.x, y), lc);
+}
 void check_mark(ImVec2 a, float size, float t, ImVec4 color, float thickness, ImDrawList* dl) { draw_check(dl_or(dl), a, size, t, col(color), thickness); }
 void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl) { ts::arc(dl_or(dl), center, r, a0, a1, col(color), thickness); }
 } // namespace draw

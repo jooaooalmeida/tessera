@@ -114,14 +114,19 @@ Tessera builds its own features from the same public layers you get:
   is part of the theme: a stronger text ramp and an outline (`style::Colors::edge`, drawn by
   `draw::fill` and `draw::field`) on every filled shape, so components of your own follow it too.
 - **Translations** from plain-text files keyed by setting id (`aim.general.fov = Sichtfeld`),
-  picked in Settings > Interface. The embedded font covers Latin, Greek and Cyrillic.
+  picked in Settings > Interface. The embedded font covers Latin, Greek and Cyrillic; other scripts
+  come from the system's fonts.
 - **Quality of life:** right-click any setting to reset it, copy its value or paste one
   (right-click its colour swatch for the colour); a dot
   marks values changed from their defaults; disabled settings say why on hover; arrow keys nudge
   a hovered slider (Shift = x10); click-to-confirm buttons and menu rows slide their new text in,
   and rows in the Configs and Scripts lists grow in and fold away; Ctrl+S saves the loaded config; the window resizes from its corner.
 - **Fonts:** Inter (digits remapped to tabular figures, so numbers don't jitter) and 2,400+
-  Lucide icons, embedded, rasterised with FreeType.
+  Lucide icons, embedded, rasterised with FreeType; or the OS's own UI font
+  (`Options::text_font = ts::font::Face::System`). Scripts the text font lacks (Chinese, Japanese,
+  Korean, Arabic, Hebrew...) come from the system's fonts, memory-mapped so they cost nothing until
+  used, and `ts::font::add_fallback` adds your own. Arabic is joined and right-to-left text is put in
+  display order.
 
 | | |
 |---|---|

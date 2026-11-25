@@ -18,6 +18,9 @@ struct Text {
     std::string str() const;            // the text in the current language
 };
 Text text(std::string_view key, std::string_view fallback, std::vector<std::string> args = {});
+// The current language reads right to left (its file says "_direction = rtl"): Arabic, Hebrew,
+// Persian, Urdu. Text in those scripts is shaped and ordered for display either way.
+bool rtl();
 // A date in the current language's format (key "ui.date_format", strftime style, default %d/%m/%Y).
 std::string date(int64_t unix_seconds);
 

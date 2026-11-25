@@ -30,6 +30,13 @@ inline void polyline(ImDrawList* dl, const ImVec2* pts, int n, ImU32 c, float th
 // Layout: ts::Box (public, in tessera.h).
 enum Align { AlignLeft, AlignCenter, AlignRight };
 
+// bidi.cpp: text with right-to-left letters in display order (Arabic joined), or nullptr when s..e
+// (e nullptr: to the terminator) has none and draws as is. The result lives in tmp.
+const char* display_text(const char* s, const char* e, std::string& tmp);
+bool has_rtl(const char* s, const char* e);         // s..e has Hebrew or Arabic letters
+bool rtl_paragraph(const char* s, const char* e);
+int text_direction(const char* s, const char* e);   // 1: has right-to-left letters, 0: left-to-right ones, -1: neither (numbers, punctuation)   // it reads right to left (the language, or its first strong letter)
+
 // drawing helpers (core.cpp)
 // Text vertically centred on the font's cap height (optical centre), aligned horizontally,
 // shortened with an ellipsis when it doesn't fit.
@@ -235,6 +242,9 @@ std::string lower_utf8(std::string_view s);   // case folding that keeps byte of
 bool read_file(const std::filesystem::path& p, std::vector<uint8_t>& out);
 std::filesystem::path local_path();           // the per-machine values file
 namespace detail { Setting* color_companion(Setting* s); }
+
+// fonts.cpp: the text fonts (Inter or the system's), Lucide and the system fallbacks
+void load_fonts(const Options& o);
 
 // overlay.cpp
 void overlays_init();

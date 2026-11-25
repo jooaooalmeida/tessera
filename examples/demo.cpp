@@ -399,6 +399,10 @@ void demo_build() {
         fb.alert("Config saved", "Your changes are stored in configs/default.", component::Tone::Success);
         fb.alert("Unsaved changes", "Some settings differ from the loaded config.", component::Tone::Warning);
         fb.alert("Connection lost", "Retrying in 5 seconds. Check your network if this keeps happening.", component::Tone::Danger, TS_ICON_WIFI);
+        fb.alert("\xe4\xb8\x96\xe7\x95\x8c \xc2\xb7 \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e \xc2\xb7 \xed\x95\x9c\xea\xb5\xad\xec\x96\xb4",   // CJK
+                 "\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 \xd8\xa8\xd8\xa7\xd9\x84\xd8\xb9\xd8\xa7\xd9\x84\xd9\x85 2026 \xc2\xb7 "   // Arabic, with a number
+                 "\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d \xd7\xa2\xd7\x95\xd7\x9c\xd7\x9d \xc2\xb7 names in any script show, from the system's fonts.",   // Hebrew
+                 component::Tone::Info, TS_ICON_LANGUAGES);
 
         auto& st = lib.subtab("Feedback").group("Status", 1);
         st.progress("Downloading assets", [] { return g_download; });
@@ -527,6 +531,36 @@ void demo_build() {
             draw::badge(ImVec2(title.min.x + tw + style::dp(8), title.center().y), "NEW", 1.f, c.dl);
             draw::text_in(in, "Season 2  \xC2\xB7  47 min", {.color = t.muted, .size = style::TextSize::Small, .dl = c.dl});
         }, {.height = 64, .full_width = true});
+
+        // loading states, a divider, rich text and a spring, drawn with ts::draw and ts::animation
+        r.custom_row([](component::Ctx& c) {
+            const style::Colors& t = style::colors();
+            Box b = c.row;
+            Box head = b.take_top(style::dp(28));
+            draw::spinner(ImVec2(head.min.x + style::dp(10), head.center().y), style::dp(8), ImVec4(0, 0, 0, -1), 2.f, c.dl);
+            draw::text_in(Box(ImVec2(head.min.x + style::dp(28), head.min.y), head.max), "Loading episodes", {.color = t.muted, .size = style::TextSize::Small, .dl = c.dl});
+            Box sk = b.take_top(style::dp(40), style::dp(8));
+            Box art = sk.take_left(sk.h(), style::dp(10));
+            draw::skeleton(art, -1.f, c.dl);
+            draw::skeleton(sk.take_top(style::dp(14), style::dp(8)).take_left_frac(0.7f), -1.f, c.dl);
+            draw::skeleton(sk.take_top(style::dp(12)).take_left_frac(0.45f), -1.f, c.dl);
+            draw::divider(b.take_top(style::dp(22), style::dp(6)), "rich text", false, c.dl);
+            draw::rich(b.min, "**Bold**, `code`, [accent]accent[/], [danger]danger[/] and icons :heart: :zap: in one string.",
+                       {.size = style::TextSize::Small, .dl = c.dl}, b.w());
+        }, {.height = 150, .full_width = true});
+        r.custom_row([](component::Ctx& c) {
+            // a spring: the dot follows the mouse across the row, overshooting a little as it lands
+            const style::Colors& t = style::colors();
+            Box b = c.row.inset(style::dp(10), 0.f);
+            float y = std::round(b.center().y);
+            c.dl->AddLine(ImVec2(b.min.x, y), ImVec2(b.max.x, y), style::col(t.border), 1.f);
+            bool hov = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(c.row.min, c.row.max);
+            float target = hov ? std::clamp((ImGui::GetIO().MousePos.x - b.min.x) / b.w(), 0.f, 1.f) : 0.5f;
+            float x = b.min.x + b.w() * animation::spring("spring_dot", target, 220.f, 12.f);
+            c.dl->AddCircleFilled(ImVec2(x, y), style::dp(7), style::col(style::accent()));
+            draw::text_in(Box(c.row.min, ImVec2(c.row.max.x, c.row.min.y + style::dp(14))), "hover: a spring follows the mouse",
+                          {.color = t.faint, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = c.dl});
+        }, {.height = 44, .full_width = true});
 
         // a component of the app's own (Stars, above): a peer of the built-in components
         r.add<Stars>("rating", "Rating", 3).tooltip("A component class of the app's own: hover previews, click sets, right-click resets or binds keys.");

@@ -380,6 +380,11 @@ void component::Strings::list(const char* suffix, const std::vector<std::string>
 }
 
 const char* i18n::builtin(const char* key) { return ui_text(key); }
+bool i18n::rtl() {
+    Context& c = ctx();
+    auto it = c.lang.find("_direction");
+    return it != c.lang.end() && (it->second == "rtl" || it->second == "RTL");
+}
 
 void apply_language() {
     Context& c = ctx();

@@ -2,7 +2,9 @@
 // Box helpers, slider steps / stops / log scale, search keywords, confirmations, component menus.
 #include "smoke.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <string>
 
@@ -165,6 +167,47 @@ void expansion_test(const ts::shell::Options& base) {
         CHECK(g_counter->resets >= 1);
     }
     CHECK(stateful.value() == 0);
+
+    // ---- animation: springs, tweens, keyframes, stagger --------------------------------------------
+    {
+        namespace an = ts::animation;
+        float v = an::spring((ImGuiID)0x5eed, 0.f);
+        CHECK(v == 0.f);   // starts where it's first asked to be
+        float peak = 0.f;
+        for (int i = 0; i < 240; i++) { frame(1); peak = std::max(peak, an::spring((ImGuiID)0x5eed, 1.f, 200.f, 10.f)); }
+        CHECK(peak > 1.01f);                                   // underdamped: it overshoots
+        CHECK(near(an::spring((ImGuiID)0x5eed, 1.f, 200.f, 10.f), 1.f, 0.002f));   // and settles
+        an::Tween tw;
+        CHECK(tw.t() == 1.f && !tw.running());                // never played: finished
+        tw.play(0.5f, ImVec4(0.f, 0.f, 1.f, 1.f));
+        CHECK(tw.running() && tw.linear() < 0.05f);
+        frame(15);                                             // a quarter of a second at 60 fps
+        CHECK(near(tw.linear(), 0.5f, 0.05f) && near(tw.t(), tw.linear(), 0.02f));
+        frame(20);
+        CHECK(!tw.running() && tw.t() == 1.f);
+        std::vector<an::Keyframe> keys = {{0.f, 0.f}, {1.f, 10.f}, {2.f, 4.f}};
+        CHECK(an::keyframes(keys, -1.f) == 0.f && near(an::keyframes(keys, 0.5f), 5.f) && near(an::keyframes(keys, 1.5f), 7.f) && an::keyframes(keys, 9.f) == 4.f);
+        CHECK(an::stagger(0.f, 2, 3) == 0.f && an::stagger(1.f, 0, 3) == 1.f);
+        CHECK(an::stagger(0.5f, 0, 3, 0.5f) == 1.f && an::stagger(0.5f, 2, 3, 0.5f) == 0.f);   // one after another
+    }
+
+    // ---- drawing: fit, max lines, rich text ------------------------------------------------------
+    {
+        const char* longer = "A rather long sentence that will not fit";
+        std::string cut = ts::draw::fit(longer, ts::style::dp(80.f));
+        CHECK(cut.size() < strlen(longer) && ts::draw::text_size(cut.c_str()).x <= ts::style::dp(80.f) + 1.f);
+        CHECK(ts::draw::fit("ok", 500.f) == "ok");
+        const char* para = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+        float one_line = ts::draw::text_size("A").y;
+        CHECK(ts::draw::text_size(para, {.max_lines = 2}, ts::style::dp(90.f)).y <= one_line * 2.f + 0.5f);
+        CHECK(ts::draw::text_size(para, {}, ts::style::dp(90.f)).y > one_line * 2.f);
+        // markup takes no room of its own: **x** is as wide as x in bold, unknown tags stay as written
+        ImVec2 plain = ts::draw::rich_size("hello world");
+        ImVec2 marked = ts::draw::rich_size("[accent]hello[/] world");
+        CHECK(near(plain.x, marked.x, 0.5f));
+        CHECK(ts::draw::rich_size("[nope]x").x > ts::draw::rich_size("x").x);
+        CHECK(ts::draw::rich_size("a b c d e f g h i j k l m n o p", {}, ts::style::dp(30.f)).y > plain.y);   // wraps
+    }
 
     // ---- theme shape and tokens ------------------------------------------------------------------
     CHECK(near(ts::style::contrast(ImVec4(1, 1, 1, 1), ImVec4(0, 0, 0, 1)), 21.f));

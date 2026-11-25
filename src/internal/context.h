@@ -68,6 +68,7 @@ struct StyleState {
     std::vector<ImVec2> fade_stack; // (fade, panel) to restore
     // animation
     std::unordered_map<ImGuiID, float> anims;
+    std::unordered_map<ImGuiID, ImVec2> springs;   // animation::spring: (value, velocity)
     float dt = 1.f / 60.f;          // animation delta: io.DeltaTime clamped to kMaxDt (kIdleDt after a quiet frame)
     double time = 0.0;              // real seconds since init
     // needs_frame(): the ImGui frame in which something last moved, and the frame of the last render
