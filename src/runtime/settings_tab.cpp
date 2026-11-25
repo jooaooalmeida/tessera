@@ -127,6 +127,11 @@ void build_settings_tab() {
     c.scale_pct = look.slider("scale", "Interface scale", 75, 200, (int)std::lround(c.opt.scale * 100.f), "%d%%").local().tooltip("Applies when you let go of the slider. Text is redrawn at the new size, so it stays sharp.");
     c.anim_speed = look.slider("anim_speed", "Animation speed", 0.5f, 2.f, 1.f, "%.2fx").local();
     c.sidebar_collapsed = look.toggle("sidebar_collapsed", "Compact sidebar", false).local();
+    c.menu_opacity = look.slider("menu_opacity", "Menu opacity", 40, 100, 100, "%d%%").local().tooltip("See the game through the menu.");
+    c.overlay_opacity = look.slider("overlay_opacity", "Overlay opacity", 30, 100, 100, "%d%%").local();
+    c.blur = look.toggle("blur", "Background blur", true).local()
+                 .enabled_if([] { return (bool)blur_hook(); }, "Your app hasn't set up blur (shell::set_blur_hook)")
+                 .tooltip("Blurs what's behind the menu and overlays while they're see-through.");
     {
         Setting* lang = make_setting(look.path("language"), Kind::Text);
         lang->local = true;

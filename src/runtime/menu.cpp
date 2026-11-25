@@ -87,9 +87,14 @@ static void draw_menu() {
     int dl_vtx0 = dl->VtxBuffer.Size, bg_vtx0 = bg->VtxBuffer.Size;
 
     // the base: shadow, page and sidebar side by side (never stacked, so it fades evenly) and the edges
-    draw_shadow(bg, wp, wp + ws, 12_rd, 1.f);
-    dl->AddRectFilled(ImVec2(wp.x + sw, wp.y), wp + ws, panel_col(t.bg), 12_rd, TS_ROUND_RIGHT);
-    dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), panel_col(t.sidebar), 12_rd, TS_ROUND_LEFT);
+    // (see-through: Settings > Interface > Menu opacity, with the app's blur behind)
+    float op = c.menu_opacity.setting() ? (float)c.menu_opacity.value() / 100.f : 1.f;
+    // the shadow is filled under the whole panel, so it would show through: it goes as the panel clears
+    float sh = saturate((op - 0.6f) / 0.4f);
+    draw_shadow(bg, wp, wp + ws, 12_rd, sh * sh);
+    request_blur(dl, wp, wp + ws, 12_rd, op);
+    dl->AddRectFilled(ImVec2(wp.x + sw, wp.y), wp + ws, panel_col(t.bg, op), 12_rd, TS_ROUND_RIGHT);
+    dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), panel_col(t.sidebar, op), 12_rd, TS_ROUND_LEFT);
     dl->AddLine(ImVec2(wp.x + sw - 0.5f, wp.y), ImVec2(wp.x + sw - 0.5f, wp.y + ws.y), panel_col(t.border));
 
     draw_sidebar(dl, wp, ws, sw, c.sidebar_t);

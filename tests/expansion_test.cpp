@@ -502,6 +502,38 @@ void expansion_test(const ts::shell::Options& base) {
         frame(30);
     }
 
+    // ---- see-through panels: the app's blur hook is asked for, only while see-through ------------------
+    {
+        static auto reset = [](const ImDrawList*, const ImDrawCmd*) {};
+        ImGui::GetPlatformIO().DrawCallback_ResetRenderState = reset;   // as a renderer backend sets it
+        int calls = 0;
+        ts::shell::set_blur_hook([&](const ts::shell::BlurRegion& r) { if (r.max.x > r.min.x && r.alpha > 0.f) calls++; });
+        CHECK(ts::shell::blur_hook_set());
+        auto run_callbacks = [] {   // what a renderer does with the frame's callbacks
+            int n = 0;
+            ImDrawData* dd = ImGui::GetDrawData();
+            for (ImDrawList* l : dd->CmdLists)
+                for (const ImDrawCmd& cmd : l->CmdBuffer)
+                    if (cmd.UserCallback && cmd.UserCallbackDataSize == (int)sizeof(ts::shell::BlurRegion)) { cmd.UserCallback(l, &cmd); n++; }
+            return n;
+        };
+        ts::shell::set_open(true);
+        frame(20);
+        CHECK(run_callbacks() == 0);           // opaque: no blur
+        auto op = ts::settings::get<int>("settings.interface.menu_opacity");
+        CHECK(op.valid());
+        op.set(60);
+        frame(3);
+        CHECK(run_callbacks() >= 1 && calls >= 1);
+        ts::settings::get<bool>("settings.interface.blur").set(false);
+        frame(3);
+        CHECK(run_callbacks() == 0);           // turned off in Settings
+        op.set(100);
+        ts::shell::set_blur_hook(nullptr);
+        ImGui::GetPlatformIO().DrawCallback_ResetRenderState = nullptr;
+        frame(2);
+    }
+
     ts::shell::shutdown();
     ts::shell::init(base);
 }

@@ -185,6 +185,10 @@ struct ShellState {
     Var<float> anim_speed;
     Var<int> scale_pct;
     Var<int> toast_corner;          // shell::Corner
+    Var<int> menu_opacity;          // percent: the menu's panels (Settings > Interface)
+    Var<int> overlay_opacity;       // percent: overlay cards
+    Var<bool> blur;                 // blur behind see-through panels (needs the app's hook)
+    bool in_overlay = false;        // drawing an overlay: cards take the overlay opacity
     Var<bool> reduced_motion;
     Var<bool> high_contrast;
     Var<int> density;               // style::Density (theme)

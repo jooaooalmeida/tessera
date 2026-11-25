@@ -60,6 +60,8 @@ void shell::shutdown() {
 }
 bool shell::is_open() { return ctx().open; }
 void shell::set_open(bool o) { ctx().open = o; }
+void shell::set_blur_hook(std::function<void(const BlurRegion&)> hook) { blur_hook() = std::move(hook); }   // (before or after init)
+bool shell::blur_hook_set() { return (bool)blur_hook(); }
 void shell::toggle() { ctx().open = !ctx().open; }
 bool shell::select(std::string_view name, int sub) {
     Context& c = ctx();

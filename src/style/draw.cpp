@@ -208,10 +208,48 @@ void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha
     }
 }
 
+// The app's blur, run by the renderer between the draw commands before and after this point.
+std::function<void(const shell::BlurRegion&)>& blur_hook() {   // outside the context: set before init too
+    static std::function<void(const shell::BlurRegion&)> hook;
+    return hook;
+}
+static void blur_callback(const ImDrawList*, const ImDrawCmd* cmd) {
+    if (blur_hook() && cmd->UserCallbackData) blur_hook()(*(const shell::BlurRegion*)cmd->UserCallbackData);
+}
+
+void request_blur(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float opacity) {
+    Context& c = ctx();
+    if (!blur_hook() || opacity >= 0.995f || !c.blur.setting() || !c.blur.value()) return;
+    // the backend restores its render state after the hook (no reset callback: no blur, rather than
+    // a broken frame)
+    ImDrawCallback reset = ImGui::GetPlatformIO().DrawCallback_ResetRenderState;
+    if (!reset) return;
+    float fade = ImGui::GetStyle().Alpha;
+    if (fade < 0.01f) return;
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 origin = ImGui::GetMainViewport()->Pos, s = io.DisplayFramebufferScale;
+    shell::BlurRegion r;
+    r.min = ImVec2((a.x - origin.x) * s.x, (a.y - origin.y) * s.y);
+    r.max = ImVec2((b.x - origin.x) * s.x, (b.y - origin.y) * s.y);
+    r.rounding = rounding * s.x;
+    r.radius = 14_dp * s.x;
+    r.alpha = fade;
+    dl->AddCallback(blur_callback, &r, sizeof r);
+    dl->AddCallback(reset, nullptr);
+}
+
+float overlay_opacity() {
+    Context& c = ctx();
+    return c.overlay_opacity.setting() ? (float)c.overlay_opacity.value() / 100.f : 1.f;
+}
+
 void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) {
     const Theme& t = ctx().theme;
-    draw_shadow(dl, a, b, rounding, alpha * 0.7f, 0.5f);
-    dl->AddRectFilled(a, b, panel_col(mix(t.surface, t.raised, raw(ctx().dark) ? 0.35f : 0.f), alpha), rounding);
+    float op = ctx().in_overlay ? overlay_opacity() : 1.f;   // overlays: the user's opacity, and the blur behind
+    float sh = saturate((op - 0.6f) / 0.4f);   // (filled under the card: it would show through)
+    draw_shadow(dl, a, b, rounding, alpha * 0.7f * sh * sh, 0.5f);
+    if (op < 0.995f) request_blur(dl, a, b, rounding, op);
+    dl->AddRectFilled(a, b, panel_col(mix(t.surface, t.raised, raw(ctx().dark) ? 0.35f : 0.f), alpha * op), rounding);
     dl->AddRect(a, b, panel_col(t.border, alpha), rounding);
 }
 

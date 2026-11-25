@@ -58,6 +58,10 @@ void icon_centered(ImDrawList* dl, ImVec2 center, float size, ImU32 c, const cha
 inline void icon_in(ImDrawList* dl, const Box& b, float size, ImU32 c, const char* icon) { icon_centered(dl, b.center(), size, c, icon); }
 void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha, float spread = 1.f);
 void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding = 10.f);
+// The app's blur (shell::set_blur_hook) behind a see-through panel about to be drawn at a..b.
+void request_blur(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float opacity);
+float overlay_opacity();   // Settings > Interface, 0..1
+std::function<void(const shell::BlurRegion&)>& blur_hook();   // shell::set_blur_hook
 // checkerboard clipped to a rounded rect (for translucent colour swatches)
 void checker(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float cell = 5.f);
 // rect r0..r1 cut to a rounded rect (sa..sb): bars that hug a card's edge

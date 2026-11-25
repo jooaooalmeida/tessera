@@ -5223,6 +5223,21 @@ bool settings_open();
 // Add your own entries to the profile menu (a click on the profile at the bottom of the sidebar),
 // after the built-in ones: draw ui::menu_item()s in fn. One function; calling again replaces it.
 void profile_menu(std::function<void()> fn);
+
+// Background blur behind the menu and overlays when users make them see-through (Settings >
+// Interface: an opacity below 100% with Background blur on). Tessera can't read the screen, so the
+// app blurs it: the hook runs inside ImGui's renderer (an ImDrawList callback), right before the
+// panel is drawn, with the render target bound. Copy that part of the target, blur it and draw it
+// back inside `rounding`; the backend's render state is restored afterwards. examples/win32_dx11,
+// examples/glfw_opengl3 and examples/glfw_metal each have one to copy.
+struct BlurRegion {
+    ImVec2 min, max;      // framebuffer pixels, from the render target's top-left
+    float rounding = 0.f; // corner radius, framebuffer pixels
+    float radius = 0.f;   // blur radius, framebuffer pixels
+    float alpha = 1.f;    // how much of the blurred copy shows (the panel fading in or out)
+};
+void set_blur_hook(std::function<void(const BlurRegion&)> hook);
+bool blur_hook_set();
 void show_help();                      // the shortcuts overlay (Options::help), as F1 opens it
 const std::function<void()>& profile_menu_items();   // what profile_menu() set (for drawing a shell)
 // Profile shown at the bottom of the sidebar. Without an avatar texture, initials are shown.
@@ -5969,6 +5984,10 @@ struct ShellState {
     Var<float> anim_speed;
     Var<int> scale_pct;
     Var<int> toast_corner;          // shell::Corner
+    Var<int> menu_opacity;          // percent: the menu's panels (Settings > Interface)
+    Var<int> overlay_opacity;       // percent: overlay cards
+    Var<bool> blur;                 // blur behind see-through panels (needs the app's hook)
+    bool in_overlay = false;        // drawing an overlay: cards take the overlay opacity
     Var<bool> reduced_motion;
     Var<bool> high_contrast;
     Var<int> density;               // style::Density (theme)
@@ -6067,6 +6086,10 @@ void icon_centered(ImDrawList* dl, ImVec2 center, float size, ImU32 c, const cha
 inline void icon_in(ImDrawList* dl, const Box& b, float size, ImU32 c, const char* icon) { icon_centered(dl, b.center(), size, c, icon); }
 void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha, float spread = 1.f);
 void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding = 10.f);
+// The app's blur (shell::set_blur_hook) behind a see-through panel about to be drawn at a..b.
+void request_blur(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float opacity);
+float overlay_opacity();   // Settings > Interface, 0..1
+std::function<void(const shell::BlurRegion&)>& blur_hook();   // shell::set_blur_hook
 // checkerboard clipped to a rounded rect (for translucent colour swatches)
 void checker(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float cell = 5.f);
 // rect r0..r1 cut to a rounded rect (sa..sb): bars that hug a card's edge
@@ -9574,10 +9597,48 @@ void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha
     }
 }
 
+// The app's blur, run by the renderer between the draw commands before and after this point.
+std::function<void(const shell::BlurRegion&)>& blur_hook() {   // outside the context: set before init too
+    static std::function<void(const shell::BlurRegion&)> hook;
+    return hook;
+}
+static void blur_callback(const ImDrawList*, const ImDrawCmd* cmd) {
+    if (blur_hook() && cmd->UserCallbackData) blur_hook()(*(const shell::BlurRegion*)cmd->UserCallbackData);
+}
+
+void request_blur(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float opacity) {
+    Context& c = ctx();
+    if (!blur_hook() || opacity >= 0.995f || !c.blur.setting() || !c.blur.value()) return;
+    // the backend restores its render state after the hook (no reset callback: no blur, rather than
+    // a broken frame)
+    ImDrawCallback reset = ImGui::GetPlatformIO().DrawCallback_ResetRenderState;
+    if (!reset) return;
+    float fade = ImGui::GetStyle().Alpha;
+    if (fade < 0.01f) return;
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 origin = ImGui::GetMainViewport()->Pos, s = io.DisplayFramebufferScale;
+    shell::BlurRegion r;
+    r.min = ImVec2((a.x - origin.x) * s.x, (a.y - origin.y) * s.y);
+    r.max = ImVec2((b.x - origin.x) * s.x, (b.y - origin.y) * s.y);
+    r.rounding = rounding * s.x;
+    r.radius = 14_dp * s.x;
+    r.alpha = fade;
+    dl->AddCallback(blur_callback, &r, sizeof r);
+    dl->AddCallback(reset, nullptr);
+}
+
+float overlay_opacity() {
+    Context& c = ctx();
+    return c.overlay_opacity.setting() ? (float)c.overlay_opacity.value() / 100.f : 1.f;
+}
+
 void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) {
     const Theme& t = ctx().theme;
-    draw_shadow(dl, a, b, rounding, alpha * 0.7f, 0.5f);
-    dl->AddRectFilled(a, b, panel_col(mix(t.surface, t.raised, raw(ctx().dark) ? 0.35f : 0.f), alpha), rounding);
+    float op = ctx().in_overlay ? overlay_opacity() : 1.f;   // overlays: the user's opacity, and the blur behind
+    float sh = saturate((op - 0.6f) / 0.4f);   // (filled under the card: it would show through)
+    draw_shadow(dl, a, b, rounding, alpha * 0.7f * sh * sh, 0.5f);
+    if (op < 0.995f) request_blur(dl, a, b, rounding, op);
+    dl->AddRectFilled(a, b, panel_col(mix(t.surface, t.raised, raw(ctx().dark) ? 0.35f : 0.f), alpha * op), rounding);
     dl->AddRect(a, b, panel_col(t.border, alpha), rounding);
 }
 
@@ -28364,6 +28425,8 @@ void shell::shutdown() {
 }
 bool shell::is_open() { return ctx().open; }
 void shell::set_open(bool o) { ctx().open = o; }
+void shell::set_blur_hook(std::function<void(const BlurRegion&)> hook) { blur_hook() = std::move(hook); }   // (before or after init)
+bool shell::blur_hook_set() { return (bool)blur_hook(); }
 void shell::toggle() { ctx().open = !ctx().open; }
 bool shell::select(std::string_view name, int sub) {
     Context& c = ctx();
@@ -28759,9 +28822,14 @@ static void draw_menu() {
     int dl_vtx0 = dl->VtxBuffer.Size, bg_vtx0 = bg->VtxBuffer.Size;
 
     // the base: shadow, page and sidebar side by side (never stacked, so it fades evenly) and the edges
-    draw_shadow(bg, wp, wp + ws, 12_rd, 1.f);
-    dl->AddRectFilled(ImVec2(wp.x + sw, wp.y), wp + ws, panel_col(t.bg), 12_rd, TS_ROUND_RIGHT);
-    dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), panel_col(t.sidebar), 12_rd, TS_ROUND_LEFT);
+    // (see-through: Settings > Interface > Menu opacity, with the app's blur behind)
+    float op = c.menu_opacity.setting() ? (float)c.menu_opacity.value() / 100.f : 1.f;
+    // the shadow is filled under the whole panel, so it would show through: it goes as the panel clears
+    float sh = saturate((op - 0.6f) / 0.4f);
+    draw_shadow(bg, wp, wp + ws, 12_rd, sh * sh);
+    request_blur(dl, wp, wp + ws, 12_rd, op);
+    dl->AddRectFilled(ImVec2(wp.x + sw, wp.y), wp + ws, panel_col(t.bg, op), 12_rd, TS_ROUND_RIGHT);
+    dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), panel_col(t.sidebar, op), 12_rd, TS_ROUND_LEFT);
     dl->AddLine(ImVec2(wp.x + sw - 0.5f, wp.y), ImVec2(wp.x + sw - 0.5f, wp.y + ws.y), panel_col(t.border));
 
     draw_sidebar(dl, wp, ws, sw, c.sidebar_t);
@@ -29290,7 +29358,9 @@ void overlays_frame() {
             ImGui::SetCursorScreenPos(p);
             cx.dl = odl;
             push_panel_fade(e);   // the fade goes through the style alpha (uniformly, see style_alpha_for)
+            c.in_overlay = true;
             s.size = o.draw(cx);
+            c.in_overlay = false;
             pop_fade();
             odl->PopClipRect();
             ImGui::End();
@@ -29301,7 +29371,9 @@ void overlays_frame() {
             int vtx0 = odl->VtxBuffer.Size;
             cx.dl = odl;
             push_panel_fade(e);
+            c.in_overlay = true;
             s.size = o.draw(cx);
+            c.in_overlay = false;
             pop_fade();
             float sc = reduced_motion() ? 1.f : 0.94f + 0.06f * e;   // (interactive ones don't scale: their items must stay under the mouse)
             if (sc < 0.999f) scale_verts(odl, vtx0, p + s.size * 0.5f, sc, false);
@@ -29870,6 +29942,11 @@ void build_settings_tab() {
     c.scale_pct = look.slider("scale", "Interface scale", 75, 200, (int)std::lround(c.opt.scale * 100.f), "%d%%").local().tooltip("Applies when you let go of the slider. Text is redrawn at the new size, so it stays sharp.");
     c.anim_speed = look.slider("anim_speed", "Animation speed", 0.5f, 2.f, 1.f, "%.2fx").local();
     c.sidebar_collapsed = look.toggle("sidebar_collapsed", "Compact sidebar", false).local();
+    c.menu_opacity = look.slider("menu_opacity", "Menu opacity", 40, 100, 100, "%d%%").local().tooltip("See the game through the menu.");
+    c.overlay_opacity = look.slider("overlay_opacity", "Overlay opacity", 30, 100, 100, "%d%%").local();
+    c.blur = look.toggle("blur", "Background blur", true).local()
+                 .enabled_if([] { return (bool)blur_hook(); }, "Your app hasn't set up blur (shell::set_blur_hook)")
+                 .tooltip("Blurs what's behind the menu and overlays while they're see-through.");
     {
         Setting* lang = make_setting(look.path("language"), Kind::Text);
         lang->local = true;

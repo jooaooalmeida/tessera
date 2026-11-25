@@ -388,6 +388,21 @@ bool settings_open();
 // Add your own entries to the profile menu (a click on the profile at the bottom of the sidebar),
 // after the built-in ones: draw ui::menu_item()s in fn. One function; calling again replaces it.
 void profile_menu(std::function<void()> fn);
+
+// Background blur behind the menu and overlays when users make them see-through (Settings >
+// Interface: an opacity below 100% with Background blur on). Tessera can't read the screen, so the
+// app blurs it: the hook runs inside ImGui's renderer (an ImDrawList callback), right before the
+// panel is drawn, with the render target bound. Copy that part of the target, blur it and draw it
+// back inside `rounding`; the backend's render state is restored afterwards. examples/win32_dx11,
+// examples/glfw_opengl3 and examples/glfw_metal each have one to copy.
+struct BlurRegion {
+    ImVec2 min, max;      // framebuffer pixels, from the render target's top-left
+    float rounding = 0.f; // corner radius, framebuffer pixels
+    float radius = 0.f;   // blur radius, framebuffer pixels
+    float alpha = 1.f;    // how much of the blurred copy shows (the panel fading in or out)
+};
+void set_blur_hook(std::function<void(const BlurRegion&)> hook);
+bool blur_hook_set();
 void show_help();                      // the shortcuts overlay (Options::help), as F1 opens it
 const std::function<void()>& profile_menu_items();   // what profile_menu() set (for drawing a shell)
 // Profile shown at the bottom of the sidebar. Without an avatar texture, initials are shown.

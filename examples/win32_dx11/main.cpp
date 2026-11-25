@@ -10,6 +10,7 @@
 #include "imgui_impl_dx11.h"
 #include <tessera/tessera.h>
 #include "demo.h"
+#include "blur_dx11.h"
 #include "shot.h"
 
 #include <d3d11.h>
@@ -177,6 +178,7 @@ int main(int argc, char** argv) {
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;   // feed the gamepad (the menu's navigation uses it)
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_device, g_context);
+    blur_dx11_install(g_device, g_context);   // optional: background blur behind see-through panels
 
     ts::shell::Options opt;
     opt.language_dir = demo_asset("lang");

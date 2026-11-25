@@ -23,6 +23,7 @@
 #include "imgui_impl_metal.h"
 #include <tessera/tessera.h>
 #include "demo.h"
+#include "blur_metal.h"   // optional: background blur behind see-through panels
 
 #include <cstdio>
 #include <cstdlib>
@@ -143,11 +144,13 @@ int main(int argc, char** argv) {
     id<MTLCommandQueue> queue = [device newCommandQueue];
     ImGui_ImplGlfw_InitForOther(window, true);
     ImGui_ImplMetal_Init(device);
+    blur_metal_install(device, MTLPixelFormatBGRA8Unorm);
 
     NSWindow* nswin = glfwGetCocoaWindow(window);
     CAMetalLayer* layer = [CAMetalLayer layer];
     layer.device = device;
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    layer.framebufferOnly = NO;   // the blur reads the frame back
     nswin.contentView.layer = layer;
     nswin.contentView.wantsLayer = YES;
 
@@ -200,7 +203,6 @@ int main(int argc, char** argv) {
             rpd.colorAttachments[0].texture = shot ? target : drawable.texture;
             rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
             rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
-            id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:rpd];
 
             ImGui_ImplMetal_NewFrame(rpd);
             ImGui_ImplGlfw_NewFrame();
@@ -238,8 +240,8 @@ int main(int argc, char** argv) {
             ts::shell::render();
 
             ImGui::Render();
-            ImGui_ImplMetal_RenderDrawData(ImGui::GetDrawData(), cmd, enc);
-            [enc endEncoding];
+            // the background layer, a blurred copy of it for see-through panels, then the rest
+            blur_metal_render(ImGui::GetDrawData(), cmd, rpd, shot ? target : drawable.texture);
 
             if (shot && ++frame >= args.frames) {
                 [cmd commit];

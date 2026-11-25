@@ -324,7 +324,9 @@ void overlays_frame() {
             ImGui::SetCursorScreenPos(p);
             cx.dl = odl;
             push_panel_fade(e);   // the fade goes through the style alpha (uniformly, see style_alpha_for)
+            c.in_overlay = true;
             s.size = o.draw(cx);
+            c.in_overlay = false;
             pop_fade();
             odl->PopClipRect();
             ImGui::End();
@@ -335,7 +337,9 @@ void overlays_frame() {
             int vtx0 = odl->VtxBuffer.Size;
             cx.dl = odl;
             push_panel_fade(e);
+            c.in_overlay = true;
             s.size = o.draw(cx);
+            c.in_overlay = false;
             pop_fade();
             float sc = reduced_motion() ? 1.f : 0.94f + 0.06f * e;   // (interactive ones don't scale: their items must stay under the mouse)
             if (sc < 0.999f) scale_verts(odl, vtx0, p + s.size * 0.5f, sc, false);
