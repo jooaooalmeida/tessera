@@ -144,6 +144,13 @@ std::string user_status() {
     return c.user_status_text.key.empty() ? c.user_status : c.user_status_text.str();
 }
 ImTextureID avatar() { return ctx().avatar; }
+image::Image avatar_image() {
+    Context& c = ctx();
+    if (c.avatar_image.valid()) return c.avatar_image;
+    if (c.opt.avatar_url.empty() || c.user_name.empty()) return image::Image();
+    return image::from_url(image::url_for(c.opt.avatar_url, c.user_name));   // cached by URL
+}
+void set_avatar(image::Image picture) { ctx().avatar_image = std::move(picture); }
 
 } // namespace shell
 

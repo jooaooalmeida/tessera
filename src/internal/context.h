@@ -153,6 +153,7 @@ struct ShellState {
     std::string user_name, user_status;
     Text user_status_text;          // when set (key non-empty), shown instead of user_status
     ImTextureID avatar = ImTextureID_Invalid;
+    image::Image avatar_image;      // shell::set_avatar / Options::avatar_url
     // window
     Var<ImVec2> menu_size;          // fraction of the display x10000 per axis, (-1,-1) = Options::size
     Var<ImVec2> menu_pos;           // fraction of the free space x10000, (-1,-1) = centred

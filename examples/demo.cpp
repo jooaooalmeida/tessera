@@ -513,6 +513,38 @@ void demo_build() {
             return true;
         }, {.min_width = 176}).tooltip("Right-click to bind keys to speeds, like any built-in slider.");
 
+        // pictures: an animated GIF from a file, a profile picture from the web (ts::image)
+        auto& pics = kit.group("Pictures", 1);
+        pics.custom_row([](component::Ctx& c) {
+            static image::Image gif = image::load(demo_asset("assets/orbit.gif").c_str());
+            const style::Colors& t = style::colors();
+            Box b = c.row;
+            Box pic = b.take_left(b.h(), style::dp(12));
+            draw::image(pic, gif, {.rounding = -1.f, .dl = c.dl});
+            Box title = b.take_top(b.h() * 0.5f);
+            draw::text_in(title, "An animated GIF from a file", {.weight = style::Weight::Bold, .dl = c.dl});
+            char info[96];
+            if (gif.ready()) snprintf(info, sizeof info, "%dx%d, %d frames  \xC2\xB7  image::load", (int)gif.size().x, (int)gif.size().y, gif.frames());
+            else snprintf(info, sizeof info, "%s", gif.state() == image::State::Failed ? gif.error().c_str() : "Loading...");
+            draw::text_in(b, info, {.color = t.muted, .size = style::TextSize::Small, .dl = c.dl});
+        }, {.height = 56, .full_width = true});
+        auto gh = pics.input("github", "GitHub user", "octocat")
+                      .tooltip("The picture comes from https://github.com/<user>.png: image::url_for() puts the name in the URL percent-encoded, so it can't change the path.");
+        pics.custom_row([gh](component::Ctx& c) {
+            const style::Colors& t = style::colors();
+            image::Image img = image::from_url(image::url_for("https://github.com/{name}.png", gh.value()));   // cached by URL
+            Box b = c.row;
+            Box pic = b.take_left(b.h(), style::dp(12));
+            draw::image(pic, img, {.rounding = pic.h() * 0.5f, .dl = c.dl});
+            const char* state = img.state() == image::State::Loading ? "Fetching in the background..." : img.state() == image::State::Ready ? "Ready: drawn with draw::image" : img.error().c_str();
+            draw::text_in(b.take_top(b.h() * 0.5f), "From the web (image::from_url)", {.weight = style::Weight::Bold, .dl = c.dl});
+            draw::text_in(b, state, {.color = img.state() == image::State::Failed ? t.danger : t.muted, .size = style::TextSize::Small, .dl = c.dl});
+        }, {.height = 48, .full_width = true});
+        pics.button("Use as profile picture", [gh] {
+            shell::set_avatar(image::from_url(image::url_for("https://github.com/{name}.png", gh.value())));
+            notify("Profile picture", "The sidebar shows it now.", Toast::Success);
+        }, TS_ICON_CIRCLE_USER);
+
         auto& r = kit.group("Drawn with the toolkit", 1);
         // display-only content in the same row box
         r.custom_row([](component::Ctx& c) {

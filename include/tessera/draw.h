@@ -1,5 +1,6 @@
 #pragma once
 // ts::draw: text, icons, cards, fields and other shapes in Tessera's style.
+#include "image.h"
 #include "style.h"
 
 namespace ts {
@@ -96,6 +97,21 @@ void skeleton(const Box& b, float rounding = -1.f, ImDrawList* dl = nullptr);
 // ts::draw already move as blocks. No effect in a left-to-right layout.
 void begin_rigid(ImDrawList* dl = nullptr, const Box* box = nullptr);
 void end_rigid();
+// How a picture fills its box.
+enum class Fit {
+    Cover,     // fills the box, cropping what spills over (the default: avatars, thumbnails)
+    Contain,   // the whole picture, centred, with empty bands where the shapes differ
+    Stretch,   // fills the box, distorted when the shapes differ
+};
+struct ImageOpts {
+    float rounding = 0.f;                // pixels; < 0: style::rounding(Shape::Small); half the box: a circle
+    ImVec4 tint = ImVec4(1, 1, 1, 1);    // multiplies the picture (alpha fades it)
+    Fit fit = Fit::Cover;
+    bool placeholder = true;             // a skeleton while it loads, a faint icon when it failed
+    ImDrawList* dl = nullptr;
+};
+// A picture in a box (image::Image); animated GIFs play.
+void image(const Box& b, const image::Image& img, const ImageOpts& o = {});
 // A hairline across b, centred vertically; with a label, the line breaks around the label in the
 // middle (or at the left with label_left).
 void divider(const Box& b, const char* label = nullptr, bool label_left = false, ImDrawList* dl = nullptr);

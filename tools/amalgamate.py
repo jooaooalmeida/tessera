@@ -75,6 +75,8 @@ for name in files:
     # components include only the public header (already above)
     text = text.replace('#ifndef IMGUI_DEFINE_MATH_OPERATORS\n#define IMGUI_DEFINE_MATH_OPERATORS\n#endif\n#include "tessera/tessera.h"\n', "")
     text = inline_fonts(text)
+    # the image decoder (third_party/stb, pinned), inlined where src/style/image_decode.cpp includes it
+    text = text.replace('#include "stb/stb_image.h"\n', read(os.path.join(root, "third_party", "stb", "stb_image.h")) + "\n")
     parts.append(f"// ---- {name} " + "-" * (90 - len(name)) + "\n" + text)
 
 header = f"""// Tessera {version} - a small, modern menu framework for Dear ImGui (>= 1.92).
@@ -85,7 +87,8 @@ header = f"""// Tessera {version} - a small, modern menu framework for Dear ImGu
 //     #include "tessera.h"
 // Everywhere else: #include "tessera.h". Add Dear ImGui's folder to your include path.
 //
-// Tessera: MIT. Inter: SIL Open Font License 1.1. Lucide: ISC. See the repository for the texts.
+// Tessera: MIT. Inter: SIL Open Font License 1.1. Lucide: ISC. stb_image: public domain / MIT (its
+// text is inline, below). See the repository for the others.
 """
 
 out = header + f"""

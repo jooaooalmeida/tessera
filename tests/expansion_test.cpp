@@ -249,6 +249,37 @@ void expansion_test(const ts::shell::Options& base) {
         frame(5);
     }
 
+    // ---- images: pixels, encoded bytes, URLs ----------------------------------------------------
+    {
+        namespace im = ts::image;
+        const uint8_t px[2 * 2 * 4] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128};
+        im::Image a = im::from_pixels(px, 2, 2);
+        CHECK(a.ready() && a.size().x == 2.f && a.frames() == 1);
+        CHECK(a.texture()._TexData != nullptr);   // made on first use (the test host accepts uploads)
+        // a 2x1 24-bit BMP, decoded in the background
+        const uint8_t bmp[] = {'B', 'M', 62, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0,
+                               8, 0, 0, 0, 0x13, 0x0B, 0, 0, 0x13, 0x0B, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0};
+        im::Image b = im::from_memory(bmp, sizeof bmp);
+        CHECK(b.valid());
+        for (int i = 0; i < 200 && b.state() == im::State::Loading; i++) frame(1);
+        CHECK(b.ready() && b.size().x == 2.f && b.size().y == 1.f);
+        im::Image junk = im::from_memory("not a picture at all", 20);
+        for (int i = 0; i < 200 && junk.state() == im::State::Loading; i++) frame(1);
+        CHECK(junk.state() == im::State::Failed && !junk.error().empty());
+        // URLs: https only (by default), nothing that could break out of the URL
+        CHECK(im::from_url("http://example.com/a.png").state() == im::State::Failed);
+        CHECK(im::from_url("https://example.com/a b.png").state() == im::State::Failed);
+        CHECK(im::from_url("file:///etc/passwd").state() == im::State::Failed);
+        CHECK(im::from_url("https://").state() == im::State::Failed);
+        CHECK(im::url_for("https://cdn.example.com/u/{name}.png", "nova") == "https://cdn.example.com/u/nova.png");
+        CHECK(im::url_for("https://cdn.example.com/u/{name}.png", "a/b?c=1&d") == "https://cdn.example.com/u/a%2Fb%3Fc%3D1%26d.png");
+        CHECK(im::url_for("https://x.test/{id}", "..") == "https://x.test/%2E%2E");
+        ts::Box box(ImVec2(10, 10), ImVec2(40, 40));
+        g_host_ui = [&] { ts::draw::image(box, a, {.rounding = 15.f, .dl = ImGui::GetForegroundDrawList()}); ts::draw::image(box, junk, {.dl = ImGui::GetForegroundDrawList()}); };
+        frame(3);
+        g_host_ui = nullptr;
+    }
+
     // ---- theme shape and tokens ------------------------------------------------------------------
     CHECK(near(ts::style::contrast(ImVec4(1, 1, 1, 1), ImVec4(0, 0, 0, 1)), 21.f));
     CHECK(near(ts::style::contrast(ImVec4(0.5f, 0.5f, 0.5f, 1), ImVec4(0.5f, 0.5f, 0.5f, 1)), 1.f));

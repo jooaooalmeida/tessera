@@ -42,6 +42,7 @@ const std::string& shell::user_name() { return ctx().user_name; }
 void shell::shutdown() {
     shell_ui_reset();
     if (!g_ctx) return;
+    images_shutdown();
     // fonts we added go with us, so init() again doesn't stack a second copy in the atlas
     if (g_ctx->fonts_loaded && ImGui::GetCurrentContext()) {
         ImGuiIO& io = ImGui::GetIO();

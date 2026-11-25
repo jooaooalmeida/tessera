@@ -15,7 +15,8 @@
 //     --size WxH        window size in points (default 1280x800)
 //     --configs DIR     use this config folder as-is (default: a fresh temporary one)
 //     --scale F         interface scale (1.25 = 125%)   --lang FILE  load a language file
-//     --set PATH=VALUE  set a setting before the first frame (bool, int or float), e.g. settings.theme.shape.roundness=0
+//     --set PATH=VALUE  set a setting before the first frame (bool, int or float), e.g. settings.theme.roundness=0
+//     --sleep MS        real milliseconds to wait each frame (pictures fetched from the web need real time)
 //   tessera_demo --export-lang FILE    write a translation template with every key, then exit
 //   tessera_demo --check-lang FILE     list what a language file is missing and what it has that nothing uses
 #pragma once
@@ -27,7 +28,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace shot {
@@ -51,6 +54,7 @@ struct Args {
     const char* check_lang = nullptr;
     const char* configs = nullptr;
     std::vector<std::string> sets;   // --set path=value
+    int sleep_ms = 0;                // --sleep
 };
 
 inline ImVec2 parse_xy(const char* s) { float x = 0, y = 0; sscanf(s, "%f,%f", &x, &y); return ImVec2(x, y); }
@@ -84,6 +88,7 @@ inline Args parse(int argc, char** argv) {
         else if (is("--check-lang")) a.check_lang = argv[++i];
         else if (is("--configs")) a.configs = argv[++i];
         else if (is("--set")) a.sets.push_back(argv[++i]);
+        else if (is("--sleep")) a.sleep_ms = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--light")) a.light = true;
         else if (!strcmp(argv[i], "--closed")) a.closed = true;
         else if (!strcmp(argv[i], "--toasts")) a.toasts = true;
@@ -142,6 +147,7 @@ inline bool after_init(const Args& a, int* exit_code) {
 // Feed this frame's simulated input. Call after the backends' NewFrame, before ImGui::NewFrame().
 inline void input(const Args& a, int frame) {
     ImGuiIO& io = ImGui::GetIO();
+    if (a.sleep_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(a.sleep_ms));
     io.DeltaTime = 1.f / 60.f;   // deterministic animations
     if (a.shift && frame == 1) { io.AddKeyEvent(ImGuiMod_Shift, true); io.AddKeyEvent(ImGuiKey_LeftShift, true); }
     int k = frame - 20;

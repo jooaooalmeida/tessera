@@ -401,4 +401,4 @@ which on a 2x screen moves glyphs by up to a pixel). Rows are laid out by carvin
 ## Licences
 
 Tessera: MIT. Dear ImGui: MIT. Inter: SIL Open Font License 1.1.
-Lucide: ISC.
+Lucide: ISC. stb_image (third_party/stb, pinned to nothings/stb 1da9ade): public domain / MIT.

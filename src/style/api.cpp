@@ -203,18 +203,21 @@ void skeleton(const Box& b, float rounding, ImDrawList* dl) {
     float f = std::fmod((float)ctx().time, period) / period;
     float band = std::max(80_dp, b.w() * 0.35f);
     float x = b.min.x - band + (b.w() + band * 2.f) * f;
-    ImVec4 lit = with_alpha(mix(t.hover, t.text, 0.08f), 1.f);
-    dl->PushClipRect(b.min, b.max, true);
-    int v0 = dl->VtxBuffer.Size;
-    dl->AddRectFilled(ImVec2(x - band * 0.5f, b.min.y), ImVec2(x + band * 0.5f, b.max.y), IM_COL32_WHITE, rounding);
-    ImVec4 l0 = with_alpha(lit, 0.f), l1 = with_alpha(lit, 0.55f * style_alpha_for(lit));
-    // fade the band in and out across its width
-    for (int i = v0; i < dl->VtxBuffer.Size; i++) {
-        float u = (dl->VtxBuffer[i].pos.x - (x - band * 0.5f)) / band;
-        float k = 1.f - std::fabs(u * 2.f - 1.f);
-        dl->VtxBuffer[i].col = ImGui::ColorConvertFloat4ToU32(mix(l0, l1, saturate(k)));
+    ImVec4 lit = with_alpha(mix(t.hover, t.text, 0.08f), 0.55f);
+    // the band in thin vertical slices, each cut to the shape's height at its x (rounded corners and
+    // circles keep their outline), brightest in the middle of the band
+    float r = std::min(rounding, std::min(b.w(), b.h()) * 0.5f);
+    const float slice = std::max(1.f, 2_dp);
+    for (float sx = std::max(b.min.x, x - band * 0.5f); sx < std::min(b.max.x, x + band * 0.5f); sx += slice) {
+        float x1 = std::min(sx + slice, b.max.x), mid = (sx + x1) * 0.5f;
+        float k = 1.f - std::fabs(((mid - (x - band * 0.5f)) / band) * 2.f - 1.f);
+        if (k <= 0.f) continue;
+        float inset = 0.f;   // how far the corners cut in at this x
+        float dx = mid < b.min.x + r ? b.min.x + r - mid : mid > b.max.x - r ? mid - (b.max.x - r) : 0.f;
+        if (dx > 0.f) inset = r - std::sqrt(std::max(0.f, r * r - dx * dx));
+        if (b.min.y + inset >= b.max.y - inset) continue;
+        dl->AddRectFilled(ImVec2(sx, b.min.y + inset), ImVec2(x1, b.max.y - inset), col(lit, saturate(k)));
     }
-    dl->PopClipRect();
 }
 
 void divider(const Box& b, const char* label, bool label_left, ImDrawList* dl) {

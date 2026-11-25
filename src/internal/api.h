@@ -257,6 +257,16 @@ void mirror_resume();
 void rigid_begin(ImDrawList* dl, const Box* box);   // what follows moves as one block (box: its logical extent; the mouse maps onto it)
 void rigid_end();
 
+// image*.cpp: pictures as textures, decoding (stb_image) and fetching
+struct DecodedImage { int w = 0, h = 0; std::vector<std::vector<uint8_t>> frames; std::vector<int> delays; std::string error; };
+DecodedImage decode_image(const uint8_t* data, size_t size, int max_pixels, int max_frames);   // any thread
+bool check_image_url(const std::string& url, bool allow_http, std::string* error);
+void fetch_image_bytes(const std::string& url, std::function<void(std::vector<uint8_t>, std::string)> done);   // background
+image::Options image_fetch_options();   // thread-safe copies
+image::Fetcher image_fetcher();
+void images_frame();      // apply finished decodes, free destroyed textures (every render)
+void images_shutdown();
+
 // fonts.cpp: the text fonts (Inter or the system's), Lucide and the system fallbacks
 void load_fonts(const Options& o);
 

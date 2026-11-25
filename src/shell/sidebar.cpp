@@ -19,7 +19,9 @@ static void draw_avatar(ImDrawList* dl, ImVec2 center, float r, float alpha) {
     const style::Colors& t = style::colors();
     ImVec2 a = center - ImVec2(r, r), b = center + ImVec2(r, r);
     ImTextureID avatar = shell::avatar();
-    if (avatar != ImTextureID_Invalid) dl->AddImageRounded(ImTextureRef(avatar), a, b, ImVec2(0, 0), ImVec2(1, 1), style::col(ImVec4(1, 1, 1, 1), alpha), r);
+    image::Image pic = shell::avatar_image();
+    if (pic.valid() && pic.state() != image::State::Failed) draw::image(Box(a, b), pic, {.rounding = r, .tint = ImVec4(1, 1, 1, alpha), .dl = dl});
+    else if (avatar != ImTextureID_Invalid) dl->AddImageRounded(ImTextureRef(avatar), a, b, ImVec2(0, 0), ImVec2(1, 1), style::col(ImVec4(1, 1, 1, 1), alpha), r);
     else draw::initials(center, r, shell::user_name(), style::mix(t.raised, t.accent, 0.22f), t.accent_text, alpha, dl);
     draw::stroke(Box(a, b), style::with_alpha(t.text, 0.08f), r, 1.f, alpha, dl);
     // online dot with a ring in the sidebar colour

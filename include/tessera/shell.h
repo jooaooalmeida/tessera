@@ -294,6 +294,9 @@ struct Options {
     std::string user_name = "Guest";        // the profile at the bottom of the sidebar (see set_user)
     std::string user_status = "Free plan";  // the line under it ("" hides it)
     ImTextureID avatar = ImTextureID_Invalid;   // optional profile picture (your backend's texture)
+    // A profile picture from the web: a URL template whose "{name}" becomes the user's name
+    // (image::url_for), e.g. "https://cdn.example.com/avatars/{name}.png". "" : none (initials).
+    std::string avatar_url;
     bool start_open = true;            // the menu is open on the first frame
     // Built-in screens. Each is opt-in to what it shows; the APIs behind them (ts::config,
     // ts::theme...) work either way.
@@ -314,6 +317,10 @@ const Options& options();
 const std::string& user_name();
 std::string user_status();
 ImTextureID avatar();
+// The profile picture as an image (set_avatar, or Options::avatar_url with the user's name); an
+// empty handle when there's none.
+image::Image avatar_image();
+void set_avatar(image::Image picture);
 void shutdown();
 void render();                         // call between ImGui::NewFrame() and ImGui::Render()
 

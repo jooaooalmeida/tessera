@@ -10,6 +10,7 @@ reference; regenerate with `python tools/check_api.py --emit`). Private plumbing
 - [ts::draw](draw.md)
 - [ts::font](font.md)
 - [ts::i18n](i18n.md)
+- [image.h](image.md)
 - [ts::input](input.md)
 - [ts::overlay](overlay.md)
 - [ts::scripts](scripts.md)
