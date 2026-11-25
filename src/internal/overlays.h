@@ -12,6 +12,12 @@ struct ToastItem {
     Toast type;
     float duration, age = 0.f, y = -1.f, in = 0.f;
     bool closing = false;
+    std::vector<shell::ToastAction> actions;   // buttons under the text
+    float progress = -1.f;                     // >= 0: a progress toast
+    float shown_progress = 0.f;                // eased toward progress
+    const char* icon = nullptr;                // instead of the type's
+    int count = 1;                             // merged repeats ("x3")
+    float bump = 0.f;                          // 1 -> 0 after a repeat: the count pops
 };
 
 namespace detail {

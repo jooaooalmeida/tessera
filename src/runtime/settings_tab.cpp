@@ -140,6 +140,12 @@ void build_settings_tab() {
         lang->on_change.push_back(apply_language_setting);
         c.language = Var<std::string>(lang);
     }
+    Group& nt = uis.group("Notifications", 0);
+    c.toast_corner = nt.combo("toast_corner", "Position", {"Bottom right", "Bottom left", "Top right", "Top left"}, (int)c.opt.toast_corner).local();
+    nt.button("Show an example", [] {
+        shell::notify("Notifications appear here", {.body = "Hover one to keep it. Repeats stack up instead of piling.", .seconds = 5.f,
+                                                     .actions = {{"Got it", [] {}}}});
+    }, TS_ICON_BELL);
     Group& a11y = uis.group("Accessibility", 1);
     c.reduced_motion = a11y.toggle("reduced_motion", "Reduce motion", false).local().tooltip("Fades instead of slides and zooms.");
     c.high_contrast = a11y.toggle("high_contrast", "High contrast", false).local().tooltip("Brighter text and visible edges.");

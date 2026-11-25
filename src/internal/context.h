@@ -183,6 +183,7 @@ struct ShellState {
     Var<bool> sidebar_collapsed;
     Var<float> anim_speed;
     Var<int> scale_pct;
+    Var<int> toast_corner;          // shell::Corner
     Var<bool> reduced_motion;
     Var<bool> high_contrast;
     Var<int> density;               // style::Density (theme)

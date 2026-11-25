@@ -399,6 +399,37 @@ void expansion_test(const ts::shell::Options& base) {
         frame(2);
     }
 
+    // ---- toasts: handles, repeats, progress, buttons --------------------------------------------------
+    {
+        namespace sh = ts::shell;
+        sh::dismiss_toasts();
+        frame(60);
+        sh::ToastHandle a = sh::notify("Same", "text", sh::Toast::Info, 0.5f);
+        sh::ToastHandle b = sh::notify("Same", "text", sh::Toast::Info, 0.5f);
+        CHECK(a.alive() && a.id() == b.id());   // merged into one
+        a.update("Renamed", "new body").type(sh::Toast::Success);
+        frame(70);                               // 0.5 s at 1/60 (the counter restarted at the repeat)
+        CHECK(!a.alive());
+        sh::ToastHandle p = sh::notify("Downloading", {.seconds = 0.2f, .progress = 0.f});
+        frame(40);
+        CHECK(p.alive());                        // a running progress toast waits for its work
+        p.progress(1.f);
+        frame(40);
+        CHECK(!p.alive());
+        int acted = 0;
+        sh::ToastHandle s = sh::notify("Sticky", {.seconds = 0.f, .actions = {{"Undo", [&] { acted++; }}}});
+        frame(120);
+        CHECK(s.alive());                        // seconds = 0: stays until dismissed
+        s.dismiss();
+        frame(2);
+        CHECK(!s.alive());
+        sh::ToastHandle gone;
+        gone.progress(0.5f).dismiss();           // an empty handle does nothing
+        CHECK(!gone.alive());
+        frame(60);
+        (void)acted;
+    }
+
     // ---- theme shape and tokens ------------------------------------------------------------------
     CHECK(near(ts::style::contrast(ImVec4(1, 1, 1, 1), ImVec4(0, 0, 0, 1)), 21.f));
     CHECK(near(ts::style::contrast(ImVec4(0.5f, 0.5f, 0.5f, 1), ImVec4(0.5f, 0.5f, 0.5f, 1)), 1.f));

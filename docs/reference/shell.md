@@ -276,6 +276,12 @@ enum class KeybindListMode {
 };
 ```
 
+Where toasts stack (Options::toast_corner; users pick it in Settings > Interface).
+
+```cpp
+enum class Corner : uint8_t { BottomRight, BottomLeft, TopRight, TopLeft };
+```
+
 How the menu starts (shell::init).
 
 ```cpp
@@ -303,6 +309,7 @@ struct Options {
     // io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad (Tessera's windows opt out of ImGui's
     // own navigation, so it doesn't fight this).
     bool navigation = true;
+    Corner toast_corner = Corner::BottomRight;  // where notifications stack (users change it in Settings)
     bool dark = true;  // start in dark mode (users switch in the top bar)
     ImVec4 accent = ImVec4(0.063f, 0.725f, 0.506f, 1.f);  // #10B981 emerald
     std::string config_dir = "configs";  // configs, themes and the per-machine values file
@@ -389,5 +396,45 @@ Notifications
 
 ```cpp
 enum class Toast : uint8_t { Info, Success, Warning, Error };
-void notify(std::string_view title, std::string_view body = {}, Toast type = Toast::Info, float seconds = 4.f);
+```
+
+A button on a toast ("Undo", "Open"). Clicking it runs on_click and closes the toast.
+
+```cpp
+struct ToastAction {
+    std::string label;
+    std::function<void()> on_click;
+};
+struct ToastOpts {
+    std::string body;  // the line(s) under the title
+    Toast type = Toast::Info;  // colour and icon
+    float seconds = 4.f;  // how long it stays (not counting hover); 0: until dismissed
+    std::vector<ToastAction> actions;  // up to 3 buttons under the text
+    float progress = -1.f;  // 0..1: a progress toast (it stays while below 1, then counts down)
+    const char* icon = nullptr;  // TS_ICON_* instead of the type's icon
+    bool merge = true;  // the same title, body and type as a toast on screen: that one
+                                       // counts up ("x2") and starts over instead of a second toast
+};
+// A toast on screen, to change or close later. Everything is a no-op once it has gone, so a handle
+// can be kept around safely (a download's toast that the user dismissed early).
+class ToastHandle {
+    ToastHandle() = default;
+    explicit ToastHandle(uint32_t id);
+    bool alive() const;  // still on screen (not closing)
+    const ToastHandle& update(std::string_view title, std::string_view body) const;  // new text
+    const ToastHandle& body(std::string_view body) const;  // new body only
+    const ToastHandle& type(Toast type) const;  // new colour and icon
+    // A progress toast's fraction (0..1). Reaching 1 starts its countdown (ToastOpts::seconds).
+    const ToastHandle& progress(float fraction) const;
+    const ToastHandle& keep() const;  // starts its time over
+    void dismiss() const;  // slides it away
+    uint32_t id() const;
+```
+
+A toast: a title, an optional body, a type and how long it stays (hovering pauses it). The handle updates or closes it later; the ToastOpts form adds buttons, progress and an icon.
+
+```cpp
+ToastHandle notify(std::string_view title, std::string_view body = {}, Toast type = Toast::Info, float seconds = 4.f);  // shorthand
+ToastHandle notify(std::string_view title, const ToastOpts& opts);  // with buttons, progress, an icon...
+void dismiss_toasts();  // every toast on screen
 ```

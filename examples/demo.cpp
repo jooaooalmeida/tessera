@@ -24,6 +24,8 @@ ts::Ref<bool>* g_bhop = nullptr;
 float g_time = 0.f;
 // the Components tab's pretend download (Progress rows read it every frame)
 float g_download = 0.f;
+float g_toast_progress = -1.f;            // the "Progress" toast's upload (Visuals > World)
+ts::shell::ToastHandle g_progress_toast;
 bool g_downloading = true;
 
 // a muted, wrapping line under plain-value controls
@@ -343,6 +345,22 @@ void demo_build() {
         n.button("Success", [] { notify("Saved", "Everything went fine.", Toast::Success); }, TS_ICON_CIRCLE_CHECK);
         n.button("Warning", [] { notify("Careful", "Something needs your attention.", Toast::Warning); }, TS_ICON_TRIANGLE_ALERT);
         n.button("Error", [] { notify("Something failed", "The action could not be completed.", Toast::Error); }, TS_ICON_CIRCLE_X);
+        n.buttons({
+            {.label = "Undo", .on_click = [] {
+                 notify("Config deleted", {.body = "\"Legit\" was moved to the bin.", .type = Toast::Warning, .seconds = 8.f,
+                                           .actions = {{"Undo", [] { notify("Restored", "\"Legit\" is back.", Toast::Success, 2.f); }}, {"Details", [] {}}}});
+             }, .icon = TS_ICON_MOUSE_POINTER_CLICK},
+            {.label = "Upload", .on_click = [] {
+                 g_toast_progress = 0.f;
+                 g_progress_toast = notify("Uploading clip", {.body = "clip_0412.mp4", .seconds = 2.5f, .progress = 0.f, .icon = TS_ICON_UPLOAD});
+             }, .icon = TS_ICON_UPLOAD},
+            {.label = "Repeat", .on_click = [] { notify("Enemy spotted", "North-east, 40 m", Toast::Info, 3.f); }, .icon = TS_ICON_COPY},
+        });
+        n.buttons({
+            {.label = "Sticky", .on_click = [] { notify("Stays until closed", {.body = "seconds = 0. Click it, or Dismiss all.", .seconds = 0.f}); }, .icon = TS_ICON_PIN},
+            {.label = "Dismiss all", .on_click = [] { dismiss_toasts(); }, .icon = TS_ICON_X},
+        });
+        n.text("Repeats count up (x2, x3...) instead of piling up. The corner is a user choice: Settings > Interface > Notifications.");
     }
 
     // ---- Movement ------------------------------------------------------------------------------
@@ -883,6 +901,13 @@ void demo_frame() {
     static float acc = 0.f;
     acc += ImGui::GetIO().DeltaTime;
     while (acc > 1.f / 60.f) { acc -= 1.f / 60.f; g_speed->push(v); }
+
+    // the "Progress" toast's upload: a few seconds, then the toast says it's done and counts down
+    if (g_toast_progress >= 0.f && g_progress_toast.alive()) {
+        g_toast_progress = std::min(1.f, g_toast_progress + ImGui::GetIO().DeltaTime / 3.f);
+        g_progress_toast.progress(g_toast_progress);
+        if (g_toast_progress >= 1.f) { g_progress_toast.update("Uploaded", "clip_0412.mp4 is online").type(ts::shell::Toast::Success); g_toast_progress = -1.f; }
+    }
 
     // the Components tab's download fills in about 20 s, then waits for "Restart download"
     if (g_downloading) {
