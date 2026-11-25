@@ -137,9 +137,17 @@ Folded fold_text(std::string_view s) {
 static bool word_char(char ch) { return (unsigned char)ch >= 0x80 || std::isalnum((unsigned char)ch); }
 
 // Optimal string alignment distance (a swap of two neighbours counts as one edit), capped at cap + 1.
+// Search runs it a lot (every word of every row while typing), so short words stay on the stack.
 static int edit_distance(std::string_view a, std::string_view b, int cap) {
     if ((int)a.size() - (int)b.size() > cap || (int)b.size() - (int)a.size() > cap) return cap + 1;
-    std::vector<int> prev2(b.size() + 1), prev(b.size() + 1), cur(b.size() + 1);
+    constexpr size_t kStack = 48;
+    int stack[3][kStack + 1];
+    std::vector<int> heap;
+    int *prev2 = stack[0], *prev = stack[1], *cur = stack[2];
+    if (b.size() > kStack) {
+        heap.resize((b.size() + 1) * 3);
+        prev2 = heap.data(); prev = prev2 + b.size() + 1; cur = prev + b.size() + 1;
+    }
     for (size_t j = 0; j <= b.size(); j++) prev[j] = (int)j;
     for (size_t i = 1; i <= a.size(); i++) {
         cur[0] = (int)i;
@@ -151,8 +159,10 @@ static int edit_distance(std::string_view a, std::string_view b, int cap) {
             best = std::min(best, cur[j]);
         }
         if (best > cap) return cap + 1;
-        prev2.swap(prev);
-        prev.swap(cur);
+        int* t = prev2;
+        prev2 = prev;
+        prev = cur;
+        cur = t;
     }
     return prev[b.size()];
 }
@@ -160,21 +170,24 @@ static int edit_distance(std::string_view a, std::string_view b, int cap) {
 int fuzzy_score(std::string_view text, std::string_view query, std::vector<std::pair<int, int>>* spans) {
     Folded hay = fold_text(text);
     Folded q = fold_text(query);
-    std::vector<std::string> words;
+    std::vector<std::string_view> words;
     {
-        std::string cur;
-        for (char ch : q.text) {
-            if (ch == ' ' || ch == '\t') { if (!cur.empty()) words.push_back(cur); cur.clear(); }
-            else cur += ch;
+        std::string_view all = q.text;
+        size_t i = 0;
+        while (i < all.size()) {
+            while (i < all.size() && (all[i] == ' ' || all[i] == '\t')) i++;
+            size_t e = i;
+            while (e < all.size() && all[e] != ' ' && all[e] != '\t') e++;
+            if (e > i) words.push_back(all.substr(i, e - i));
+            i = e;
         }
-        if (!cur.empty()) words.push_back(cur);
     }
     if (spans) spans->clear();
     if (words.empty()) return 0;
     const std::string& h = hay.text;
     auto span = [&](size_t a, size_t b) { if (spans) spans->push_back({(int)hay.at[a], (int)hay.at[std::min(b, h.size())]}); };
     int score = 0;
-    for (const std::string& w : words) {
+    for (std::string_view w : words) {
         // a word start beats the middle of a word; both beat a typo
         size_t at = 0, found = std::string::npos;
         bool start = false;
@@ -199,6 +212,14 @@ int fuzzy_score(std::string_view text, std::string_view query, std::vector<std::
             for (int extra = -cap; extra <= cap; extra++) {
                 int len = (int)w.size() + extra;
                 if (len < 1 || len > (int)word.size()) continue;
+                // two edits change at most two of the first three letters: a cheap way out
+                if (cap < 3 && w.size() >= 3 && len >= 3) {
+                    int same = 0;
+                    for (int a = 0; a < 3; a++)
+                        for (int b = std::max(0, a - cap); b <= std::min(2, a + cap); b++)
+                            if (w[(size_t)a] == word[(size_t)b]) { same++; break; }
+                    if (same < 3 - cap) continue;
+                }
                 int d = edit_distance(w, word.substr(0, (size_t)len), cap);
                 if (d < best) { best = d; best_at = i; best_len = (size_t)len; }
             }

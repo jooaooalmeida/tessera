@@ -133,6 +133,10 @@ struct State {
     std::unordered_map<const shell::Group*, float> heights;
     std::unordered_map<std::string, float> search_heights;
     std::vector<shell::RowView> search_items;
+    // which rows match the search, kept while the search (and language) stays the same: matching
+    // every row every frame would cost milliseconds in a big app
+    std::string search_key;
+    std::unordered_map<ImGuiID, bool> search_hits;
     shell::RowView flash;           // a result opened from search pulses for a moment
     float flash_t = 0.f;
     bool flash_scroll = false;

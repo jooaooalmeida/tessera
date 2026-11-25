@@ -30366,9 +30366,17 @@ Folded fold_text(std::string_view s) {
 static bool word_char(char ch) { return (unsigned char)ch >= 0x80 || std::isalnum((unsigned char)ch); }
 
 // Optimal string alignment distance (a swap of two neighbours counts as one edit), capped at cap + 1.
+// Search runs it a lot (every word of every row while typing), so short words stay on the stack.
 static int edit_distance(std::string_view a, std::string_view b, int cap) {
     if ((int)a.size() - (int)b.size() > cap || (int)b.size() - (int)a.size() > cap) return cap + 1;
-    std::vector<int> prev2(b.size() + 1), prev(b.size() + 1), cur(b.size() + 1);
+    constexpr size_t kStack = 48;
+    int stack[3][kStack + 1];
+    std::vector<int> heap;
+    int *prev2 = stack[0], *prev = stack[1], *cur = stack[2];
+    if (b.size() > kStack) {
+        heap.resize((b.size() + 1) * 3);
+        prev2 = heap.data(); prev = prev2 + b.size() + 1; cur = prev + b.size() + 1;
+    }
     for (size_t j = 0; j <= b.size(); j++) prev[j] = (int)j;
     for (size_t i = 1; i <= a.size(); i++) {
         cur[0] = (int)i;
@@ -30380,8 +30388,10 @@ static int edit_distance(std::string_view a, std::string_view b, int cap) {
             best = std::min(best, cur[j]);
         }
         if (best > cap) return cap + 1;
-        prev2.swap(prev);
-        prev.swap(cur);
+        int* t = prev2;
+        prev2 = prev;
+        prev = cur;
+        cur = t;
     }
     return prev[b.size()];
 }
@@ -30389,21 +30399,24 @@ static int edit_distance(std::string_view a, std::string_view b, int cap) {
 int fuzzy_score(std::string_view text, std::string_view query, std::vector<std::pair<int, int>>* spans) {
     Folded hay = fold_text(text);
     Folded q = fold_text(query);
-    std::vector<std::string> words;
+    std::vector<std::string_view> words;
     {
-        std::string cur;
-        for (char ch : q.text) {
-            if (ch == ' ' || ch == '\t') { if (!cur.empty()) words.push_back(cur); cur.clear(); }
-            else cur += ch;
+        std::string_view all = q.text;
+        size_t i = 0;
+        while (i < all.size()) {
+            while (i < all.size() && (all[i] == ' ' || all[i] == '\t')) i++;
+            size_t e = i;
+            while (e < all.size() && all[e] != ' ' && all[e] != '\t') e++;
+            if (e > i) words.push_back(all.substr(i, e - i));
+            i = e;
         }
-        if (!cur.empty()) words.push_back(cur);
     }
     if (spans) spans->clear();
     if (words.empty()) return 0;
     const std::string& h = hay.text;
     auto span = [&](size_t a, size_t b) { if (spans) spans->push_back({(int)hay.at[a], (int)hay.at[std::min(b, h.size())]}); };
     int score = 0;
-    for (const std::string& w : words) {
+    for (std::string_view w : words) {
         // a word start beats the middle of a word; both beat a typo
         size_t at = 0, found = std::string::npos;
         bool start = false;
@@ -30428,6 +30441,14 @@ int fuzzy_score(std::string_view text, std::string_view query, std::vector<std::
             for (int extra = -cap; extra <= cap; extra++) {
                 int len = (int)w.size() + extra;
                 if (len < 1 || len > (int)word.size()) continue;
+                // two edits change at most two of the first three letters: a cheap way out
+                if (cap < 3 && w.size() >= 3 && len >= 3) {
+                    int same = 0;
+                    for (int a = 0; a < 3; a++)
+                        for (int b = std::max(0, a - cap); b <= std::min(2, a + cap); b++)
+                            if (w[(size_t)a] == word[(size_t)b]) { same++; break; }
+                    if (same < 3 - cap) continue;
+                }
                 int d = edit_distance(w, word.substr(0, (size_t)len), cap);
                 if (d < best) { best = d; best_at = i; best_len = (size_t)len; }
             }
@@ -31243,6 +31264,10 @@ struct State {
     std::unordered_map<const shell::Group*, float> heights;
     std::unordered_map<std::string, float> search_heights;
     std::vector<shell::RowView> search_items;
+    // which rows match the search, kept while the search (and language) stays the same: matching
+    // every row every frame would cost milliseconds in a big app
+    std::string search_key;
+    std::unordered_map<ImGuiID, bool> search_hits;
     shell::RowView flash;           // a result opened from search pulses for a moment
     float flash_t = 0.f;
     bool flash_scroll = false;
@@ -31772,6 +31797,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
         y += th + 8_dp;
     }
     const float inner = w - pad * 2.f;
+    const float view_top = ImGui::GetWindowPos().y - 200_dp, view_bottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() + 200_dp;
     if (!group_on) ImGui::BeginDisabled();
     ImGui::PushClipRect(ImVec2(pos.x + 1_dp, pos.y), ImVec2(pos.x + w - 1_dp, FLT_MAX), true);   // rows stay inside the card
     for (const shell::RowView& it : card.items) {
@@ -31798,6 +31824,11 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
         }
         // search: the keyboard-selected result gets a ring; a jumped-to setting pulses
         bool selected = search[0] && st.search_sel >= 0 && st.search_sel < (int)st.search_items.size() && st.search_items[(size_t)st.search_sel] == it;
+        // well out of view: only its space (a search lists thousands of rows in one card)
+        if ((ip.y > view_bottom || ip.y + h < view_top) && !selected && !st.nav_scroll && !(it == st.flash && st.flash_scroll)) {
+            y += h + 6_dp;
+            continue;
+        }
         float sel = animation::anim(it.id() ^ 0x5E1u, selected ? 1.f : 0.f, 20.f);
         if (sel > 0.01f) {
             dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), style::col(t.accent, 0.07f * sel), 8_rd);
@@ -31841,10 +31872,20 @@ static void draw_groups(std::vector<CardSpec>& cards, float w) {
     float colw = one_column ? w : std::floor((w - gap) * 0.5f);
     ImVec2 origin = ImGui::GetCursorScreenPos();
     float colh[2] = {0.f, 0.f};
+    // cards scrolled well out of view keep last frame's height and aren't drawn (a search over a
+    // big app lists thousands of rows); not while a row is being scrolled to
+    State& st = state();
+    const float view_top = ImGui::GetWindowPos().y - 200_dp, view_bottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() + 200_dp;
+    const bool may_skip = !st.nav_scroll && !st.flash_scroll;
+    auto draw_or_skip = [&](const CardSpec& card, ImVec2 p, float cw) {
+        float known = *card.height;
+        if (may_skip && known > 0.f && (p.y > view_bottom || p.y + known < view_top)) return known;
+        return draw_group(dl, card, p, cw);
+    };
     for (auto& card : cards) {
         if (card.column == 2 || one_column) {   // full width: under everything so far
             float y = std::max(colh[0], colh[1]);
-            float h = draw_group(dl, card, ImVec2(origin.x, origin.y + y), w);
+            float h = draw_or_skip(card, ImVec2(origin.x, origin.y + y), w);
             *card.height = h;
             colh[0] = colh[1] = y + h + gap;
             continue;
@@ -31852,7 +31893,7 @@ static void draw_groups(std::vector<CardSpec>& cards, float w) {
         int ci = card.column;
         if (ci < 0 || ci > 1) ci = colh[1] < colh[0] - 1.f ? 1 : 0;
         ImVec2 p(origin.x + ci * (colw + gap), origin.y + colh[ci]);
-        float h = draw_group(dl, card, p, colw);
+        float h = draw_or_skip(card, p, colw);
         *card.height = h;
         colh[ci] += h + gap;
     }
@@ -31944,6 +31985,8 @@ void draw_content(float w) {
     st.search_items.clear();
     const char* search = shell::search();
     if (search[0]) {
+        std::string key = std::string(search) + '\x1f' + i18n::builtin("ui.no_results");
+        if (key != st.search_key) { st.search_key = std::move(key); st.search_hits.clear(); }
         std::vector<shell::Tab*> all = shell::tabs();
         if (shell::Tab* st_tab = shell::settings_tab(); st_tab && shell::options().settings) all.push_back(st_tab);   // the Settings screen is searchable too
         for (shell::Tab* tab : all) {
@@ -31958,7 +32001,9 @@ void draw_content(float w) {
                     for (const shell::RowView& it : g->hidden() ? std::vector<shell::RowView>() : g->rows()) {
                         if (!it.has_value()) continue;   // display-only rows
                         if (!it.visible()) continue;
-                        if (it.matches(search)) card.items.push_back(it);
+                        auto hit = st.search_hits.try_emplace(it.id(), false);
+                        if (hit.second) hit.first->second = it.matches(search);   // a row not seen with this search yet
+                        if (hit.first->second) card.items.push_back(it);
                     }
                 if (card.items.empty()) continue;
                 card.height = &st.search_heights[card.title + "/" + card.crumb];

@@ -151,6 +151,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
         y += th + 8_dp;
     }
     const float inner = w - pad * 2.f;
+    const float view_top = ImGui::GetWindowPos().y - 200_dp, view_bottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() + 200_dp;
     if (!group_on) ImGui::BeginDisabled();
     ImGui::PushClipRect(ImVec2(pos.x + 1_dp, pos.y), ImVec2(pos.x + w - 1_dp, FLT_MAX), true);   // rows stay inside the card
     for (const shell::RowView& it : card.items) {
@@ -177,6 +178,11 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
         }
         // search: the keyboard-selected result gets a ring; a jumped-to setting pulses
         bool selected = search[0] && st.search_sel >= 0 && st.search_sel < (int)st.search_items.size() && st.search_items[(size_t)st.search_sel] == it;
+        // well out of view: only its space (a search lists thousands of rows in one card)
+        if ((ip.y > view_bottom || ip.y + h < view_top) && !selected && !st.nav_scroll && !(it == st.flash && st.flash_scroll)) {
+            y += h + 6_dp;
+            continue;
+        }
         float sel = animation::anim(it.id() ^ 0x5E1u, selected ? 1.f : 0.f, 20.f);
         if (sel > 0.01f) {
             dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), style::col(t.accent, 0.07f * sel), 8_rd);
@@ -220,10 +226,20 @@ static void draw_groups(std::vector<CardSpec>& cards, float w) {
     float colw = one_column ? w : std::floor((w - gap) * 0.5f);
     ImVec2 origin = ImGui::GetCursorScreenPos();
     float colh[2] = {0.f, 0.f};
+    // cards scrolled well out of view keep last frame's height and aren't drawn (a search over a
+    // big app lists thousands of rows); not while a row is being scrolled to
+    State& st = state();
+    const float view_top = ImGui::GetWindowPos().y - 200_dp, view_bottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() + 200_dp;
+    const bool may_skip = !st.nav_scroll && !st.flash_scroll;
+    auto draw_or_skip = [&](const CardSpec& card, ImVec2 p, float cw) {
+        float known = *card.height;
+        if (may_skip && known > 0.f && (p.y > view_bottom || p.y + known < view_top)) return known;
+        return draw_group(dl, card, p, cw);
+    };
     for (auto& card : cards) {
         if (card.column == 2 || one_column) {   // full width: under everything so far
             float y = std::max(colh[0], colh[1]);
-            float h = draw_group(dl, card, ImVec2(origin.x, origin.y + y), w);
+            float h = draw_or_skip(card, ImVec2(origin.x, origin.y + y), w);
             *card.height = h;
             colh[0] = colh[1] = y + h + gap;
             continue;
@@ -231,7 +247,7 @@ static void draw_groups(std::vector<CardSpec>& cards, float w) {
         int ci = card.column;
         if (ci < 0 || ci > 1) ci = colh[1] < colh[0] - 1.f ? 1 : 0;
         ImVec2 p(origin.x + ci * (colw + gap), origin.y + colh[ci]);
-        float h = draw_group(dl, card, p, colw);
+        float h = draw_or_skip(card, p, colw);
         *card.height = h;
         colh[ci] += h + gap;
     }
@@ -323,6 +339,8 @@ void draw_content(float w) {
     st.search_items.clear();
     const char* search = shell::search();
     if (search[0]) {
+        std::string key = std::string(search) + '\x1f' + i18n::builtin("ui.no_results");
+        if (key != st.search_key) { st.search_key = std::move(key); st.search_hits.clear(); }
         std::vector<shell::Tab*> all = shell::tabs();
         if (shell::Tab* st_tab = shell::settings_tab(); st_tab && shell::options().settings) all.push_back(st_tab);   // the Settings screen is searchable too
         for (shell::Tab* tab : all) {
@@ -337,7 +355,9 @@ void draw_content(float w) {
                     for (const shell::RowView& it : g->hidden() ? std::vector<shell::RowView>() : g->rows()) {
                         if (!it.has_value()) continue;   // display-only rows
                         if (!it.visible()) continue;
-                        if (it.matches(search)) card.items.push_back(it);
+                        auto hit = st.search_hits.try_emplace(it.id(), false);
+                        if (hit.second) hit.first->second = it.matches(search);   // a row not seen with this search yet
+                        if (hit.first->second) card.items.push_back(it);
                     }
                 if (card.items.empty()) continue;
                 card.height = &st.search_heights[card.title + "/" + card.crumb];

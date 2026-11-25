@@ -17,6 +17,7 @@ option(TESSERA_FREETYPE       "Rasterize fonts with FreeType (sharper, recommend
 option(TESSERA_BUILD_EXAMPLES "Build the demo hosts (GLFW + Metal on macOS, Win32 + DX11 on Windows, GLFW + OpenGL 3 everywhere)" ${_top})
 option(TESSERA_EXAMPLE_SDL3   "Also build the SDL3 + OpenGL 3 demo (downloads SDL3)" OFF)
 option(TESSERA_BUILD_TESTS    "Build the config codec and smoke tests" ${_top})
+option(TESSERA_BUILD_BENCH    "Build the benchmarks (tessera_bench; build it in Release)" ${_top})
 
 set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui)
 
@@ -103,6 +104,13 @@ if(TESSERA_BUILD_TESTS)
     if(Python3_FOUND)
         add_test(NAME api_docs COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_api.py --strict)
     endif()
+endif()
+
+# --- Benchmarks -------------------------------------------------------------------------------
+# Headless frame times, search, configs and matching: bench/bench.cpp
+if(TESSERA_BUILD_BENCH)
+    add_executable(tessera_bench bench/bench.cpp)
+    target_link_libraries(tessera_bench PRIVATE tessera)
 endif()
 
 # --- Demo hosts -------------------------------------------------------------------------------
