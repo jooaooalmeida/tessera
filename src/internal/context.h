@@ -91,6 +91,10 @@ struct ScriptsState {
     std::vector<std::string> applied;           // what the callbacks were last told
     std::unordered_map<std::string, std::string> errors;   // scripts::set_error
     Tab* tab = nullptr;
+    std::unordered_map<std::string, std::vector<scripts::LogLine>> logs;   // scripts::log
+    std::unordered_map<std::string, Group*> groups;          // scripts::group
+    std::unordered_map<std::string, int64_t> watched;        // modified times of scripts that are on
+    double watch_at = 0.0;                                   // last check
 };
 
 // ui/*: popups, tooltips, control state, key capture

@@ -19,6 +19,41 @@
 #endif
 
 namespace {
+// What a scripting runtime would do when a script starts or reloads, minus running it: the demo
+// reads "-- @toggle id Label" and "-- @slider id min max default Label" lines and declares those
+// settings (scripts::group), and logs what it found (scripts::log). Your runtime would do this from
+// the script's own calls instead.
+void demo_script_load(const ts::scripts::Script& s) {
+    using namespace ts;
+    std::string text = scripts::read(s.name);
+    int declared = 0, functions = 0, lines = 0;
+    size_t at = 0;
+    while (at <= text.size()) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        lines++;
+        if (line.find("function ") != std::string::npos) functions++;
+        if (line.find("print(") != std::string::npos) scripts::log(s.name, "print: " + line.substr(line.find("print(")));
+        char id[64] = {}, label[128] = {};
+        float lo = 0, hi = 0, def = 0;
+        if (sscanf(line.c_str(), "-- @toggle %63s %127[^\r\n]", id, label) == 2) {
+            scripts::group(s.name).toggle(id, label, false);
+            declared++;
+        } else if (sscanf(line.c_str(), "-- @slider %63s %f %f %f %127[^\r\n]", id, &lo, &hi, &def, label) == 5) {
+            scripts::group(s.name).slider(id, label, lo, hi, def, "%.0f");
+            declared++;
+        }
+    }
+    char msg[160];
+    snprintf(msg, sizeof msg, "Loaded %d lines: %d functions, %d settings", lines, functions, declared);
+    scripts::log(s.name, msg);
+    if (functions == 0) scripts::log(s.name, "No function to call: the script does nothing", scripts::Level::Warning);
+    scripts::set_error(s.name, s.bytes == 0 ? "Empty file: nothing to run" : "");
+    if (s.bytes == 0) scripts::log(s.name, "Empty file", scripts::Level::Error);
+}
+
 ts::overlay::Graph* g_speed = nullptr;
 ts::Ref<bool>* g_bhop = nullptr;
 float g_time = 0.f;
@@ -884,16 +919,20 @@ void demo_build() {
     scripts::enable({
         .dir = "scripts",
         .extension = ".lua",
-        .new_script = "-- runs while it's switched on\nlocal frames = 0\n\nfunction on_frame()\n    frames = frames + 1\nend\n",
+        // the header (@name, @description, @author, @version) shows in the list; a name with a
+        // slash ("aim/new") makes the script in a subfolder
+        .new_script = "-- @name New script\n-- @description Runs while it's switched on.\n-- @author nova\n-- @version 0.1\n-- @toggle verbose Print every frame\n\nlocal frames = 0\n\nfunction on_frame()\n    frames = frames + 1\nend\n",
         .on_enable = [](const scripts::Script& s) {
-            scripts::set_error(s.name, s.bytes == 0 ? "Empty file: nothing to run" : "");
+            demo_script_load(s);
             shell::notify(s.name, "Started (the demo doesn't run Lua, but your app would here)", Toast::Success, 2.f);
         },
-        .on_disable = [](const scripts::Script& s) { shell::notify(s.name, "Stopped", Toast::Info, 2.f); },
-        .on_save = [](const scripts::Script& s) { shell::notify(s.name, "Reloaded after saving", Toast::Info, 2.f); },
+        .on_disable = [](const scripts::Script& s) { scripts::log(s.name, "Stopped"); shell::notify(s.name, "Stopped", Toast::Info, 2.f); },
+        // saved in the editor, or changed on disk by another editor (Options::watch)
+        .on_save = [](const scripts::Script& s) { scripts::log(s.name, "Reloaded"); demo_script_load(s); },
     });
-    if (scripts::list().empty()) {   // a first script to look at
-        scripts::write("welcome", "-- Scripts live in the scripts folder. Switch them on and off here;\n-- the app decides what running one means.\n\nlocal greeting = \"Hello from Lua\"\n\nfunction on_load()\n    print(greeting)\n    for i = 1, 3 do\n        print(\"tick\", i * 0.5)\n    end\nend\n");
+    if (scripts::list().empty()) {   // first scripts to look at: one in the folder, one in a subfolder
+        scripts::write("welcome", "-- @name Welcome\n-- @description Scripts live in the scripts folder. Switch them on and off here; the app decides what running one means.\n-- @author Tessera\n-- @version 1.0\n-- @toggle greet Greet on load\n-- @slider ticks 1 10 3 Ticks\n\nlocal greeting = \"Hello from Lua\"\n\nfunction on_load()\n    print(greeting)\n    for i = 1, 3 do\n        print(\"tick\", i * 0.5)\n    end\nend\n");
+        scripts::write("movement/auto_strafe", "-- @name Auto strafe\n-- @description Steers in the air for you. Its settings appear under the list while it's on.\n-- @author kairo\n-- @version 2.3\n-- @slider smooth 0 100 40 Smoothing\n-- @toggle only_air Only in the air\n\nfunction on_frame()\nend\n");
     }
 
     // the profile menu (a click on the profile at the bottom of the sidebar) takes the app's own items

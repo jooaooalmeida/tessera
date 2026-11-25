@@ -5388,8 +5388,14 @@ void dismiss_toasts();                 // every toast on screen
 
 } // namespace shell
 } // namespace ts
-// ts::scripts: an opt-in Scripts tab - script files in a folder, switched on and off, edited in a
-// code editor over the menu. Tessera manages the files and the switches; running them is yours.
+// ts::scripts: an opt-in Scripts tab - script files in a folder (and its subfolders), switched on
+// and off, edited in a code editor over the menu, with a log each and settings they declare.
+// Tessera manages the files, the switches, the log and the settings; running them is yours.
+// A script describes itself in comments at its top (any of --, //, # or ;):
+//   -- @name Auto pistol
+//   -- @description Fires as fast as the game allows.
+//   -- @author nova
+//   -- @version 1.2
 //   ts::scripts::enable({.extension = ".lua",
 //                        .on_enable = [](const ts::scripts::Script& s) { vm.run(s.path); },
 //                        .on_disable = [](const ts::scripts::Script& s) { vm.stop(s.name); }});
@@ -5400,12 +5406,23 @@ namespace scripts {
 
 // A script file in the scripts folder.
 struct Script {
-    std::string name;        // the file name without its extension (what the tab shows)
+    std::string name;        // the path in the folder without the extension ("aim/auto_pistol"): its id
     std::string path;        // the file, relative to the working directory like Options::dir
     bool enabled = false;    // switched on in the Scripts tab
     int64_t modified = 0;    // last write, seconds since the epoch
     size_t bytes = 0;        // file size
     std::string error;       // the last error you reported (set_error), shown under it; "" when fine
+    // from the comments at its top (see above); "" when it doesn't say
+    std::string title, description, author, version;
+    std::string folder;      // the subfolder it's in ("" : the folder itself)
+};
+
+// A line in a script's log (log()): shown in its editor, under the code.
+enum class Level : uint8_t { Info, Warning, Error };
+struct LogLine {
+    int64_t time = 0;        // seconds since the epoch
+    Level level = Level::Info;
+    std::string text;
 };
 
 // How the Scripts tab works (enable()).
@@ -5421,6 +5438,9 @@ struct Options {
     std::function<void(const Script&)> on_enable = nullptr;
     std::function<void(const Script&)> on_disable = nullptr;
     std::function<void(const Script&)> on_save = nullptr;
+    // A script that's on and changes on disk (edited in another editor) counts as saved: on_save
+    // runs, so it reloads. Checked about once a second.
+    bool watch = true;
 };
 
 // Add the Scripts tab (at the bottom of the sidebar, above Configs) after shell::init(). Which
@@ -5445,6 +5465,18 @@ bool rename(std::string_view from, std::string_view to);
 void set_error(std::string_view name, std::string_view message);
 // Open the Scripts tab with the script in the editor.
 void edit(std::string_view name);
+
+// A script's log: what it printed, warnings, errors. The newest 300 lines are kept per script.
+void log(std::string_view name, std::string_view text, Level level = Level::Info);
+std::vector<LogLine> log_lines(std::string_view name);
+void clear_log(std::string_view name);
+
+// A card of settings for a script, under the list in the Scripts tab while the script is on. Its
+// values are saved with configs under the script's name. Declaring a row with an id the card has
+// already returns that row with the new options (a script reloading declares them again) and
+// keeps the value.
+//   on_enable: [](const Script& s) { auto& g = ts::scripts::group(s.name); g.slider("delay", "Delay", 0, 500, 50); }
+shell::Group& group(std::string_view name);
 
 } // namespace scripts
 } // namespace ts
@@ -5714,6 +5746,8 @@ struct GroupState final : shell::Group {
     int column_;
     bool actions_ = true;                      // Subtab::group's actions: the reset / copy / paste menu
     bool hidden_ = false;                      // drawn elsewhere (an overlay's right-click menu)
+    std::string path_prefix_;                  // settings path instead of the page's ("scripts.<script>")
+    bool redeclare_ = false;                   // a row added again by id replaces it (scripts::group)
     float height_ = 0.f;
     Setting* header_ = nullptr;
     std::vector<std::unique_ptr<Row>> items_;
@@ -5981,6 +6015,10 @@ struct ScriptsState {
     std::vector<std::string> applied;           // what the callbacks were last told
     std::unordered_map<std::string, std::string> errors;   // scripts::set_error
     Tab* tab = nullptr;
+    std::unordered_map<std::string, std::vector<scripts::LogLine>> logs;   // scripts::log
+    std::unordered_map<std::string, Group*> groups;          // scripts::group
+    std::unordered_map<std::string, int64_t> watched;        // modified times of scripts that are on
+    double watch_at = 0.0;                                   // last check
 };
 
 // ui/*: popups, tooltips, control state, key capture
@@ -7583,6 +7621,17 @@ static const UiString kUi[] = {
     {"ui.key_shared", "already in use"},
     {"ui.recent_searches", "Recent searches"},
     {"ui.search_configs", "Search configs"},
+    {"ui.search_scripts", "Search scripts"},
+    {"ui.sort_on_first", "On first"},
+    {"ui.sort_changed", "Recently changed"},
+    {"ui.script_reloaded", "Changed on disk: reloaded"},
+    {"ui.log", "Log"},
+    {"ui.log_empty", "Nothing logged yet."},
+    {"ui.clear_log", "Clear"},
+    {"ui.show_log", "Show log"},
+    {"ui.log_count", "%d logged"},
+    {"ui.no_script_matches", "No script matches"},
+    {"ui.by_author", "by %s"},
     {"ui.sort_newest", "Newest"},
     {"ui.sort_name", "Name"},
     {"ui.sort_author", "Author"},
@@ -28904,6 +28953,7 @@ shell::Group& shell::Subtab::group(std::string_view name, int column, bool actio
 }
 
 std::string Group::path(std::string_view id) const {
+    if (!path_prefix_.empty()) return path_prefix_ + "." + std::string(id);
     std::string p = parent_->parent_->slug_;
     if (!parent_->slug_.empty()) p += "." + parent_->slug_;
     return p + "." + std::string(id);
@@ -28949,6 +28999,29 @@ static void assign_value(Kind kind, void* dst, const void* src) {
 namespace detail {
 Row* add_row(shell::Group* public_group, std::string_view id, std::string_view label, Kind kind, const void* def, std::unique_ptr<component::Base> comp) {
     GroupState* g = state(public_group);
+    if (g->redeclare_ && !id.empty())   // declared again (a script reloading): the same row, made anew, keeping its value
+        for (auto& r : g->items_) {
+            if (r->id != id || (r->s && (!def || r->s->kind != kind)) || (!r->s && def)) continue;
+            Setting* keep = r->s;
+            ImGuiID uid = r->uid;
+            *r = Row();
+            r->id = std::string(id);
+            r->label = r->label_src = std::string(label);
+            r->group = g;
+            r->uid = uid;
+            RowAccess::attach(*comp, r.get());
+            r->comp = std::move(comp);
+            if (keep) {
+                Value now = keep->cur;   // the new default; the value stays
+                assign_value(kind, keep->cur.ptr(), def);
+                keep->def = keep->cur;
+                keep->cur = now;
+                r->s = keep;
+                keep->owner = r.get();
+                add_value_binds(r.get());
+            }
+            return r.get();
+        }
     Row* it = g->new_row(id, label);
     RowAccess::attach(*comp, it);
     it->comp = std::move(comp);
@@ -29862,6 +29935,8 @@ void overlays_frame() {
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -29871,16 +29946,47 @@ namespace fs = std::filesystem;
 namespace ts {
 namespace scripts {
 
+// what a script says about itself in the comments at its top: "-- @author nova"
+static void read_header(const fs::path& p, Script& s) {
+    std::ifstream f(p, std::ios::binary);
+    std::string line;
+    for (int n = 0; n < 40 && std::getline(f, line); n++) {
+        size_t i = line.find_first_not_of(" \t\r");
+        if (i == std::string::npos) continue;
+        size_t body = std::string::npos;
+        for (const char* c : {"--", "//", "#", ";"})
+            if (line.compare(i, strlen(c), c) == 0) { body = i + strlen(c); break; }
+        if (body == std::string::npos) break;   // the code starts: no more header
+        body = line.find_first_not_of(" \t-/#;", body);
+        if (body == std::string::npos || line[body] != '@') continue;
+        size_t key_end = line.find_first_of(" \t", body);
+        if (key_end == std::string::npos) continue;
+        std::string key = line.substr(body + 1, key_end - body - 1);
+        std::string value = line.substr(line.find_first_not_of(" \t", key_end));
+        while (!value.empty() && (value.back() == '\r' || value.back() == ' ' || value.back() == '\t')) value.pop_back();
+        if (value.size() > 200) value.resize(200);
+        if (key == "name") s.title = value;
+        else if (key == "description") s.description = value;
+        else if (key == "author") s.author = value;
+        else if (key == "version") s.version = value;
+    }
+}
+
 static fs::path script_path(std::string_view name) {
     const Options& o = ctx().scripts.opt;
     return fs::path(o.dir) / (std::string(name) + o.extension);
 }
 
-// a name a file can have: no separators, not empty, not dots only
+// a name a file can have, with one level of folders ("aim/auto_pistol"): no other separators,
+// no empty or dots-only parts
 static bool script_name_ok(std::string_view n) {
     if (n.empty() || n.size() > 96) return false;
-    if (n.find_first_of("/\\:*?\"<>|") != std::string_view::npos) return false;
-    return n.find_first_not_of('.') != std::string_view::npos;
+    if (n.find_first_of("\\:*?\"<>|") != std::string_view::npos) return false;
+    size_t slash = n.find('/');
+    if (slash != std::string_view::npos && n.find('/', slash + 1) != std::string_view::npos) return false;
+    for (std::string_view part : {n.substr(0, slash), slash == std::string_view::npos ? std::string_view("x") : n.substr(slash + 1)})
+        if (part.empty() || part.find_first_not_of('.') == std::string_view::npos) return false;
+    return true;
 }
 
 static std::vector<std::string>& on_list() { return raw(ctx().scripts.enabled); }
@@ -29889,7 +29995,11 @@ static Script make_script(const fs::path& p) {
     ScriptsState& ss = ctx().scripts;
     Script s;
     s.name = p.stem().string();
+    std::error_code rel_ec;
+    fs::path rel = fs::relative(p.parent_path(), fs::path(ss.opt.dir), rel_ec);
+    if (!rel_ec && !rel.empty() && rel != ".") { s.folder = rel.generic_string(); s.name = s.folder + "/" + s.name; }
     s.path = p.generic_string();
+    read_header(p, s);
     std::error_code ec;
     s.bytes = (size_t)fs::file_size(p, ec);
     auto t = fs::last_write_time(p, ec);
@@ -29940,6 +30050,11 @@ std::vector<Script> list() {
     const Options& o = ctx().scripts.opt;
     std::error_code ec;
     for (auto& e : fs::directory_iterator(fs::path(o.dir), ec)) {
+        if (e.is_directory(ec)) {   // one level of folders
+            for (auto& f : fs::directory_iterator(e.path(), ec))
+                if (f.is_regular_file(ec) && f.path().extension().string() == o.extension) r.push_back(make_script(f.path()));
+            continue;
+        }
         if (!e.is_regular_file()) continue;
         if (e.path().extension().string() != o.extension) continue;
         r.push_back(make_script(e.path()));
@@ -29978,7 +30093,7 @@ std::string read(std::string_view name) {
 bool write(std::string_view name, std::string_view text) {
     if (!enabled() || !script_name_ok(name)) return false;
     std::error_code ec;
-    fs::create_directories(fs::path(ctx().scripts.opt.dir), ec);
+    fs::create_directories(script_path(name).parent_path(), ec);
     {
         std::ofstream f(script_path(name), std::ios::binary | std::ios::trunc);
         if (!f) return false;
@@ -29987,6 +30102,8 @@ bool write(std::string_view name, std::string_view text) {
     }
     ctx().files_epoch++;
     ScriptsState& ss = ctx().scripts;
+    auto t = fs::last_write_time(script_path(name), ec);
+    if (!ec) ss.watched[std::string(name)] = unix_seconds(t);   // saved here: not a change on disk
     if (is_enabled(name) && ss.opt.on_save) ss.opt.on_save(make_script(script_path(name)));
     return true;
 }
@@ -30004,6 +30121,7 @@ bool remove(std::string_view name) {
     std::error_code ec;
     bool ok = fs::remove(script_path(name), ec);
     ctx().scripts.errors.erase(std::string(name));
+    ctx().scripts.logs.erase(std::string(name));
     ctx().files_epoch++;
     return ok;
 }
@@ -30014,6 +30132,7 @@ bool rename(std::string_view from, std::string_view to) {
     if (fs::exists(script_path(to), ec) || !fs::exists(script_path(from), ec)) return false;
     bool was_on = is_enabled(from);
     if (was_on) set_enabled(from, false);
+    fs::create_directories(script_path(to).parent_path(), ec);
     fs::rename(script_path(from), script_path(to), ec);
     if (ec) return false;
     ctx().files_epoch++;
@@ -30034,18 +30153,72 @@ void edit(std::string_view name) {
     scripts_open_editor(name);
 }
 
+void log(std::string_view name, std::string_view text, Level level) {
+    std::vector<LogLine>& v = ctx().scripts.logs[std::string(name)];
+    v.push_back({(int64_t)std::time(nullptr), level, std::string(text)});
+    if (v.size() > 300) v.erase(v.begin(), v.begin() + (ptrdiff_t)(v.size() - 300));
+}
+std::vector<LogLine> log_lines(std::string_view name) {
+    auto& logs = ctx().scripts.logs;
+    auto it = logs.find(std::string(name));
+    return it == logs.end() ? std::vector<LogLine>() : it->second;
+}
+void clear_log(std::string_view name) { ctx().scripts.logs.erase(std::string(name)); }
+
+shell::Group& group(std::string_view name) {
+    ScriptsState& ss = ctx().scripts;
+    IM_ASSERT(ss.on && "call scripts::enable() first");
+    Group*& g = ss.groups[std::string(name)];
+    if (!g) {
+        Group& made = ss.tab->group(std::string(name), -1);
+        made.path_prefix_ = "scripts." + slugify(name);
+        made.redeclare_ = true;
+        made.hidden_ = !is_enabled(name);
+        std::error_code ec;
+        if (fs::exists(script_path(name), ec)) {   // titled with the name the script gives itself
+            Script s = make_script(script_path(name));
+            if (!s.title.empty()) made.name_ = made.label_ = s.title;
+        }
+        g = &made;
+    }
+    return *g;
+}
+
 } // namespace scripts
 
 // Each frame: call back for scripts switched on or off since the last frame (a click, undo, a
 // config load), so every way the setting changes runs the same code.
 void scripts_frame() {
-    ScriptsState& ss = ctx().scripts;
+    Context& c = ctx();
+    ScriptsState& ss = c.scripts;
     if (!ss.on) return;
+    // the cards of scripts that are on
+    for (auto& kv : ss.groups) kv.second->hidden_ = !scripts::is_enabled(kv.first);
+    // scripts that are on and changed on disk: saved, as far as the app is concerned
+    if (ss.opt.watch && c.time - ss.watch_at > 1.0) {
+        ss.watch_at = c.time;
+        std::error_code ec;
+        for (const std::string& n : raw(ss.enabled)) {
+            auto t = fs::last_write_time(scripts::script_path(n), ec);
+            if (ec) continue;
+            int64_t m = unix_seconds(t);
+            auto it = ss.watched.find(n);
+            if (it == ss.watched.end()) { ss.watched[n] = m; continue; }
+            if (it->second == m) continue;
+            it->second = m;
+            c.files_epoch++;
+            if (ss.opt.on_save) ss.opt.on_save(scripts::make_script(scripts::script_path(n)));
+            notify(n, ui_text("ui.script_reloaded"), Toast::Info, 2.f);
+        }
+    }
     const std::vector<std::string>& now = raw(ss.enabled);
     if (now == ss.applied) return;
     std::vector<std::string> before = ss.applied;
     ss.applied = now;
+    c.files_epoch++;   // the Scripts tab's listing shows the switches
     std::error_code ec;
+    for (const std::string& n : before)   // watched again from when it's next switched on
+        if (std::find(now.begin(), now.end(), n) == now.end()) ss.watched.erase(n);
     for (const std::string& n : before)
         if (std::find(now.begin(), now.end(), n) == now.end() && ss.opt.on_disable) ss.opt.on_disable(scripts::make_script(scripts::script_path(n)));
     for (const std::string& n : now)
@@ -31096,6 +31269,9 @@ struct State {
     std::string new_script_name, script_menu;
     float script_delete_armed = 0.f;
     std::string editing, edit_text, edit_saved;   // the script in the editor modal: name, buffer, last saved
+    bool edit_log = false;             // the editor shows the script's log under the code
+    std::string script_search;         // the Scripts list's filter
+    int script_sort = 0;               // 0 name, 1 recently changed, 2 on first
     float discard_armed = 0.f;         // closing with unsaved changes: a second close discards
     bool profile_open = false;
 };
@@ -32053,6 +32229,7 @@ void shell_ui_reset() { shell_ui::state() = shell_ui::State(); }
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 
 namespace ts {
 using namespace style::literals;
@@ -32087,16 +32264,56 @@ static void script_editor() {
     const float foot = std::round(style::metrics().field);
     ImVec2 avail = ImGui::GetContentRegionAvail();
     int ln = 1, col = 1;
-    ui::code_editor("##code", &st.edit_text, {.language = scripts::options().language, .height = (avail.y - foot - 10_dp) / style::dp(1.f), .cursor_line = &ln, .cursor_column = &col});
-    ImVec2 p = ImGui::GetCursorScreenPos();
+    const float log_h = st.edit_log ? std::round(std::min(170_dp, avail.y * 0.35f)) : 0.f;
+    ui::code_editor("##code", &st.edit_text, {.language = scripts::options().language, .height = (avail.y - foot - 10_dp - (log_h > 0.f ? log_h + 8_dp : 0.f)) / style::dp(1.f), .cursor_line = &ln, .cursor_column = &col});
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (log_h > 0.f) {   // the script's log: newest at the bottom, follows new lines
+        ImVec2 lp = ImGui::GetCursorScreenPos();
+        Box lb = Box::at(lp, ImVec2(avail.x, log_h));
+        dl->AddRectFilled(lb.min, lb.max, style::col(t.raised), 8_rd);
+        dl->AddRect(lb.min, lb.max, style::col(t.border), 8_rd);
+        std::vector<scripts::LogLine> lines = scripts::log_lines(st.editing);
+        if (lines.empty()) {
+            draw::text_in(lb, i18n::builtin("ui.log_empty"), {.color = t.faint, .size = style::TextSize::Small, .align = draw::Align::Center, .dl = dl});
+        } else {
+            ImGui::SetCursorScreenPos(lp + ImVec2(8_dp, 6_dp));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+            ImGui::BeginChild("##log", ImVec2(avail.x - 16_dp, log_h - 12_dp), 0, ImGuiWindowFlags_NoBackground);
+            ImDrawList* cdl = ImGui::GetWindowDrawList();
+            const float lh = std::round(draw::text_size("Ag", {.size = style::TextSize::Small}).y + 4_dp);
+            const float lw = ImGui::GetContentRegionAvail().x;
+            for (const scripts::LogLine& l : lines) {
+                ImVec2 a = ImGui::GetCursorScreenPos();
+                char when[16];
+                std::time_t tt = (std::time_t)l.time;
+                std::tm tmv{};
+#if defined(_WIN32)
+                localtime_s(&tmv, &tt);
+#else
+                localtime_r(&tt, &tmv);
+#endif
+                std::strftime(when, sizeof when, "%H:%M:%S", &tmv);
+                ImVec4 c = l.level == scripts::Level::Error ? t.danger : l.level == scripts::Level::Warning ? t.warning : t.text;
+                Box r = Box::at(a, ImVec2(lw, lh));
+                draw::text_in(r.take_left(62_dp), when, {.color = t.faint, .size = style::TextSize::Small, .dl = cdl});
+                draw::text_in(r, l.text.c_str(), {.color = c, .size = style::TextSize::Small, .dl = cdl});
+                ImGui::Dummy(ImVec2(lw, lh));
+                if (ImGui::IsItemHovered() && draw::text_size(l.text.c_str(), {.size = style::TextSize::Small}).x > r.w()) ui::tooltip(l.text.c_str());
+            }
+            if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2.f) ImGui::SetScrollHereY(1.f);
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+        }
+        ImGui::SetCursorScreenPos(ImVec2(lp.x, lb.max.y + 8_dp));
+    }
+    ImVec2 p = ImGui::GetCursorScreenPos();
     // footer: where the cursor is and whether it's saved, then Revert and Save
     char where[64];
     snprintf(where, sizeof where, i18n::builtin("ui.line_column"), ln, col);
     Box bar = Box::at(p, ImVec2(avail.x, foot));
     Box left = bar;
     draw::text_in(left.take_left(draw::text_size(where, {.size = style::TextSize::Small}).x, 14_dp), where, {.color = t.muted, .size = style::TextSize::Small, .dl = dl});
-    if (dirty) pill(ImVec2(left.min.x, left.center().y), i18n::builtin("ui.unsaved"), t.warning, dl);
+    if (dirty) left.take_left(pill(ImVec2(left.min.x, left.center().y), i18n::builtin("ui.unsaved"), t.warning, dl), 10_dp);
     const char* save = i18n::builtin("ui.save");
     float sw = std::round(draw::text_size(save, {.size = style::TextSize::Control}).x + 52_dp);
     const char* revert = i18n::builtin("ui.revert");
@@ -32108,6 +32325,17 @@ static void script_editor() {
     ImGui::SetCursorScreenPos(ImVec2(bar.max.x - sw - 8_dp - rw, bar.min.y));
     if (ui::button(revert, {.icon = TS_ICON_UNDO_2, .size_px = ImVec2(rw, foot)})) st.edit_text = st.edit_saved;
     ImGui::EndDisabled();
+    // Log: show or hide the log; Clear empties it
+    size_t logged = scripts::log_lines(st.editing).size();
+    std::string log_label = std::string(i18n::builtin("ui.log")) + (logged ? "  " + std::to_string(logged) : std::string());
+    float lw = std::round(draw::text_size(log_label.c_str(), {.size = style::TextSize::Control}).x + 52_dp);
+    float lx = bar.max.x - sw - 8_dp - rw - 16_dp - lw;
+    ImGui::SetCursorScreenPos(ImVec2(lx, bar.min.y));
+    if (ui::button((log_label + "###log").c_str(), {.icon = TS_ICON_SCROLL_TEXT, .size_px = ImVec2(lw, foot)})) st.edit_log = !st.edit_log;
+    if (st.edit_log && logged) {
+        ImGui::SetCursorScreenPos(ImVec2(lx - 8_dp - foot, bar.min.y));
+        if (ui::icon_button("##clearlog", TS_ICON_ERASER, {.flat = true, .size = foot / style::dp(1.f), .tooltip = i18n::builtin("ui.clear_log")})) scripts::clear_log(st.editing);
+    }
     if (do_save && dirty) {
         if (scripts::write(st.editing, st.edit_text)) {
             st.edit_saved = st.edit_text;
@@ -32144,19 +32372,63 @@ float scripts_page_ui(float w) {
     }
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + style::metrics().field + 12_dp));
 
-    st.script_rows.sync(st.script_list, [](const scripts::Script& s) { return s.name; });
+    // search and sort, once there's something to look through
+    if (st.script_list.size() > 1) {
+        ImVec2 q = ImGui::GetCursorScreenPos();
+        const float sort_w = 150_dp;
+        ui::set_next_width(w - sort_w - 8_dp);
+        ui::input("##scrsearch", &st.script_search, {.hint = i18n::builtin("ui.search_scripts"), .icon = TS_ICON_SEARCH, .clear_button = true});
+        ImGui::SetCursorScreenPos(ImVec2(q.x + w - sort_w, q.y));
+        ui::set_next_width(sort_w);
+        ui::combo("##scrsort", &st.script_sort, {i18n::builtin("ui.sort_name"), i18n::builtin("ui.sort_changed"), i18n::builtin("ui.sort_on_first")});
+        ImGui::SetCursorScreenPos(ImVec2(q.x, q.y + style::metrics().field + 10_dp));
+    }
+    std::vector<scripts::Script> shown;
+    for (const scripts::Script& s : st.script_list)
+        if (st.script_search.empty() || ui::match(s.name + " " + s.title + " " + s.author + " " + s.description, st.script_search) >= 0) shown.push_back(s);
+    std::stable_sort(shown.begin(), shown.end(), [&](const scripts::Script& a, const scripts::Script& b) {
+        if (a.folder != b.folder) return a.folder < b.folder;   // the folder itself, then its subfolders
+        if (st.script_sort == 2 && a.enabled != b.enabled) return a.enabled;
+        if (st.script_sort == 1 && a.modified != b.modified) return a.modified > b.modified;
+        return a.name < b.name;
+    });
+    st.script_rows.sync(shown, [](const scripts::Script& s) { return s.name; });
+    const float folder_h = 30_dp;
     float rows_h = 0.f;
-    for (const auto& entry : st.script_rows.rows) rows_h += ((entry.item.error.empty() ? 56_dp : 64_dp) + 1_dp) * entry.shown();
+    {
+        std::string last;
+        for (const auto& entry : st.script_rows.rows) {
+            if (!entry.item.folder.empty() && entry.item.folder != last) rows_h += folder_h * entry.shown();
+            last = entry.item.folder;
+            rows_h += ((entry.item.error.empty() ? 56_dp : 64_dp) + 1_dp) * entry.shown();
+        }
+    }
     EmptyState empty;
-    empty.begin(st.script_rows.presence(), rows_h, w, TS_ICON_FILE_CODE, i18n::builtin("ui.no_scripts_title"), i18n::builtin("ui.no_scripts"));
+    bool filtered_out = !st.script_list.empty() && shown.empty();
+    empty.begin(st.script_rows.presence(), rows_h, w, filtered_out ? TS_ICON_SEARCH_X : TS_ICON_FILE_CODE,
+                filtered_out ? i18n::builtin("ui.no_script_matches") : i18n::builtin("ui.no_scripts_title"), filtered_out ? "" : i18n::builtin("ui.no_scripts"));
     ImDrawList* dl = ImGui::GetWindowDrawList();
     st.script_delete_armed = std::max(0.f, st.script_delete_armed - animation::dt());
-    std::string edit_now, delete_now;
+    std::string edit_now, delete_now, log_now;
     bool first_row = true;
+    std::string last_folder;
     for (const auto& entry : st.script_rows.rows) {
         // a row that appears grows in, one that went away folds up (and can't be clicked)
         const scripts::Script s = entry.item;
         float e = entry.shown();
+        if (!s.folder.empty() && s.folder != last_folder) {   // a subfolder's header
+            ImVec2 fa = ImGui::GetCursorScreenPos();
+            Box fb = Box::at(fa, ImVec2(w, folder_h * e));
+            style::push_fade(e);
+            Box fl = fb;
+            fl.min.x += 12_dp;
+            draw::icon_in(fl.take_left(16_dp, 8_dp), TS_ICON_FOLDER, {.color = t.muted, .px = 14_dp, .dl = dl});
+            draw::text_in(fl, s.folder.c_str(), {.color = t.muted, .size = style::TextSize::Small, .weight = style::Weight::Bold, .dl = dl});
+            style::pop_fade();
+            ImGui::SetCursorScreenPos(ImVec2(fa.x, fa.y + std::round(folder_h * e)));
+            first_row = true;
+        }
+        last_folder = s.folder;
         bool err = !s.error.empty();
         const float row = err ? 64_dp : 56_dp;
         ImGui::PushID(s.name.c_str());
@@ -32175,6 +32447,8 @@ float scripts_page_ui(float w) {
         ImGui::InvisibleButton("##row", rb.size());
         bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem) || ui::popover_open("##menu");
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) edit_now = s.name;
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !entry.gone) ui::open_popover("##menu");   // right-click: the same menu
+        if (!s.description.empty() && ImGui::IsItemHovered() && !ui::popover_open("##menu")) ui::tooltip(s.description.c_str());
         float hv = animation::anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 20.f);
         if (hv > 0.f) dl->AddRectFilled(rb.min, rb.max, style::col(t.hover, 0.45f * hv), style::rounding(style::Shape::Control));
 
@@ -32203,16 +32477,25 @@ float scripts_page_ui(float w) {
         Box lines = Box::at(ImVec2(tx, rb.center().y - (err ? 22_dp : 16_dp)), ImVec2(std::max(40_dp, eb.min.x - 12_dp - tx), err ? 44_dp : 32_dp));
         Box top = lines.take_top(17_dp, 2_dp);
         const draw::TextOpts name_opts{.color = t.text, .size = style::TextSize::Control, .weight = style::Weight::Bold, .dl = dl};
-        float nw = std::min(draw::text_size(s.name.c_str(), name_opts).x, top.w());
-        draw::text_in(top.take_left(nw, 3_dp), s.name.c_str(), name_opts);
-        std::string ext = s.path.size() > s.name.size() ? s.path.substr(s.path.find_last_of('.')) : std::string();
-        draw::text_in(top, ext.c_str(), {.color = t.faint, .size = style::TextSize::Control, .dl = dl});
-        std::string meta = time_ago(s.modified) + "  -  " + file_size_text(s.bytes);
+        // the name it gives itself, else its file name; the file name follows, faint
+        std::string file = s.name.substr(s.folder.empty() ? 0 : s.folder.size() + 1);
+        std::string ext = s.path.substr(std::min(s.path.size(), s.path.find_last_of('.')));
+        const std::string& shown_name = s.title.empty() ? file : s.title;
+        std::string after = s.title.empty() ? ext : file + ext;
+        float nw = std::min(draw::text_size(shown_name.c_str(), name_opts).x, top.w());
+        draw::text_in(top.take_left(nw, 5_dp), shown_name.c_str(), name_opts);
+        draw::text_in(top, after.c_str(), {.color = t.faint, .size = style::TextSize::Control, .dl = dl});
+        std::string meta;
+        if (!s.author.empty()) { char by[128]; snprintf(by, sizeof by, i18n::builtin("ui.by_author"), s.author.c_str()); meta += std::string(by) + "  -  "; }
+        if (!s.version.empty()) meta += "v" + s.version + "  -  ";
+        meta += time_ago(s.modified) + "  -  " + file_size_text(s.bytes);
+        if (size_t logged = scripts::log_lines(s.name).size()) { char n[64]; snprintf(n, sizeof n, i18n::builtin("ui.log_count"), (int)logged); meta += std::string("  -  ") + n; }
         draw::text_in(lines.take_top(14_dp, 2_dp), meta.c_str(), {.color = t.faint, .size = style::TextSize::Tiny, .dl = dl});
         if (err) draw::text_in(lines, s.error.c_str(), {.color = t.danger, .size = style::TextSize::Tiny, .dl = dl});
 
         if (ui::begin_popover("##menu", {.width = 210.f, .align = 1.f})) {
             if (ui::menu_item(i18n::builtin("ui.edit"), {.icon = TS_ICON_PENCIL})) edit_now = s.name;
+            if (ui::menu_item(i18n::builtin("ui.show_log"), {.icon = TS_ICON_SCROLL_TEXT})) log_now = s.name;
             ui::menu_separator();
             bool armed = st.script_delete_armed > 0.f && st.script_menu == s.name;
             std::string del = std::string(armed ? i18n::builtin("ui.confirm_delete") : i18n::builtin("ui.delete")) + "###delete";
@@ -32234,6 +32517,7 @@ float scripts_page_ui(float w) {
     if (!delete_now.empty()) { scripts::remove(delete_now); st.script_rescan = {}; st.script_list = scripts::list(); }
     float h = ImGui::GetCursorScreenPos().y - top_y;
     if (!edit_now.empty()) script_editor_open(edit_now);
+    if (!log_now.empty()) { script_editor_open(log_now); st.edit_log = true; }
     script_editor();
     return h;
 }

@@ -159,6 +159,9 @@ struct State {
     std::string new_script_name, script_menu;
     float script_delete_armed = 0.f;
     std::string editing, edit_text, edit_saved;   // the script in the editor modal: name, buffer, last saved
+    bool edit_log = false;             // the editor shows the script's log under the code
+    std::string script_search;         // the Scripts list's filter
+    int script_sort = 0;               // 0 name, 1 recently changed, 2 on first
     float discard_armed = 0.f;         // closing with unsaved changes: a second close discards
     bool profile_open = false;
 };

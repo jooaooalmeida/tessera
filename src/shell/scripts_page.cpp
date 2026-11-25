@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 
 namespace ts {
 using namespace style::literals;
@@ -38,16 +39,56 @@ static void script_editor() {
     const float foot = std::round(style::metrics().field);
     ImVec2 avail = ImGui::GetContentRegionAvail();
     int ln = 1, col = 1;
-    ui::code_editor("##code", &st.edit_text, {.language = scripts::options().language, .height = (avail.y - foot - 10_dp) / style::dp(1.f), .cursor_line = &ln, .cursor_column = &col});
-    ImVec2 p = ImGui::GetCursorScreenPos();
+    const float log_h = st.edit_log ? std::round(std::min(170_dp, avail.y * 0.35f)) : 0.f;
+    ui::code_editor("##code", &st.edit_text, {.language = scripts::options().language, .height = (avail.y - foot - 10_dp - (log_h > 0.f ? log_h + 8_dp : 0.f)) / style::dp(1.f), .cursor_line = &ln, .cursor_column = &col});
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (log_h > 0.f) {   // the script's log: newest at the bottom, follows new lines
+        ImVec2 lp = ImGui::GetCursorScreenPos();
+        Box lb = Box::at(lp, ImVec2(avail.x, log_h));
+        dl->AddRectFilled(lb.min, lb.max, style::col(t.raised), 8_rd);
+        dl->AddRect(lb.min, lb.max, style::col(t.border), 8_rd);
+        std::vector<scripts::LogLine> lines = scripts::log_lines(st.editing);
+        if (lines.empty()) {
+            draw::text_in(lb, i18n::builtin("ui.log_empty"), {.color = t.faint, .size = style::TextSize::Small, .align = draw::Align::Center, .dl = dl});
+        } else {
+            ImGui::SetCursorScreenPos(lp + ImVec2(8_dp, 6_dp));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+            ImGui::BeginChild("##log", ImVec2(avail.x - 16_dp, log_h - 12_dp), 0, ImGuiWindowFlags_NoBackground);
+            ImDrawList* cdl = ImGui::GetWindowDrawList();
+            const float lh = std::round(draw::text_size("Ag", {.size = style::TextSize::Small}).y + 4_dp);
+            const float lw = ImGui::GetContentRegionAvail().x;
+            for (const scripts::LogLine& l : lines) {
+                ImVec2 a = ImGui::GetCursorScreenPos();
+                char when[16];
+                std::time_t tt = (std::time_t)l.time;
+                std::tm tmv{};
+#if defined(_WIN32)
+                localtime_s(&tmv, &tt);
+#else
+                localtime_r(&tt, &tmv);
+#endif
+                std::strftime(when, sizeof when, "%H:%M:%S", &tmv);
+                ImVec4 c = l.level == scripts::Level::Error ? t.danger : l.level == scripts::Level::Warning ? t.warning : t.text;
+                Box r = Box::at(a, ImVec2(lw, lh));
+                draw::text_in(r.take_left(62_dp), when, {.color = t.faint, .size = style::TextSize::Small, .dl = cdl});
+                draw::text_in(r, l.text.c_str(), {.color = c, .size = style::TextSize::Small, .dl = cdl});
+                ImGui::Dummy(ImVec2(lw, lh));
+                if (ImGui::IsItemHovered() && draw::text_size(l.text.c_str(), {.size = style::TextSize::Small}).x > r.w()) ui::tooltip(l.text.c_str());
+            }
+            if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2.f) ImGui::SetScrollHereY(1.f);
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+        }
+        ImGui::SetCursorScreenPos(ImVec2(lp.x, lb.max.y + 8_dp));
+    }
+    ImVec2 p = ImGui::GetCursorScreenPos();
     // footer: where the cursor is and whether it's saved, then Revert and Save
     char where[64];
     snprintf(where, sizeof where, i18n::builtin("ui.line_column"), ln, col);
     Box bar = Box::at(p, ImVec2(avail.x, foot));
     Box left = bar;
     draw::text_in(left.take_left(draw::text_size(where, {.size = style::TextSize::Small}).x, 14_dp), where, {.color = t.muted, .size = style::TextSize::Small, .dl = dl});
-    if (dirty) pill(ImVec2(left.min.x, left.center().y), i18n::builtin("ui.unsaved"), t.warning, dl);
+    if (dirty) left.take_left(pill(ImVec2(left.min.x, left.center().y), i18n::builtin("ui.unsaved"), t.warning, dl), 10_dp);
     const char* save = i18n::builtin("ui.save");
     float sw = std::round(draw::text_size(save, {.size = style::TextSize::Control}).x + 52_dp);
     const char* revert = i18n::builtin("ui.revert");
@@ -59,6 +100,17 @@ static void script_editor() {
     ImGui::SetCursorScreenPos(ImVec2(bar.max.x - sw - 8_dp - rw, bar.min.y));
     if (ui::button(revert, {.icon = TS_ICON_UNDO_2, .size_px = ImVec2(rw, foot)})) st.edit_text = st.edit_saved;
     ImGui::EndDisabled();
+    // Log: show or hide the log; Clear empties it
+    size_t logged = scripts::log_lines(st.editing).size();
+    std::string log_label = std::string(i18n::builtin("ui.log")) + (logged ? "  " + std::to_string(logged) : std::string());
+    float lw = std::round(draw::text_size(log_label.c_str(), {.size = style::TextSize::Control}).x + 52_dp);
+    float lx = bar.max.x - sw - 8_dp - rw - 16_dp - lw;
+    ImGui::SetCursorScreenPos(ImVec2(lx, bar.min.y));
+    if (ui::button((log_label + "###log").c_str(), {.icon = TS_ICON_SCROLL_TEXT, .size_px = ImVec2(lw, foot)})) st.edit_log = !st.edit_log;
+    if (st.edit_log && logged) {
+        ImGui::SetCursorScreenPos(ImVec2(lx - 8_dp - foot, bar.min.y));
+        if (ui::icon_button("##clearlog", TS_ICON_ERASER, {.flat = true, .size = foot / style::dp(1.f), .tooltip = i18n::builtin("ui.clear_log")})) scripts::clear_log(st.editing);
+    }
     if (do_save && dirty) {
         if (scripts::write(st.editing, st.edit_text)) {
             st.edit_saved = st.edit_text;
@@ -95,19 +147,63 @@ float scripts_page_ui(float w) {
     }
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + style::metrics().field + 12_dp));
 
-    st.script_rows.sync(st.script_list, [](const scripts::Script& s) { return s.name; });
+    // search and sort, once there's something to look through
+    if (st.script_list.size() > 1) {
+        ImVec2 q = ImGui::GetCursorScreenPos();
+        const float sort_w = 150_dp;
+        ui::set_next_width(w - sort_w - 8_dp);
+        ui::input("##scrsearch", &st.script_search, {.hint = i18n::builtin("ui.search_scripts"), .icon = TS_ICON_SEARCH, .clear_button = true});
+        ImGui::SetCursorScreenPos(ImVec2(q.x + w - sort_w, q.y));
+        ui::set_next_width(sort_w);
+        ui::combo("##scrsort", &st.script_sort, {i18n::builtin("ui.sort_name"), i18n::builtin("ui.sort_changed"), i18n::builtin("ui.sort_on_first")});
+        ImGui::SetCursorScreenPos(ImVec2(q.x, q.y + style::metrics().field + 10_dp));
+    }
+    std::vector<scripts::Script> shown;
+    for (const scripts::Script& s : st.script_list)
+        if (st.script_search.empty() || ui::match(s.name + " " + s.title + " " + s.author + " " + s.description, st.script_search) >= 0) shown.push_back(s);
+    std::stable_sort(shown.begin(), shown.end(), [&](const scripts::Script& a, const scripts::Script& b) {
+        if (a.folder != b.folder) return a.folder < b.folder;   // the folder itself, then its subfolders
+        if (st.script_sort == 2 && a.enabled != b.enabled) return a.enabled;
+        if (st.script_sort == 1 && a.modified != b.modified) return a.modified > b.modified;
+        return a.name < b.name;
+    });
+    st.script_rows.sync(shown, [](const scripts::Script& s) { return s.name; });
+    const float folder_h = 30_dp;
     float rows_h = 0.f;
-    for (const auto& entry : st.script_rows.rows) rows_h += ((entry.item.error.empty() ? 56_dp : 64_dp) + 1_dp) * entry.shown();
+    {
+        std::string last;
+        for (const auto& entry : st.script_rows.rows) {
+            if (!entry.item.folder.empty() && entry.item.folder != last) rows_h += folder_h * entry.shown();
+            last = entry.item.folder;
+            rows_h += ((entry.item.error.empty() ? 56_dp : 64_dp) + 1_dp) * entry.shown();
+        }
+    }
     EmptyState empty;
-    empty.begin(st.script_rows.presence(), rows_h, w, TS_ICON_FILE_CODE, i18n::builtin("ui.no_scripts_title"), i18n::builtin("ui.no_scripts"));
+    bool filtered_out = !st.script_list.empty() && shown.empty();
+    empty.begin(st.script_rows.presence(), rows_h, w, filtered_out ? TS_ICON_SEARCH_X : TS_ICON_FILE_CODE,
+                filtered_out ? i18n::builtin("ui.no_script_matches") : i18n::builtin("ui.no_scripts_title"), filtered_out ? "" : i18n::builtin("ui.no_scripts"));
     ImDrawList* dl = ImGui::GetWindowDrawList();
     st.script_delete_armed = std::max(0.f, st.script_delete_armed - animation::dt());
-    std::string edit_now, delete_now;
+    std::string edit_now, delete_now, log_now;
     bool first_row = true;
+    std::string last_folder;
     for (const auto& entry : st.script_rows.rows) {
         // a row that appears grows in, one that went away folds up (and can't be clicked)
         const scripts::Script s = entry.item;
         float e = entry.shown();
+        if (!s.folder.empty() && s.folder != last_folder) {   // a subfolder's header
+            ImVec2 fa = ImGui::GetCursorScreenPos();
+            Box fb = Box::at(fa, ImVec2(w, folder_h * e));
+            style::push_fade(e);
+            Box fl = fb;
+            fl.min.x += 12_dp;
+            draw::icon_in(fl.take_left(16_dp, 8_dp), TS_ICON_FOLDER, {.color = t.muted, .px = 14_dp, .dl = dl});
+            draw::text_in(fl, s.folder.c_str(), {.color = t.muted, .size = style::TextSize::Small, .weight = style::Weight::Bold, .dl = dl});
+            style::pop_fade();
+            ImGui::SetCursorScreenPos(ImVec2(fa.x, fa.y + std::round(folder_h * e)));
+            first_row = true;
+        }
+        last_folder = s.folder;
         bool err = !s.error.empty();
         const float row = err ? 64_dp : 56_dp;
         ImGui::PushID(s.name.c_str());
@@ -126,6 +222,8 @@ float scripts_page_ui(float w) {
         ImGui::InvisibleButton("##row", rb.size());
         bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem) || ui::popover_open("##menu");
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) edit_now = s.name;
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !entry.gone) ui::open_popover("##menu");   // right-click: the same menu
+        if (!s.description.empty() && ImGui::IsItemHovered() && !ui::popover_open("##menu")) ui::tooltip(s.description.c_str());
         float hv = animation::anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 20.f);
         if (hv > 0.f) dl->AddRectFilled(rb.min, rb.max, style::col(t.hover, 0.45f * hv), style::rounding(style::Shape::Control));
 
@@ -154,16 +252,25 @@ float scripts_page_ui(float w) {
         Box lines = Box::at(ImVec2(tx, rb.center().y - (err ? 22_dp : 16_dp)), ImVec2(std::max(40_dp, eb.min.x - 12_dp - tx), err ? 44_dp : 32_dp));
         Box top = lines.take_top(17_dp, 2_dp);
         const draw::TextOpts name_opts{.color = t.text, .size = style::TextSize::Control, .weight = style::Weight::Bold, .dl = dl};
-        float nw = std::min(draw::text_size(s.name.c_str(), name_opts).x, top.w());
-        draw::text_in(top.take_left(nw, 3_dp), s.name.c_str(), name_opts);
-        std::string ext = s.path.size() > s.name.size() ? s.path.substr(s.path.find_last_of('.')) : std::string();
-        draw::text_in(top, ext.c_str(), {.color = t.faint, .size = style::TextSize::Control, .dl = dl});
-        std::string meta = time_ago(s.modified) + "  -  " + file_size_text(s.bytes);
+        // the name it gives itself, else its file name; the file name follows, faint
+        std::string file = s.name.substr(s.folder.empty() ? 0 : s.folder.size() + 1);
+        std::string ext = s.path.substr(std::min(s.path.size(), s.path.find_last_of('.')));
+        const std::string& shown_name = s.title.empty() ? file : s.title;
+        std::string after = s.title.empty() ? ext : file + ext;
+        float nw = std::min(draw::text_size(shown_name.c_str(), name_opts).x, top.w());
+        draw::text_in(top.take_left(nw, 5_dp), shown_name.c_str(), name_opts);
+        draw::text_in(top, after.c_str(), {.color = t.faint, .size = style::TextSize::Control, .dl = dl});
+        std::string meta;
+        if (!s.author.empty()) { char by[128]; snprintf(by, sizeof by, i18n::builtin("ui.by_author"), s.author.c_str()); meta += std::string(by) + "  -  "; }
+        if (!s.version.empty()) meta += "v" + s.version + "  -  ";
+        meta += time_ago(s.modified) + "  -  " + file_size_text(s.bytes);
+        if (size_t logged = scripts::log_lines(s.name).size()) { char n[64]; snprintf(n, sizeof n, i18n::builtin("ui.log_count"), (int)logged); meta += std::string("  -  ") + n; }
         draw::text_in(lines.take_top(14_dp, 2_dp), meta.c_str(), {.color = t.faint, .size = style::TextSize::Tiny, .dl = dl});
         if (err) draw::text_in(lines, s.error.c_str(), {.color = t.danger, .size = style::TextSize::Tiny, .dl = dl});
 
         if (ui::begin_popover("##menu", {.width = 210.f, .align = 1.f})) {
             if (ui::menu_item(i18n::builtin("ui.edit"), {.icon = TS_ICON_PENCIL})) edit_now = s.name;
+            if (ui::menu_item(i18n::builtin("ui.show_log"), {.icon = TS_ICON_SCROLL_TEXT})) log_now = s.name;
             ui::menu_separator();
             bool armed = st.script_delete_armed > 0.f && st.script_menu == s.name;
             std::string del = std::string(armed ? i18n::builtin("ui.confirm_delete") : i18n::builtin("ui.delete")) + "###delete";
@@ -185,6 +292,7 @@ float scripts_page_ui(float w) {
     if (!delete_now.empty()) { scripts::remove(delete_now); st.script_rescan = {}; st.script_list = scripts::list(); }
     float h = ImGui::GetCursorScreenPos().y - top_y;
     if (!edit_now.empty()) script_editor_open(edit_now);
+    if (!log_now.empty()) { script_editor_open(log_now); st.edit_log = true; }
     script_editor();
     return h;
 }

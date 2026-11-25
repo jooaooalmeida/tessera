@@ -11,6 +11,8 @@ struct GroupState final : shell::Group {
     int column_;
     bool actions_ = true;                      // Subtab::group's actions: the reset / copy / paste menu
     bool hidden_ = false;                      // drawn elsewhere (an overlay's right-click menu)
+    std::string path_prefix_;                  // settings path instead of the page's ("scripts.<script>")
+    bool redeclare_ = false;                   // a row added again by id replaces it (scripts::group)
     float height_ = 0.f;
     Setting* header_ = nullptr;
     std::vector<std::unique_ptr<Row>> items_;

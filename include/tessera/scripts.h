@@ -1,6 +1,12 @@
 #pragma once
-// ts::scripts: an opt-in Scripts tab - script files in a folder, switched on and off, edited in a
-// code editor over the menu. Tessera manages the files and the switches; running them is yours.
+// ts::scripts: an opt-in Scripts tab - script files in a folder (and its subfolders), switched on
+// and off, edited in a code editor over the menu, with a log each and settings they declare.
+// Tessera manages the files, the switches, the log and the settings; running them is yours.
+// A script describes itself in comments at its top (any of --, //, # or ;):
+//   -- @name Auto pistol
+//   -- @description Fires as fast as the game allows.
+//   -- @author nova
+//   -- @version 1.2
 //   ts::scripts::enable({.extension = ".lua",
 //                        .on_enable = [](const ts::scripts::Script& s) { vm.run(s.path); },
 //                        .on_disable = [](const ts::scripts::Script& s) { vm.stop(s.name); }});
@@ -11,12 +17,23 @@ namespace scripts {
 
 // A script file in the scripts folder.
 struct Script {
-    std::string name;        // the file name without its extension (what the tab shows)
+    std::string name;        // the path in the folder without the extension ("aim/auto_pistol"): its id
     std::string path;        // the file, relative to the working directory like Options::dir
     bool enabled = false;    // switched on in the Scripts tab
     int64_t modified = 0;    // last write, seconds since the epoch
     size_t bytes = 0;        // file size
     std::string error;       // the last error you reported (set_error), shown under it; "" when fine
+    // from the comments at its top (see above); "" when it doesn't say
+    std::string title, description, author, version;
+    std::string folder;      // the subfolder it's in ("" : the folder itself)
+};
+
+// A line in a script's log (log()): shown in its editor, under the code.
+enum class Level : uint8_t { Info, Warning, Error };
+struct LogLine {
+    int64_t time = 0;        // seconds since the epoch
+    Level level = Level::Info;
+    std::string text;
 };
 
 // How the Scripts tab works (enable()).
@@ -32,6 +49,9 @@ struct Options {
     std::function<void(const Script&)> on_enable = nullptr;
     std::function<void(const Script&)> on_disable = nullptr;
     std::function<void(const Script&)> on_save = nullptr;
+    // A script that's on and changes on disk (edited in another editor) counts as saved: on_save
+    // runs, so it reloads. Checked about once a second.
+    bool watch = true;
 };
 
 // Add the Scripts tab (at the bottom of the sidebar, above Configs) after shell::init(). Which
@@ -56,6 +76,18 @@ bool rename(std::string_view from, std::string_view to);
 void set_error(std::string_view name, std::string_view message);
 // Open the Scripts tab with the script in the editor.
 void edit(std::string_view name);
+
+// A script's log: what it printed, warnings, errors. The newest 300 lines are kept per script.
+void log(std::string_view name, std::string_view text, Level level = Level::Info);
+std::vector<LogLine> log_lines(std::string_view name);
+void clear_log(std::string_view name);
+
+// A card of settings for a script, under the list in the Scripts tab while the script is on. Its
+// values are saved with configs under the script's name. Declaring a row with an id the card has
+// already returns that row with the new options (a script reloading declares them again) and
+// keeps the value.
+//   on_enable: [](const Script& s) { auto& g = ts::scripts::group(s.name); g.slider("delay", "Delay", 0, 500, 50); }
+shell::Group& group(std::string_view name);
 
 } // namespace scripts
 } // namespace ts

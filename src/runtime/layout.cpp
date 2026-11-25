@@ -69,6 +69,7 @@ shell::Group& shell::Subtab::group(std::string_view name, int column, bool actio
 }
 
 std::string Group::path(std::string_view id) const {
+    if (!path_prefix_.empty()) return path_prefix_ + "." + std::string(id);
     std::string p = parent_->parent_->slug_;
     if (!parent_->slug_.empty()) p += "." + parent_->slug_;
     return p + "." + std::string(id);
@@ -114,6 +115,29 @@ static void assign_value(Kind kind, void* dst, const void* src) {
 namespace detail {
 Row* add_row(shell::Group* public_group, std::string_view id, std::string_view label, Kind kind, const void* def, std::unique_ptr<component::Base> comp) {
     GroupState* g = state(public_group);
+    if (g->redeclare_ && !id.empty())   // declared again (a script reloading): the same row, made anew, keeping its value
+        for (auto& r : g->items_) {
+            if (r->id != id || (r->s && (!def || r->s->kind != kind)) || (!r->s && def)) continue;
+            Setting* keep = r->s;
+            ImGuiID uid = r->uid;
+            *r = Row();
+            r->id = std::string(id);
+            r->label = r->label_src = std::string(label);
+            r->group = g;
+            r->uid = uid;
+            RowAccess::attach(*comp, r.get());
+            r->comp = std::move(comp);
+            if (keep) {
+                Value now = keep->cur;   // the new default; the value stays
+                assign_value(kind, keep->cur.ptr(), def);
+                keep->def = keep->cur;
+                keep->cur = now;
+                r->s = keep;
+                keep->owner = r.get();
+                add_value_binds(r.get());
+            }
+            return r.get();
+        }
     Row* it = g->new_row(id, label);
     RowAccess::attach(*comp, it);
     it->comp = std::move(comp);

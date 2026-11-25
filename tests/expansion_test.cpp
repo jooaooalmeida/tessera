@@ -3,6 +3,7 @@
 #include "smoke.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -624,6 +625,73 @@ void expansion_test(const ts::shell::Options& base) {
         CHECK(cf::remove("theirs2") && cf::backups("theirs2").empty() && !cf::favourite("theirs2"));
         cf::set_author_resolver(nullptr);
         cf::set_author("");
+    }
+
+    // ---- scripts: header metadata, folders, logs, declared settings, watching the files ------------------
+    {
+        namespace sc = ts::scripts;
+        const std::string dir = "/tmp/tessera-smoke-expansion-scripts";
+        std::filesystem::remove_all(dir, ec);
+        static int saves = 0, enables = 0;
+        saves = enables = 0;
+        sc::enable({.dir = dir, .extension = ".lua", .new_script = "-- @name Fresh\nprint(1)\n",
+                    .on_enable = [](const sc::Script&) { enables++; },
+                    .on_save = [](const sc::Script&) { saves++; }});
+        frame(2);
+        CHECK(sc::write("tool", "-- @name Auto tool\n// @description Does things.\n#   @author nova\n; @version 1.2\n\nprint('x')\n-- @author not header\n"));
+        CHECK(sc::create("aim/pistol"));          // one level of folders
+        CHECK(!sc::create("a/b/c") && !sc::create("../x") && !sc::create("aim/..") && !sc::create("/x"));
+        std::vector<sc::Script> l = sc::list();
+        CHECK(l.size() == 2);
+        for (const sc::Script& s : l) {
+            if (s.name == "tool") CHECK(s.title == "Auto tool" && s.description == "Does things." && s.author == "nova" && s.version == "1.2" && s.folder.empty());
+            if (s.name == "aim/pistol") CHECK(s.title == "Fresh" && s.folder == "aim" && s.author.empty());
+        }
+        CHECK(sc::rename("aim/pistol", "guns/pistol") && sc::read("guns/pistol") == "-- @name Fresh\nprint(1)\n");
+        // logs: kept per script, the newest 300
+        sc::log("tool", "hello");
+        sc::log("tool", "careful", sc::Level::Warning);
+        std::vector<sc::LogLine> lines = sc::log_lines("tool");
+        CHECK(lines.size() == 2 && lines[1].level == sc::Level::Warning && lines[1].text == "careful" && lines[0].time > 0);
+        for (int i = 0; i < 400; i++) sc::log("tool", "spam");
+        CHECK(sc::log_lines("tool").size() == 300);
+        sc::clear_log("tool");
+        CHECK(sc::log_lines("tool").empty() && sc::log_lines("nobody").empty());
+        // declared settings: shown while the script is on, saved under its name, declared again on reload
+        ts::shell::Group& g = sc::group("tool");
+        CHECK(&sc::group("tool") == &g && g.name() == "Auto tool");
+        auto delay = g.slider("delay", "Delay", 0, 500, 50);
+        frame(2);
+        CHECK(g.hidden());                        // off
+        CHECK(ts::settings::get<int>("scripts.tool.delay").valid());
+        CHECK(sc::set_enabled("tool", true));
+        frame(2);
+        CHECK(!g.hidden() && enables == 1);
+        delay.set(120);
+        auto again = g.slider("delay", "Delay (ms)", 0, 1000, 80);   // the script reloaded
+        CHECK(again.value() == 120 && again.default_value() == 80 && g.rows().size() == 1);
+        CHECK(g.rows()[0].matches("ms"));         // the new label
+        // a script that's on and changes on disk counts as saved
+        frame(70);
+        int before = saves;
+        {
+            std::FILE* f = std::fopen((dir + "/tool.lua").c_str(), "ab");
+            if (f) { std::fputs("print('edited elsewhere')\n", f); std::fclose(f); }
+            auto p = std::filesystem::path(dir + "/tool.lua");
+            std::filesystem::last_write_time(p, std::filesystem::last_write_time(p, ec) + std::chrono::seconds(5), ec);
+        }
+        frame(70);
+        CHECK(saves == before + 1);
+        frame(70);
+        CHECK(saves == before + 1);               // once
+        CHECK(sc::write("tool", "print('saved here')\n") && saves == before + 2);
+        frame(70);
+        CHECK(saves == before + 2);               // a save from here isn't a change on disk
+        sc::set_enabled("tool", false);
+        frame(2);
+        CHECK(g.hidden());
+        CHECK(sc::remove("tool") && sc::remove("guns/pistol"));
+        std::filesystem::remove_all(dir, ec);
     }
 
     ts::shell::shutdown();
