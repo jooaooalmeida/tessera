@@ -224,13 +224,18 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         if (ImGui::InputText("##search", search, sizeof search)) shell::set_search(search);
         ImGui::PopStyleColor(2);
         bool active = ImGui::IsItemActive();
+        // recent searches under the empty field
+        Var<std::vector<std::string>> recent = settings::get<std::vector<std::string>>("search.recent");
+        bool has_recent = recent.valid() && !recent.value().empty();
+        if (ImGui::IsItemActivated() && !search[0] && has_recent) ui::open_popover("##recent");
+        if (search[0] && ui::popover_open("##recent")) ui::close_popover("##recent");
         st.search_active = active;
         if (active && ImGui::IsKeyPressed(ImGuiKey_Escape)) { search[0] = 0; shell::set_search(""); }
         // keyboard: arrows pick a result, Enter opens its page
         if (search[0] && (active || !ImGui::GetIO().WantTextInput)) {
             if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) st.search_sel = std::min(st.search_sel + 1, std::max(0, search_count - 1));
             if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) st.search_sel = std::max(st.search_sel - 1, 0);
-            if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && st.search_sel < (int)st.search_items.size()) {
+            if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && st.search_sel < (int)st.search_items.size()) {   // (reveal remembers the query)
                 shell_ui::reveal(st.search_items[(size_t)st.search_sel]);
                 search[0] = 0;
                 ui::release_focus();
@@ -264,10 +269,31 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
             draw::icon_at(xb + ImVec2(12_dp, 12_dp), TS_ICON_X, {.color = xh ? t.text : t.faint, .px = 14_dp, .dl = dl});
         }
         draw::end_rigid();
+        if (ui::begin_popover("##recent", {.width = sw / 1_dp, .anchor = search_box})) {
+            draw::text(ImGui::GetCursorScreenPos() + ImVec2(8_dp, 4_dp), i18n::builtin("ui.recent_searches"),
+                       {.color = t.faint, .size = style::TextSize::Small});
+            ImGui::Dummy(ImVec2(1.f, 22_dp));
+            std::vector<std::string> list = recent.valid() ? recent.value() : std::vector<std::string>();
+            for (size_t i = 0; i < list.size(); i++) {
+                ImGui::PushID((int)i);
+                if (ui::menu_item(list[i].c_str(), {.icon = TS_ICON_HISTORY})) {
+                    snprintf(search, sizeof search, "%s", list[i].c_str());
+                    shell::set_search(search);
+                    st.search_open = true;
+                    st.search_focus = true;
+                    ui::close_popover();
+                }
+                ImGui::PopID();
+            }
+            ui::menu_separator();
+            if (ui::menu_item(i18n::builtin("ui.clear_recent"), {.icon = TS_ICON_TRASH_2})) { recent.set({}); ui::close_popover(); }
+            ui::end_popover();
+        }
     }
     if (st.last_search != shell::search()) { st.last_search = shell::search(); st.search_sel = 0; }
 
     dl->AddLine(ImVec2(a.x, a.y + h - 0.5f), ImVec2(a.x + w, a.y + h - 0.5f), style::col(t.border));
+    shell_ui::draw_help();
 }
 
 } // namespace ts

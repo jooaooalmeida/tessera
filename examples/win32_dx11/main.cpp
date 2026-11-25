@@ -181,6 +181,7 @@ int main(int argc, char** argv) {
     ts::shell::Options opt;
     opt.language_dir = demo_asset("lang");
     shot::prepare_options(args, opt);
+    demo_options(opt);
     ts::shell::init(opt);
     demo_build();
     int exit_code = 0;

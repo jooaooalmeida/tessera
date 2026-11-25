@@ -235,6 +235,7 @@ void profile_menu_popover() {
     if (ui::menu_item(i18n::builtin("ui.dark_mode"), {.icon = TS_ICON_MOON, .checked = dark, .keep_open = true})) theme::set_dark(!dark);
     Var<bool> collapsed = settings::get<bool>("settings.interface.sidebar_collapsed");
     if (collapsed.valid() && ui::menu_item(i18n::builtin("ui.compact_sidebar"), {.icon = TS_ICON_PANEL_LEFT_CLOSE, .checked = collapsed.value()})) collapsed.set(!collapsed.value());
+    if (opt.help && ui::menu_item(i18n::builtin("ui.help"), {.icon = TS_ICON_KEYBOARD, .hint = "F1"})) shell::show_help();
     if (const std::function<void()>& fn = shell::profile_menu_items(); fn) { ui::menu_separator(); fn(); }
     ui::end_popover();
 }

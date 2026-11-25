@@ -55,23 +55,20 @@ bool RowView::press() const {
 }
 Group& RowView::group() const { return *row_->group; }
 
+// Every word of the query somewhere in the row's text (its label, tooltip, keywords, options and
+// where it lives), ignoring case and accents and forgiving a typo in longer words (see ui::match).
 bool RowView::matches(std::string_view query) const {
-    std::vector<std::string> words;
-    std::string cur;
-    for (size_t i = 0; i <= query.size(); i++) {
-        if (i == query.size() || query[i] == ' ') { if (!cur.empty()) words.push_back(lower_utf8(cur)); cur.clear(); }
-        else cur += query[i];
-    }
-    if (words.empty()) return true;   // nothing to match: everything does
+    bool blank = true;
+    for (char ch : query) if (ch != ' ' && ch != '	') blank = false;
+    if (blank) return true;   // nothing to match: everything does
     const Row& it = *row_;
     if (!it.searchable) return false;
     detail::GroupState& g = *it.group;
     detail::SubtabState& sub = *g.parent_;
     detail::TabState& tab = *sub.parent_;
-    std::string hay = lower_utf8(it.label + " " + it.label_src + " " + it.id + " " + it.tooltip + " " + g.label_ + " " + sub.label_ + " " + tab.label_);
-    hay += " " + lower_utf8(it.comp->search_text()) + " " + lower_utf8(it.keywords);
-    for (auto& w : words) if (hay.find(w) == std::string::npos) return false;
-    return true;
+    std::string hay = it.label + " " + it.label_src + " " + it.id + " " + it.tooltip + " " + g.label_ + " " + sub.label_ + " " + tab.label_;
+    hay += " " + it.comp->search_text() + " " + it.keywords;
+    return fuzzy_score(hay, query) >= 0;
 }
 
 // ---------------------------------------------------------------------------------------------

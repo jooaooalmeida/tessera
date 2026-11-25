@@ -334,6 +334,12 @@ struct Options {
     // (these, or your own overlay::graph / custom / spectators).
     bool watermark = true;             // false: no watermark overlay, no setting, no row in Settings > Overlays
     KeybindListMode keybind_list = KeybindListMode::Auto;
+    // F1 (or the ? in the top bar's profile menu) shows every shortcut: the menu's own, the
+    // keyboard / gamepad navigation, and the app's binds. false: neither.
+    bool help = true;
+    // Called when the menu shows / hides (the menu key, set_open, toggle, B on a gamepad): lock or
+    // free the game's cursor here, pause input, and so on. Not called for the first frame's state.
+    std::function<void()> on_open, on_close;
 };
 
 // Start Tessera: after ImGui::CreateContext(), before the first frame. init() again restarts it.
@@ -382,6 +388,7 @@ bool settings_open();
 // Add your own entries to the profile menu (a click on the profile at the bottom of the sidebar),
 // after the built-in ones: draw ui::menu_item()s in fn. One function; calling again replaces it.
 void profile_menu(std::function<void()> fn);
+void show_help();                      // the shortcuts overlay (Options::help), as F1 opens it
 const std::function<void()>& profile_menu_items();   // what profile_menu() set (for drawing a shell)
 // Profile shown at the bottom of the sidebar. Without an avatar texture, initials are shown.
 void set_user(std::string_view name, std::string_view status = {}, ImTextureID avatar = ImTextureID_Invalid);

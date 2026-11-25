@@ -137,6 +137,7 @@ struct State {
     float flash_t = 0.f;
     bool flash_scroll = false;
     // keyboard and gamepad focus on the open page (Options::navigation)
+    bool help_open = false;         // the shortcuts overlay (F1)
     shell::RowView nav_row;         // the focused row
     bool nav_visible = false;       // the ring shows (a key was pressed since the mouse last moved)
     bool nav_scroll = false;        // bring the focused row into view
@@ -163,6 +164,8 @@ State& state();
 
 // Open a search result's page, clear the search and pulse the row.
 void reveal(shell::RowView row);
+void remember_search(const char* query);   // a query that found something, for the recent list
+void draw_help();                          // the shortcuts modal (shell::show_help)
 // The scope menu (reset / copy / paste) of a tab or one of its subtabs, at the mouse.
 void request_scope_menu(shell::Tab* tab, shell::Subtab* sub);
 // A card's menu, opened from its header.

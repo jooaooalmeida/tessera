@@ -133,6 +133,7 @@ struct UiState {
 struct OverlayState {
     std::vector<ToastItem> toasts;
     ImGuiID toast_counter = 0;
+    int open_seen = -1;             // the menu's open state last frame (-1: none yet): on_open / on_close
     bool toast_hovered = false;     // wants_mouse(): Tessera-drawn things that aren't ImGui windows
     std::vector<std::unique_ptr<Overlay>> overlays;
     int overlays_sub_at = -1;               // where Settings > Overlays goes once an overlay exists

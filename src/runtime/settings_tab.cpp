@@ -166,6 +166,9 @@ void build_settings_tab() {
     mp->local = true;
     mp->history = false;
     c.menu_pos = Var<ImVec2>(mp);
+    Setting* rs = make_setting("search.recent", Kind::List);   // the search field's recent queries
+    rs->local = true;
+    rs->history = false;
     Setting* lc = make_setting("configs.last", Kind::Text);
     lc->local = true;
     lc->history = false;

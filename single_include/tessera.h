@@ -5169,6 +5169,12 @@ struct Options {
     // (these, or your own overlay::graph / custom / spectators).
     bool watermark = true;             // false: no watermark overlay, no setting, no row in Settings > Overlays
     KeybindListMode keybind_list = KeybindListMode::Auto;
+    // F1 (or the ? in the top bar's profile menu) shows every shortcut: the menu's own, the
+    // keyboard / gamepad navigation, and the app's binds. false: neither.
+    bool help = true;
+    // Called when the menu shows / hides (the menu key, set_open, toggle, B on a gamepad): lock or
+    // free the game's cursor here, pause input, and so on. Not called for the first frame's state.
+    std::function<void()> on_open, on_close;
 };
 
 // Start Tessera: after ImGui::CreateContext(), before the first frame. init() again restarts it.
@@ -5217,6 +5223,7 @@ bool settings_open();
 // Add your own entries to the profile menu (a click on the profile at the bottom of the sidebar),
 // after the built-in ones: draw ui::menu_item()s in fn. One function; calling again replaces it.
 void profile_menu(std::function<void()> fn);
+void show_help();                      // the shortcuts overlay (Options::help), as F1 opens it
 const std::function<void()>& profile_menu_items();   // what profile_menu() set (for drawing a shell)
 // Profile shown at the bottom of the sidebar. Without an avatar texture, initials are shown.
 void set_user(std::string_view name, std::string_view status = {}, ImTextureID avatar = ImTextureID_Invalid);
@@ -5910,6 +5917,7 @@ struct UiState {
 struct OverlayState {
     std::vector<ToastItem> toasts;
     ImGuiID toast_counter = 0;
+    int open_seen = -1;             // the menu's open state last frame (-1: none yet): on_open / on_close
     bool toast_hovered = false;     // wants_mouse(): Tessera-drawn things that aren't ImGui windows
     std::vector<std::unique_ptr<Overlay>> overlays;
     int overlays_sub_at = -1;               // where Settings > Overlays goes once an overlay exists
@@ -7308,6 +7316,28 @@ static const UiString kUi[] = {
     {"ui.key_hint_short", "Click to bind. Esc cancels, Backspace clears."},
     {"ui.key_binds", "Key binds"},
     {"ui.key_shared", "already in use"},
+    {"ui.recent_searches", "Recent searches"},
+    {"ui.clear_recent", "Clear recent searches"},
+    {"ui.help", "Keyboard shortcuts"},
+    {"ui.help_menu", "Menu"},
+    {"ui.help_navigation", "Keyboard navigation"},
+    {"ui.help_gamepad", "Gamepad"},
+    {"ui.help_app", "Your binds"},
+    {"ui.help.toggle_menu", "Show / hide the menu"},
+    {"ui.help.search", "Search settings"},
+    {"ui.help.undo", "Undo"},
+    {"ui.help.redo", "Redo"},
+    {"ui.help.save", "Save the config"},
+    {"ui.help.help", "This list"},
+    {"ui.help.move", "Move between rows"},
+    {"ui.help.change", "Change the value (Shift: more)"},
+    {"ui.help.press", "Press / toggle"},
+    {"ui.help.tabs", "Next / previous tab"},
+    {"ui.help.subtabs", "Next / previous subtab"},
+    {"ui.help.back", "Back / close the menu"},
+    {"ui.help.none", "Nothing bound yet."},
+    {"ui.help.action", "Action"},
+    {"ui.help.keys", "Keys"},
     {"ui.key_also", "Also bound to:"},
     {"ui.vb_none", "No key binds yet"},
     {"ui.vb_add", "Add key bind"},
@@ -28881,9 +28911,14 @@ void shell::render() {
     }
     if (!c.active_tab) c.active_tab = c.settings_tab;
 
-    bool was_open = c.open;
     if (!c.capture_id && detail::key_pressed(c.menu_key.setting())) c.open = !c.open;
-    if (was_open && !c.open) { popups_close_all(); modals_close_all(); }
+    // shown / hidden since last frame, by any means (the key, set_open, toggle, a gamepad's B)
+    if (c.open_seen >= 0 && c.open != (c.open_seen == 1)) {
+        if (!c.open) { popups_close_all(); modals_close_all(); }
+        const std::function<void()>& cb = c.open ? c.opt.on_open : c.opt.on_close;
+        if (cb) cb();
+    }
+    c.open_seen = c.open ? 1 : 0;
     process_keybinds();
     value_binds_frame();
     bool typing = io.WantTextInput;
@@ -28894,6 +28929,7 @@ void shell::render() {
         }
         // Esc leaves the Settings screen (when nothing else wants it: a popover closes first)
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && c.active_tab == c.settings_tab && !popups_visible() && !c.capture_id && !c.search[0]) shell::close_settings();
+        if (c.opt.help && !c.capture_id && ImGui::IsKeyPressed(ImGuiKey_F1, false)) shell::show_help();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_Repeat)) undo();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_Repeat) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_Repeat)) redo();
     }
@@ -29873,6 +29909,9 @@ void build_settings_tab() {
     mp->local = true;
     mp->history = false;
     c.menu_pos = Var<ImVec2>(mp);
+    Setting* rs = make_setting("search.recent", Kind::List);   // the search field's recent queries
+    rs->local = true;
+    rs->history = false;
     Setting* lc = make_setting("configs.last", Kind::Text);
     lc->local = true;
     lc->history = false;
@@ -29940,23 +29979,20 @@ bool RowView::press() const {
 }
 Group& RowView::group() const { return *row_->group; }
 
+// Every word of the query somewhere in the row's text (its label, tooltip, keywords, options and
+// where it lives), ignoring case and accents and forgiving a typo in longer words (see ui::match).
 bool RowView::matches(std::string_view query) const {
-    std::vector<std::string> words;
-    std::string cur;
-    for (size_t i = 0; i <= query.size(); i++) {
-        if (i == query.size() || query[i] == ' ') { if (!cur.empty()) words.push_back(lower_utf8(cur)); cur.clear(); }
-        else cur += query[i];
-    }
-    if (words.empty()) return true;   // nothing to match: everything does
+    bool blank = true;
+    for (char ch : query) if (ch != ' ' && ch != '	') blank = false;
+    if (blank) return true;   // nothing to match: everything does
     const Row& it = *row_;
     if (!it.searchable) return false;
     detail::GroupState& g = *it.group;
     detail::SubtabState& sub = *g.parent_;
     detail::TabState& tab = *sub.parent_;
-    std::string hay = lower_utf8(it.label + " " + it.label_src + " " + it.id + " " + it.tooltip + " " + g.label_ + " " + sub.label_ + " " + tab.label_);
-    hay += " " + lower_utf8(it.comp->search_text()) + " " + lower_utf8(it.keywords);
-    for (auto& w : words) if (hay.find(w) == std::string::npos) return false;
-    return true;
+    std::string hay = it.label + " " + it.label_src + " " + it.id + " " + it.tooltip + " " + g.label_ + " " + sub.label_ + " " + tab.label_;
+    hay += " " + it.comp->search_text() + " " + it.keywords;
+    return fuzzy_score(hay, query) >= 0;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -30482,6 +30518,7 @@ struct State {
     float flash_t = 0.f;
     bool flash_scroll = false;
     // keyboard and gamepad focus on the open page (Options::navigation)
+    bool help_open = false;         // the shortcuts overlay (F1)
     shell::RowView nav_row;         // the focused row
     bool nav_visible = false;       // the ring shows (a key was pressed since the mouse last moved)
     bool nav_scroll = false;        // bring the focused row into view
@@ -30508,6 +30545,8 @@ State& state();
 
 // Open a search result's page, clear the search and pulse the row.
 void reveal(shell::RowView row);
+void remember_search(const char* query);   // a query that found something, for the recent list
+void draw_help();                          // the shortcuts modal (shell::show_help)
 // The scope menu (reset / copy / paste) of a tab or one of its subtabs, at the mouse.
 void request_scope_menu(shell::Tab* tab, shell::Subtab* sub);
 // A card's menu, opened from its header.
@@ -30808,7 +30847,21 @@ struct CardSpec {
     int jump_sub = 0;
 };
 
+void remember_search(const char* query) {
+    std::string q = query ? query : "";
+    while (!q.empty() && q.back() == ' ') q.pop_back();
+    while (!q.empty() && q.front() == ' ') q.erase(q.begin());
+    Var<std::vector<std::string>> recent = settings::get<std::vector<std::string>>("search.recent");
+    if (q.empty() || !recent.valid()) return;
+    std::vector<std::string> list = recent.value();
+    list.erase(std::remove(list.begin(), list.end(), q), list.end());
+    list.insert(list.begin(), q);
+    if (list.size() > 6) list.resize(6);
+    recent.set(list);
+}
+
 void reveal(shell::RowView row) {
+    remember_search(shell::search());
     shell::Subtab& sub = row.group().subtab();
     shell::Tab& tab = sub.tab();
     std::vector<shell::Subtab*> subs = tab.subtabs();
@@ -31222,6 +31275,76 @@ public:
 
 std::unique_ptr<component::Base> contrast_check_row() { return std::make_unique<ContrastCheck>(); }
 
+} // namespace ts
+// ---- shell/help.cpp ----------------------------------------------------------------------------
+// The shortcuts overlay (Options::help, F1): the menu's keys, keyboard and gamepad navigation, and
+// every key the app has bound.
+
+#include <string>
+
+namespace ts {
+using namespace style::literals;
+
+void shell::show_help() {
+    if (shell::options().help) ui::open_modal("##tessera_help");
+}
+
+namespace shell_ui {
+
+static void help_section(const char* title, const char* id, std::initializer_list<std::pair<std::string, std::string>> rows) {
+    if (!ui::begin_section(title)) return;
+    if (ui::begin_table(id, {i18n::builtin("ui.help.action"), i18n::builtin("ui.help.keys")}, {.resizable = false})) {
+        for (const auto& r : rows) ui::table_row({r.second.c_str(), r.first.c_str()});
+        ui::end_table();
+    }
+    ui::end_section();
+}
+
+void draw_help() {
+    if (!ui::begin_modal("##tessera_help", {.title = i18n::builtin("ui.help"), .icon = TS_ICON_KEYBOARD, .size = ImVec2(520.f, 0.f)})) return;
+    auto b = [](const char* k) { return std::string(i18n::builtin(k)); };
+    std::string mod = input::key_name(Keybind(ImGuiKey_None, BindMode::Hold, ImGuiMod_Ctrl));   // "Ctrl+" or "Cmd+"
+    Var<Keybind> menu_key = settings::get<Keybind>("settings.interface.menu_key");
+    std::string menu = menu_key.valid() ? input::key_name(menu_key.value()) : "Insert";
+    const shell::Options& o = shell::options();
+    help_section(i18n::builtin("ui.help_menu"), "##h_menu", {
+        {menu, b("ui.help.toggle_menu")},
+        {mod + "F", b("ui.help.search")},
+        {mod + "Z", b("ui.help.undo")},
+        {mod + "Y / " + mod + "Shift+Z", b("ui.help.redo")},
+        {o.configs ? mod + "S" : std::string("-"), b("ui.help.save")},
+        {"F1", b("ui.help.help")},
+    });
+    if (o.navigation) {
+        help_section(i18n::builtin("ui.help_navigation"), "##h_nav", {
+            {"Up / Down, Tab", b("ui.help.move")},
+            {"Left / Right", b("ui.help.change")},
+            {"Enter, Space", b("ui.help.press")},
+            {mod + "Tab / " + mod + "Shift+Tab", b("ui.help.tabs")},
+        });
+        help_section(i18n::builtin("ui.help_gamepad"), "##h_pad", {
+            {"D-pad, LS", b("ui.help.move") + ", " + b("ui.help.change")},
+            {"Pad A", b("ui.help.press")},
+            {"Pad B", b("ui.help.back")},
+            {"LB / RB", b("ui.help.tabs")},
+            {"LT / RT", b("ui.help.subtabs")},
+        });
+    }
+    if (ui::begin_section(i18n::builtin("ui.help_app"))) {
+        std::vector<input::Bind> binds = input::binds();
+        if (binds.empty()) {
+            draw::text(ImGui::GetCursorScreenPos(), i18n::builtin("ui.help.none"), {.color = style::colors().muted});
+            ImGui::Dummy(ImVec2(1.f, 20_dp));
+        } else if (ui::begin_table("##h_app", {i18n::builtin("ui.help.action"), i18n::builtin("ui.help.keys")}, {.resizable = false})) {
+            for (const input::Bind& bd : binds) ui::table_row({bd.label.c_str(), bd.key.c_str()});
+            ui::end_table();
+        }
+        ui::end_section();
+    }
+    ui::end_modal();
+}
+
+} // namespace shell_ui
 } // namespace ts
 // ---- shell/scope_menu.cpp ----------------------------------------------------------------------
 // The shell's scope menus: reset / copy / paste a whole card, subtab or tab. Also the shell's state.
@@ -31995,6 +32118,7 @@ void profile_menu_popover() {
     if (ui::menu_item(i18n::builtin("ui.dark_mode"), {.icon = TS_ICON_MOON, .checked = dark, .keep_open = true})) theme::set_dark(!dark);
     Var<bool> collapsed = settings::get<bool>("settings.interface.sidebar_collapsed");
     if (collapsed.valid() && ui::menu_item(i18n::builtin("ui.compact_sidebar"), {.icon = TS_ICON_PANEL_LEFT_CLOSE, .checked = collapsed.value()})) collapsed.set(!collapsed.value());
+    if (opt.help && ui::menu_item(i18n::builtin("ui.help"), {.icon = TS_ICON_KEYBOARD, .hint = "F1"})) shell::show_help();
     if (const std::function<void()>& fn = shell::profile_menu_items(); fn) { ui::menu_separator(); fn(); }
     ui::end_popover();
 }
@@ -32227,13 +32351,18 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         if (ImGui::InputText("##search", search, sizeof search)) shell::set_search(search);
         ImGui::PopStyleColor(2);
         bool active = ImGui::IsItemActive();
+        // recent searches under the empty field
+        Var<std::vector<std::string>> recent = settings::get<std::vector<std::string>>("search.recent");
+        bool has_recent = recent.valid() && !recent.value().empty();
+        if (ImGui::IsItemActivated() && !search[0] && has_recent) ui::open_popover("##recent");
+        if (search[0] && ui::popover_open("##recent")) ui::close_popover("##recent");
         st.search_active = active;
         if (active && ImGui::IsKeyPressed(ImGuiKey_Escape)) { search[0] = 0; shell::set_search(""); }
         // keyboard: arrows pick a result, Enter opens its page
         if (search[0] && (active || !ImGui::GetIO().WantTextInput)) {
             if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) st.search_sel = std::min(st.search_sel + 1, std::max(0, search_count - 1));
             if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) st.search_sel = std::max(st.search_sel - 1, 0);
-            if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && st.search_sel < (int)st.search_items.size()) {
+            if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && st.search_sel < (int)st.search_items.size()) {   // (reveal remembers the query)
                 shell_ui::reveal(st.search_items[(size_t)st.search_sel]);
                 search[0] = 0;
                 ui::release_focus();
@@ -32267,10 +32396,31 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
             draw::icon_at(xb + ImVec2(12_dp, 12_dp), TS_ICON_X, {.color = xh ? t.text : t.faint, .px = 14_dp, .dl = dl});
         }
         draw::end_rigid();
+        if (ui::begin_popover("##recent", {.width = sw / 1_dp, .anchor = search_box})) {
+            draw::text(ImGui::GetCursorScreenPos() + ImVec2(8_dp, 4_dp), i18n::builtin("ui.recent_searches"),
+                       {.color = t.faint, .size = style::TextSize::Small});
+            ImGui::Dummy(ImVec2(1.f, 22_dp));
+            std::vector<std::string> list = recent.valid() ? recent.value() : std::vector<std::string>();
+            for (size_t i = 0; i < list.size(); i++) {
+                ImGui::PushID((int)i);
+                if (ui::menu_item(list[i].c_str(), {.icon = TS_ICON_HISTORY})) {
+                    snprintf(search, sizeof search, "%s", list[i].c_str());
+                    shell::set_search(search);
+                    st.search_open = true;
+                    st.search_focus = true;
+                    ui::close_popover();
+                }
+                ImGui::PopID();
+            }
+            ui::menu_separator();
+            if (ui::menu_item(i18n::builtin("ui.clear_recent"), {.icon = TS_ICON_TRASH_2})) { recent.set({}); ui::close_popover(); }
+            ui::end_popover();
+        }
     }
     if (st.last_search != shell::search()) { st.last_search = shell::search(); st.search_sel = 0; }
 
     dl->AddLine(ImVec2(a.x, a.y + h - 0.5f), ImVec2(a.x + w, a.y + h - 0.5f), style::col(t.border));
+    shell_ui::draw_help();
 }
 
 } // namespace ts

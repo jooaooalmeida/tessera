@@ -36,6 +36,7 @@ int main(int, char**) {
 
     ts::shell::Options opt;
     opt.language_dir = demo_asset("lang");
+    demo_options(opt);
     ts::shell::init(opt);
     demo_build();
 

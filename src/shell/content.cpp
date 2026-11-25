@@ -24,7 +24,21 @@ struct CardSpec {
     int jump_sub = 0;
 };
 
+void remember_search(const char* query) {
+    std::string q = query ? query : "";
+    while (!q.empty() && q.back() == ' ') q.pop_back();
+    while (!q.empty() && q.front() == ' ') q.erase(q.begin());
+    Var<std::vector<std::string>> recent = settings::get<std::vector<std::string>>("search.recent");
+    if (q.empty() || !recent.valid()) return;
+    std::vector<std::string> list = recent.value();
+    list.erase(std::remove(list.begin(), list.end(), q), list.end());
+    list.insert(list.begin(), q);
+    if (list.size() > 6) list.resize(6);
+    recent.set(list);
+}
+
 void reveal(shell::RowView row) {
+    remember_search(shell::search());
     shell::Subtab& sub = row.group().subtab();
     shell::Tab& tab = sub.tab();
     std::vector<shell::Subtab*> subs = tab.subtabs();

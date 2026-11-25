@@ -454,6 +454,54 @@ void expansion_test(const ts::shell::Options& base) {
         CHECK(t.selection.w > 0.f && t.focus.w > 0.f && t.scrim.w > 0.f);
     }
 
+    // ---- on_open / on_close, fuzzy rows, recent searches, the help overlay ------------------------------
+    {
+        ts::shell::shutdown();
+        int opened = 0, closed = 0;
+        ts::shell::Options o2 = o;
+        o2.on_open = [&] { opened++; };
+        o2.on_close = [&] { closed++; };
+        ts::shell::init(o2);
+        auto& ft = ts::shell::tab("Fuzzy", TS_ICON_BLOCKS);
+        ft.group("Look").toggle("night", "Night vision", false).keywords("dark");
+        ts::shell::set_open(true);
+        frame(3);
+        CHECK(opened == 0 && closed == 0);   // the first frame's state isn't a change
+        ts::shell::set_open(false);
+        frame(2);
+        ts::shell::toggle();
+        frame(2);
+        CHECK(closed == 1 && opened == 1);
+        int hits = 0;
+        for (auto& r : ft.group("Look").rows()) {
+            if (r.matches("nihgt")) hits++;    // a swapped pair of letters
+            if (r.matches("vision")) hits++;
+            if (!r.matches("xyz")) hits++;
+        }
+        CHECK(hits == 3);
+        ts::shell::set_search("nigth vison");
+        frame(3);
+        bool remembered = false;
+        ts::shell::select("Expansion");
+        // opening a result remembers the query (Enter in the field does the same)
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        frame(1);
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        frame(2);
+        auto recent = ts::settings::get<std::vector<std::string>>("search.recent");
+        remembered = recent.valid() && !recent.value().empty() && recent.value().front() == "nigth vison";
+        CHECK(remembered);
+        CHECK(ts::shell::current_tab() == &ft);   // and Enter opened the row's page
+        ts::shell::set_search("");
+        ts::shell::show_help();
+        frame(10);
+        CHECK(ts::ui::any_popup_open());     // the shortcuts modal
+        io.AddKeyEvent(ImGuiKey_Escape, true);
+        frame(1);
+        io.AddKeyEvent(ImGuiKey_Escape, false);
+        frame(30);
+    }
+
     ts::shell::shutdown();
     ts::shell::init(base);
 }

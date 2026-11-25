@@ -239,9 +239,14 @@ void shell::render() {
     }
     if (!c.active_tab) c.active_tab = c.settings_tab;
 
-    bool was_open = c.open;
     if (!c.capture_id && detail::key_pressed(c.menu_key.setting())) c.open = !c.open;
-    if (was_open && !c.open) { popups_close_all(); modals_close_all(); }
+    // shown / hidden since last frame, by any means (the key, set_open, toggle, a gamepad's B)
+    if (c.open_seen >= 0 && c.open != (c.open_seen == 1)) {
+        if (!c.open) { popups_close_all(); modals_close_all(); }
+        const std::function<void()>& cb = c.open ? c.opt.on_open : c.opt.on_close;
+        if (cb) cb();
+    }
+    c.open_seen = c.open ? 1 : 0;
     process_keybinds();
     value_binds_frame();
     bool typing = io.WantTextInput;
@@ -252,6 +257,7 @@ void shell::render() {
         }
         // Esc leaves the Settings screen (when nothing else wants it: a popover closes first)
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && c.active_tab == c.settings_tab && !popups_visible() && !c.capture_id && !c.search[0]) shell::close_settings();
+        if (c.opt.help && !c.capture_id && ImGui::IsKeyPressed(ImGuiKey_F1, false)) shell::show_help();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_Repeat)) undo();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_Repeat) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_Repeat)) redo();
     }

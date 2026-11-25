@@ -161,6 +161,7 @@ int main(int argc, char** argv) {
         std::error_code ec;
         if (!args.configs) std::filesystem::remove_all(opt.config_dir, ec);
     }
+    demo_options(opt);
     ts::shell::init(opt);
     demo_build();
     if (shot) {

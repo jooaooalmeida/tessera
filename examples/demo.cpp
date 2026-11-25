@@ -24,6 +24,7 @@ ts::Ref<bool>* g_bhop = nullptr;
 float g_time = 0.f;
 // the Components tab's pretend download (Progress rows read it every frame)
 float g_download = 0.f;
+int g_menu_shown = 0, g_menu_hidden = 0;   // Options::on_open / on_close (Components > Feedback)
 float g_toast_progress = -1.f;            // the "Progress" toast's upload (Visuals > World)
 ts::shell::ToastHandle g_progress_toast;
 bool g_downloading = true;
@@ -254,6 +255,12 @@ std::string demo_asset(const char* rel) {
 #endif
 }
 
+void demo_options(ts::shell::Options& o) {
+    // a game frees its cursor while the menu is open and takes it back after (here: just counted)
+    o.on_open = [] { g_menu_shown++; };
+    o.on_close = [] { g_menu_hidden++; };
+}
+
 void demo_build() {
     using namespace ts;
     using namespace ts::shell;
@@ -471,6 +478,7 @@ void demo_build() {
         st.progress("Downloading assets", [] { return g_download; }, "%.0f%%", [] { g_downloading = false; notify("Download cancelled", {}, Toast::Warning, 2.f); });
         st.progress("Checking for updates", [] { return -1.f; }, "");
         st.info("Version", [] { return std::string(TESSERA_VERSION); }, TS_ICON_TAG);
+        st.info("Menu shown / hidden", [] { return std::to_string(g_menu_shown) + " / " + std::to_string(g_menu_hidden); }, TS_ICON_EYE);   // Options::on_open / on_close
         st.info("Server ping", [] { static int ping = 38; static double at = 0; if (ImGui::GetTime() - at > 2.0) { at = ImGui::GetTime(); ping = 30 + (int)(at * 7) % 25; } return std::to_string(ping) + " ms"; }, TS_ICON_ACTIVITY,
                 [] { notify("Pinging...", {}, Toast::Info, 1.5f); });
         st.info("Frame rate", [] {

@@ -49,6 +49,7 @@ int main() {
 
     ts::shell::Options opt;                                   // 1. after the ImGui context and backends
     opt.language_dir = demo_asset("lang");
+    demo_options(opt);
     ts::shell::init(opt);
     demo_build();
 
