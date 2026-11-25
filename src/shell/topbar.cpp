@@ -60,7 +60,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
     float title_w = draw::text_size(title, title_opts).x;
     char count[48] = "";
     int search_count = (int)st.search_items.size();
-    if (search[0]) snprintf(count, sizeof count, search_count == 1 ? i18n::builtin("ui.result") : i18n::builtin("ui.results"), search_count);
+    if (search[0]) snprintf(count, sizeof count, "%s", i18n::plural("ui.results", search_count, i18n::builtin("ui.results.one"), i18n::builtin("ui.results")).c_str());
     const draw::TextOpts count_opts{.color = t.faint, .size = style::TextSize::Small, .dl = dl};
     float count_w = count[0] ? draw::text_size(count, count_opts).x + 10_dp : 0.f;
     auto subs_width = [&](float tab_pad) {
@@ -206,6 +206,8 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         ImVec2 sa(limit - sw, tb.y);
         bool focused = st.search_active;   // as of last frame: the frame is drawn before the field
         float fa = animation::anim(ImGui::GetID("search_focus"), focused ? 1.f : 0.f, 16.f);
+        Box search_box(sa, sa + ImVec2(sw, bs));
+        draw::begin_rigid(dl, &search_box);   // right-to-left layout: the whole field moves, it isn't flipped
         dl->AddRectFilled(sa, sa + ImVec2(sw, bs), style::col(t.raised), 9_rd);
         dl->AddRect(sa, sa + ImVec2(sw, bs), style::col(style::mix(t.border, t.accent, fa * 0.8f)), 9_rd);
         draw::icon_at(ImVec2(sa.x + 17_dp, sa.y + bs * 0.5f), TS_ICON_SEARCH, {.color = style::mix(t.faint, t.accent_text, fa), .px = 15_dp, .dl = dl});
@@ -213,7 +215,13 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         ImGui::SetNextItemWidth(std::max(10.f, sw - (search[0] ? 58_dp : 36_dp)));
         if (st.search_focus) { ImGui::SetKeyboardFocusHere(); st.search_focus = false; }
         style::push_text_colors(t.text, t.faint);
-        if (ImGui::InputTextWithHint("##search", i18n::builtin("ui.search_placeholder"), search, sizeof search)) shell::set_search(search);
+        // the placeholder is drawn here, so a right-to-left one is shaped and ordered like all text
+        if (!search[0]) {
+            ImVec2 tp = ImGui::GetCursorScreenPos() + ImGui::GetStyle().FramePadding;
+            tp.y = std::floor(tp.y);   // where ImGui puts a hint
+            draw::text(tp, i18n::builtin("ui.search_placeholder"), {.color = t.faint, .dl = dl});
+        }
+        if (ImGui::InputText("##search", search, sizeof search)) shell::set_search(search);
         ImGui::PopStyleColor(2);
         bool active = ImGui::IsItemActive();
         st.search_active = active;
@@ -255,6 +263,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
             if (xh) dl->AddRectFilled(xb, xb + ImVec2(24_dp, 24_dp), style::col(t.hover), 6_rd);
             draw::icon_at(xb + ImVec2(12_dp, 12_dp), TS_ICON_X, {.color = xh ? t.text : t.faint, .px = 14_dp, .dl = dl});
         }
+        draw::end_rigid();
     }
     if (st.last_search != shell::search()) { st.last_search = shell::search(); st.search_sel = 0; }
 

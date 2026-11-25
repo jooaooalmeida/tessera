@@ -2749,6 +2749,10 @@ const Colors& colors();
 // a point on a gradient (0..1).
 ImVec4 accent(float along = 0.f);
 bool dark();
+// The menu is being drawn in a right-to-left layout (an RTL language): Tessera mirrors it, so code
+// drawing a direction (an arrow, a progress that fills one way) can check this. Text, icons and
+// draw::begin_rigid() blocks are moved, not flipped.
+bool mirrored();
 // The user's High contrast setting (Settings > Interface). Drawing with the theme's tokens and
 // draw::fill() already follows it; check this only for something the tokens can't express.
 bool high_contrast();
@@ -2959,6 +2963,13 @@ void spinner(ImVec2 center, float radius, ImVec4 color = ImVec4(0, 0, 0, -1), fl
 // A placeholder for content that is still loading: a soft shape with a light sweeping across it.
 // rounding < 0: style::rounding(Shape::Small). Keeps shell::needs_frame() true.
 void skeleton(const Box& b, float rounding = -1.f, ImDrawList* dl = nullptr);
+// In a right-to-left layout, what's drawn between these moves to its mirrored place as one block
+// instead of being flipped: a chart, a picture, a text field, a run of text drawn piece by piece.
+// box: the block's extent (nullptr: what it drew); with a box, the mouse maps onto the block while it
+// draws, so controls in it (an ImGui text field) are hit where they're seen. Text and icons drawn with
+// ts::draw already move as blocks. No effect in a left-to-right layout.
+void begin_rigid(ImDrawList* dl = nullptr, const Box* box = nullptr);
+void end_rigid();
 // A hairline across b, centred vertically; with a label, the line breaks around the label in the
 // middle (or at the left with label_left).
 void divider(const Box& b, const char* label = nullptr, bool label_left = false, ImDrawList* dl = nullptr);
@@ -4023,6 +4034,32 @@ struct Text {
     std::string str() const;            // the text in the current language
 };
 Text text(std::string_view key, std::string_view fallback, std::vector<std::string> args = {});
+// Counted text: the form for n in the current language, with {0} (or a printf %d / %lld) replaced by
+// n. A language file gives a form per plural category as "<key>.zero", ".one", ".two", ".few",
+// ".many" and ".other" (or the plain key for every count); which category n falls in follows the
+// file's "_plural" rule: "one_other" (English, German, Spanish...; the default), "fr" (French,
+// Brazilian Portuguese: 0 and 1 are "one"), "slavic" (Russian, Ukrainian, Serbian, Croatian),
+// "pl" (Polish), "cs" (Czech, Slovak), "ar" (Arabic, all six) or "none" (Chinese, Japanese, Korean...).
+// Without a translation: one when n is 1, else other.
+//   ts::i18n::plural("files.count", n, "{0} file", "{0} files")
+std::string plural(const char* key, int64_t n, const char* one, const char* other);
+// How long ago a moment was ("just now", "5m ago" / "5 minutes ago", "3 weeks ago"), in the current
+// language with its plural forms. long_form: whole words (keys "ui.ago_*_long"), else short.
+std::string ago(int64_t unix_seconds, bool long_form = false);
+
+// How much of a language file translates the text in use: every key Tessera and the app have shown
+// (what export_template() writes), checked against the file.
+struct Coverage {
+    int keys = 0;                        // keys in use
+    int translated = 0;                  // of them, in the file
+    std::vector<std::string> missing;    // keys in use the file lacks
+    std::vector<std::string> unknown;    // keys in the file nothing uses (renamed or removed ids)
+    float ratio() const { return keys ? (float)translated / (float)keys : 1.f; }   // 0..1
+};
+// false: the file can't be read (error says why). Settings > Interface > Language shows the ratio
+// beside each language that isn't complete.
+bool check(const char* path, Coverage* out, std::string* error = nullptr);
+
 // The current language reads right to left (its file says "_direction = rtl"): Arabic, Hebrew,
 // Persian, Urdu. Text in those scripts is shaped and ordered for display either way.
 bool rtl();
@@ -4664,6 +4701,10 @@ struct Options {
     // Fill in scripts the text font lacks (Chinese, Japanese, Korean, Arabic, Hebrew...) from fonts the
     // OS has, so names and translations in them show. Memory-mapped: costs nothing until used.
     bool system_fallback = true;
+    // Right-to-left languages (i18n::rtl()) mirror the menu, as platforms do for Arabic and Hebrew:
+    // the sidebar on the right, labels right of their controls, sliders filling from the right.
+    // false: only the text is shaped and ordered; the layout stays left to right.
+    bool rtl_layout = true;
     ImGuiKey menu_key = ImGuiKey_Insert;   // shows and hides the menu (users rebind it in Settings)
     bool dark = true;                  // start in dark mode (users switch in the top bar)
     ImVec4 accent = ImVec4(0.063f, 0.725f, 0.506f, 1.f);   // #10B981 emerald
@@ -5169,8 +5210,27 @@ struct ModalState {
     int opened_frame = -1;
     int drawn_frame = -1;            // the last frame begin_modal ran for it
 };
+// Right-to-left layout (style/mirror.cpp): the menu drawn as usual, then mirrored about its centre.
+struct MirrorState {
+    bool active = false;
+    int suspended = 0;               // a popover or modal is drawing: real mouse, nothing recorded
+    float axis2 = 0.f;               // twice the menu's centre x: x -> axis2 - x
+    ImVec2 real_mouse, mouse;        // the mouse as ImGui saw it, and as the menu sees it
+    ImGuiWindow* real_hovered = nullptr;
+    ImGuiWindow* real_hovered_under = nullptr;
+    ImGuiWindow* hovered = nullptr;
+    ImGuiWindow* hovered_under = nullptr;
+    // vertices that move as one block instead of flipping (text, icons, fields)
+    struct Rigid { ImDrawList* dl; int v0, v1; bool has_box; float x0, x1; };
+    std::vector<Rigid> rigid;
+    Rigid open{};
+    int depth = 0;
+    float block_mouse_x = 0.f;       // the mouse before the open block mapped it
+};
 struct PopupState {
     bool open = false;
+    bool mirrored = false;           // opened from the mirrored (right-to-left) menu: placed at the mirrored spot
+    float mirror_axis2 = 0.f;        // the menu's axis then
     float t = 0.f;
     int opened_frame = -1;
     ImVec2 opener_min, opener_max;   // a press here doesn't close it (the opener toggles it itself)
@@ -5306,6 +5366,7 @@ struct UiState {
     int capture_seen = -1;
     ImGuiKey capture_mod = ImGuiKey_None;   // a modifier pressed alone: bound on release
     bool capture_in_menu = false;           // the capturing chip is in the menu (not a host window)
+    MirrorState mirror;                     // right-to-left layout of the menu
 };
 
 // overlays/*: overlays and toasts
@@ -5609,6 +5670,8 @@ void apply_palettes_to_theme();
 
 // i18n.cpp
 const char* ui_text(const char* key);   // built-in UI string by key ("ui.search")
+std::string ui_count(const char* key, long long n);   // a counted built-in string in n's plural form, n filled in
+int64_t unix_seconds(std::filesystem::file_time_type t);   // a file time as seconds since 1970 (file clocks have other epochs)
 // The key ImGui's Ctrl shortcuts use, by name: Cmd on macOS (ConfigMacOSXBehaviors), Ctrl elsewhere
 bool mac_keys();
 const char* shortcut_mod();
@@ -5643,6 +5706,18 @@ std::string lower_utf8(std::string_view s);   // case folding that keeps byte of
 bool read_file(const std::filesystem::path& p, std::vector<uint8_t>& out);
 std::filesystem::path local_path();           // the per-machine values file
 namespace detail { Setting* color_companion(Setting* s); }
+
+// mirror.cpp: right-to-left layout of the menu
+bool mirror_wanted();                 // the language reads right to left
+bool mirroring();                     // the menu is being drawn mirrored right now (not inside a popover)
+Box mirror_box(const Box& b);         // b as it's seen while mirroring (unchanged otherwise)
+void mirror_begin(const Box& menu);   // before the menu window begins (last frame's rect)
+void mirror_apply(ImGuiWindow* root); // flip what the menu and its child windows drew
+void mirror_end();                    // after the menu window ends: the real mouse back
+void mirror_suspend();                // a popover / modal draws in its own window: real mouse
+void mirror_resume();
+void rigid_begin(ImDrawList* dl, const Box* box);   // what follows moves as one block (box: its logical extent; the mouse maps onto it)
+void rigid_end();
 
 // fonts.cpp: the text fonts (Inter or the system's), Lucide and the system fallbacks
 void load_fonts(const Options& o);
@@ -6016,6 +6091,12 @@ bool read_file(const std::filesystem::path& p, std::vector<uint8_t>& out) {
     return true;
 }
 
+int64_t unix_seconds(std::filesystem::file_time_type t) {
+    // the file clock's epoch is the platform's (1601 on Windows): measure from now on both clocks
+    auto sys = std::chrono::system_clock::now() + std::chrono::duration_cast<std::chrono::system_clock::duration>(t - std::filesystem::file_time_type::clock::now());
+    return std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
+}
+
 static std::vector<config::Info> list_dir(const fs::path& d, const char* ext) {
     std::vector<config::Info> r;
     std::error_code ec;
@@ -6025,7 +6106,7 @@ static std::vector<config::Info> list_dir(const fs::path& d, const char* ext) {
         i.name = e.path().stem().string();
         i.bytes = (size_t)e.file_size(ec);
         auto t = e.last_write_time(ec);
-        i.modified = std::chrono::duration_cast<std::chrono::seconds>(t.time_since_epoch()).count();
+        i.modified = unix_seconds(t);
         r.push_back(i);
     }
     std::sort(r.begin(), r.end(), [](const config::Info& a, const config::Info& b) { return a.modified > b.modified; });
@@ -6357,7 +6438,7 @@ static void announce(const char* verb, const HistoryEntry& e, bool backwards) {
         const Value& from = backwards ? ch.after : ch.before;
         const Value& to = backwards ? ch.before : ch.after;
         body = setting_label(s) + ": " + describe(s, from) + "  \xE2\x86\x92  " + describe(s, to);
-    } else { char b[48]; snprintf(b, sizeof b, ui_text("ui.n_settings"), (int)e.changes.size()); body = b; }
+    } else body = ui_count("ui.n_settings", (long long)e.changes.size());
     notify(verb, body, Toast::Info, 1.6f);
 }
 
@@ -6408,7 +6489,7 @@ static const UiString kUi[] = {
     {"ui.search_hint", "Search (%s+F)"},
     {"ui.key_ctrl", "Ctrl"},
     {"ui.key_cmd", "Cmd"},
-    {"ui.result", "%d result"},
+    {"ui.results.one", "%d result"},
     {"ui.results", "%d results"},
     {"ui.no_results", "Nothing matches \"%s\""},
     {"ui.no_results_hint", "Try a shorter word, or the name of a tab"},
@@ -6417,6 +6498,23 @@ static const UiString kUi[] = {
     {"ui.redone", "Redone"},
     {"ui.n_settings", "%d settings"},
     {"ui.curve_presets", "Presets"},
+    {"ui.weeks_ago", "%lldw ago"},
+    {"ui.months_ago", "%lldmo ago"},
+    {"ui.years_ago", "%lldy ago"},
+    {"ui.ago_now_long", "just now"},
+    {"ui.ago_minutes_long", "%lld minutes ago"},
+    {"ui.ago_minutes_long.one", "a minute ago"},
+    {"ui.ago_hours_long", "%lld hours ago"},
+    {"ui.ago_hours_long.one", "an hour ago"},
+    {"ui.ago_days_long", "%lld days ago"},
+    {"ui.ago_days_long.one", "yesterday"},
+    {"ui.ago_weeks_long", "%lld weeks ago"},
+    {"ui.ago_weeks_long.one", "last week"},
+    {"ui.ago_months_long", "%lld months ago"},
+    {"ui.ago_months_long.one", "last month"},
+    {"ui.ago_years_long", "%lld years ago"},
+    {"ui.ago_years_long.one", "last year"},
+    {"ui.n_settings.one", "%d setting"},
     {"ui.contrast_ok", "All text meets WCAG AA"},
     {"ui.contrast_low", "Some text is hard to read"},
     {"ui.contrast_pair", "%s: %.1f:1 (needs %.1f)"},
@@ -6764,6 +6862,92 @@ void component::Strings::list(const char* suffix, const std::vector<std::string>
 }
 
 const char* i18n::builtin(const char* key) { return ui_text(key); }
+
+// ---------------------------------------------------------------------------------------------
+// Plurals
+// ---------------------------------------------------------------------------------------------
+// The CLDR plural category of n under a language's rule ("_plural" in its file).
+static const char* plural_category(long long n) {
+    std::string rule = lookup("_plural", "one_other");
+    long long a = n < 0 ? -n : n, m10 = a % 10, m100 = a % 100;
+    if (rule == "none" || rule == "ja" || rule == "zh" || rule == "ko" || rule == "vi" || rule == "th" || rule == "id") return "other";
+    if (rule == "fr" || rule == "pt_BR") return a <= 1 ? "one" : "other";
+    if (rule == "slavic" || rule == "ru" || rule == "uk" || rule == "be" || rule == "sr" || rule == "hr" || rule == "bs") {
+        if (m10 == 1 && m100 != 11) return "one";
+        if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "few";
+        return "many";
+    }
+    if (rule == "pl") {
+        if (a == 1) return "one";
+        if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "few";
+        return "many";
+    }
+    if (rule == "cs" || rule == "sk") return a == 1 ? "one" : (a >= 2 && a <= 4) ? "few" : "other";
+    if (rule == "ar") {
+        if (a == 0) return "zero";
+        if (a == 1) return "one";
+        if (a == 2) return "two";
+        if (m100 >= 3 && m100 <= 10) return "few";
+        if (m100 >= 11) return "many";
+        return "other";
+    }
+    return a == 1 ? "one" : "other";
+}
+
+// n in place of the first {0}, %d or %lld.
+static std::string with_count(const std::string& pattern, long long n) {
+    std::string num = std::to_string(n);
+    for (const char* tok : {"{0}", "%lld", "%d"}) {
+        size_t at = pattern.find(tok);
+        if (at != std::string::npos) return pattern.substr(0, at) + num + pattern.substr(at + strlen(tok));
+    }
+    return pattern;
+}
+
+// A counted built-in string: the language's form for n's category ("ui.n_settings.few"), else the
+// key's own text (English has ".one" forms for some), with n filled in.
+std::string ui_count(const char* key, long long n) {
+    Context& c = ctx();
+    std::string cat = std::string(key) + "." + plural_category(n);
+    auto t = c.lang.find(cat);
+    if (t != c.lang.end()) return with_count(t->second, n);
+    if (c.lang.find(key) == c.lang.end() && n == 1)   // English: a ".one" form where it has one
+        if (const char* one = english((std::string(key) + ".one").c_str())) return with_count(one, n);
+    return with_count(ui_text(key), n);
+}
+
+std::string i18n::plural(const char* key, int64_t n, const char* one, const char* other) {
+    Context& c = ctx();
+    std::string k = key ? key : "";
+    if (!k.empty()) {
+        if (k.rfind("ui.", 0) != 0) {   // the app's own: listed by export_template (built-in ui.* keys are already)
+            c.app_strings.emplace(k + ".one", one ? one : "");
+            c.app_strings.emplace(k + ".other", other ? other : "");
+        }
+        auto t = c.lang.find(k + "." + plural_category(n));
+        if (t != c.lang.end()) return with_count(t->second, n);
+        t = c.lang.find(k + ".other");
+        if (t != c.lang.end() && n != 1) return with_count(t->second, n);
+        t = c.lang.find(k);
+        if (t != c.lang.end()) return with_count(t->second, n);
+    }
+    return with_count((n == 1 ? one : other) ? (n == 1 ? one : other) : "", n);
+}
+
+std::string i18n::ago(int64_t t, bool long_form) {
+    int64_t now = (int64_t)std::time(nullptr);
+    int64_t d = std::max<int64_t>(0, now - t);
+    if (d < 60) return ui_text(long_form ? "ui.ago_now_long" : "ui.just_now");
+    struct Unit { int64_t secs; const char* short_key; const char* long_key; };
+    static const Unit units[] = {
+        {31536000, "ui.years_ago", "ui.ago_years_long"}, {2592000, "ui.months_ago", "ui.ago_months_long"},
+        {604800, "ui.weeks_ago", "ui.ago_weeks_long"},   {86400, "ui.days_ago", "ui.ago_days_long"},
+        {3600, "ui.hours_ago", "ui.ago_hours_long"},     {60, "ui.minutes_ago", "ui.ago_minutes_long"},
+    };
+    for (const Unit& u : units)
+        if (d >= u.secs) return ui_count(long_form ? u.long_key : u.short_key, d / u.secs);
+    return ui_text("ui.just_now");
+}
 bool i18n::rtl() {
     Context& c = ctx();
     auto it = c.lang.find("_direction");
@@ -6905,17 +7089,15 @@ std::string language_display_name(const std::string& path) {
     return file.substr(0, file.find('.'));
 }
 
-bool i18n::export_template(const char* path) {
+// Every translatable key in use, with its English text, in template order: built-in strings, then
+// tabs, pages, groups and rows, overlays, and the app's own strings. section() marks the headings.
+static void for_each_key(const std::function<void(const std::string& key, const std::string& en)>& line,
+                         const std::function<void(const std::string& title)>& section) {
     Context& c = ctx();
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return false;
-    auto esc = [](const std::string& s) { std::string r; for (char ch : s) { if (ch == '\n') r += "\\n"; else r += ch; } return r; };
-    auto line = [&](const std::string& k, const std::string& v) { f << k << " = " << esc(v) << "\n"; };
-    f << "# Tessera language file. Translate the text after each '='. Keep %d / %s placeholders as they are.\n";
-    f << "_name = English\n\n# Built-in interface\n";
+    section("Built-in interface");
     for (auto& s : kUi) line(s.key, s.en);
     for (auto& tab : c.tabs) {
-        f << "\n# " << tab->name_ << "\n";
+        section(tab->name_);
         line(tab->slug_, tab->name_);
         if (!tab->badge_src_.empty()) line(tab->slug_ + ".badge", tab->badge_src_);
         if (!tab->indicator_tip_src_.empty() && !tab->builtin_) line(tab->slug_ + ".indicator", tab->indicator_tip_src_);
@@ -6931,12 +7113,10 @@ bool i18n::export_template(const char* path) {
                     if (!it->tooltip_src.empty()) line(key + ".tooltip", it->tooltip_src);
                     if (!it->badge_src.empty()) line(key + ".badge", it->badge_src);
                     if (!it->confirm_src.empty()) line(key + ".confirm", it->confirm_src);
-                    {
-                        component::Strings s = detail::StringsAccess::make(key,
-                            [&](const std::string& k, const std::string& src, std::string&) { if (!src.empty()) line(k, src); },
-                            [&](const std::string& k, const std::vector<std::string>& src, std::vector<std::string>&) { if (!src.empty()) line(k, join_list(src)); });
-                        it->comp->strings(s);
-                    }
+                    component::Strings s = detail::StringsAccess::make(key,
+                        [&](const std::string& k, const std::string& src, std::string&) { if (!src.empty()) line(k, src); },
+                        [&](const std::string& k, const std::vector<std::string>& src, std::vector<std::string>&) { if (!src.empty()) line(k, join_list(src)); });
+                    it->comp->strings(s);
                 }
             }
         }
@@ -6948,12 +7128,61 @@ bool i18n::export_template(const char* path) {
         o->strings(s);
     }
     if (!c.app_strings.empty()) {
-        f << "\n# App strings (ts::tr / ts::text)\n";
+        section("App strings (ts::tr / ts::text / ts::plural)");
         std::vector<std::pair<std::string, std::string>> app(c.app_strings.begin(), c.app_strings.end());
         std::sort(app.begin(), app.end());
         for (auto& kv : app) line(kv.first, kv.second);
     }
+}
+
+bool i18n::export_template(const char* path) {
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return false;
+    auto esc = [](const std::string& s) { std::string r; for (char ch : s) { if (ch == '\n') r += "\\n"; else r += ch; } return r; };
+    f << "# Tessera language file. Translate the text after each '='. Keep %d / %s placeholders as they are.\n";
+    f << "# Counted text can have one form per plural category: <key>.one, .few, .many, .other (see _plural).\n";
+    f << "_name = English\n_plural = one_other\n# _direction = rtl     (for Arabic, Hebrew, Persian, Urdu)\n";
+    bool first = true;
+    for_each_key([&](const std::string& k, const std::string& v) { f << k << " = " << esc(v) << "\n"; },
+                 [&](const std::string& title) { f << (first ? "\n# " : "\n# ") << title << "\n"; first = false; });
     return (bool)f;
+}
+
+bool i18n::check(const char* path, Coverage* out, std::string* error) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) { if (error) *error = std::string("can't open ") + path; return false; }
+    std::stringstream ss;
+    ss << f.rdbuf();
+    std::unordered_map<std::string, std::string> file;
+    if (!parse_lines(ss.str(), file, error)) return false;
+    Coverage cov;
+    std::unordered_map<std::string, bool> used;
+    for_each_key([&](const std::string& k, const std::string&) {
+        if (used.count(k)) return;
+        // plural forms count for the key they belong to ("x.one" in English, "x.few" in the file)
+        static const char* cats[] = {".zero", ".one", ".two", ".few", ".many", ".other"};
+        std::string base = k;
+        for (const char* cat : cats) { size_t n = strlen(cat); if (base.size() > n && base.compare(base.size() - n, n, cat) == 0) { base.resize(base.size() - n); break; } }
+        if (base != k) { used[k] = true; if (used.count(base)) return; }
+        used[base] = true;
+        cov.keys++;
+        bool has = file.count(base) > 0;
+        for (const char* cat : cats) has = has || file.count(base + cat) > 0;
+        if (has) cov.translated++;
+        else cov.missing.push_back(base);
+    }, [](const std::string&) {});
+    for (auto& kv : file) {
+        if (kv.first.empty() || kv.first[0] == '_') continue;   // _name, _plural, _direction
+        if (used.count(kv.first)) continue;
+        std::string base = kv.first;
+        size_t dot = base.rfind('.');
+        if (dot != std::string::npos && used.count(base.substr(0, dot))) continue;   // a plural form of a key in use
+        cov.unknown.push_back(kv.first);
+    }
+    std::sort(cov.missing.begin(), cov.missing.end());
+    std::sort(cov.unknown.begin(), cov.unknown.end());
+    if (out) *out = std::move(cov);
+    return true;
 }
 
 } // namespace ts
@@ -8387,6 +8616,7 @@ void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const ch
         return;
     }
     if (const char* d = display_text(s, e, tmp)) { s = d; e = nullptr; }
+    rigid_begin(dl, nullptr);   // right-to-left layout: a run of text moves, it isn't flipped
 #if IMGUI_VERSION_NUM >= 19300
     dl->PushDrawFlag(ImDrawFlags_TextNoPixelSnap, true);
     dl->AddText(f, size, snap_px(p), c, s, e, wrap);
@@ -8394,6 +8624,7 @@ void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const ch
 #else
     dl->AddText(f, size, ImVec2(std::floor(p.x), std::floor(p.y)), c, s, e, wrap);
 #endif
+    rigid_end();
 }
 
 void arc(ImDrawList* dl, ImVec2 center, float r, float a0, float a1, ImU32 c, float thickness) {
@@ -8494,7 +8725,23 @@ void text_in(ImDrawList* dl, ImFont* f, float size, const Box& b, ImU32 c, const
 }
 
 // Centres an icon on its real ink bounds (not its advance box), so every glyph sits dead centre.
+// Icons that point somewhere, and their mirror images (a right-to-left layout swaps them).
+static const char* mirrored_icon(const char* icon) {
+    static const char* pairs[][2] = {
+        {TS_ICON_ARROW_LEFT, TS_ICON_ARROW_RIGHT}, {TS_ICON_CHEVRON_LEFT, TS_ICON_CHEVRON_RIGHT},
+        {TS_ICON_CHEVRONS_LEFT, TS_ICON_CHEVRONS_RIGHT}, {TS_ICON_ARROW_BIG_LEFT, TS_ICON_ARROW_BIG_RIGHT},
+        {TS_ICON_PANEL_LEFT_CLOSE, TS_ICON_PANEL_RIGHT_CLOSE}, {TS_ICON_PANEL_LEFT_OPEN, TS_ICON_PANEL_RIGHT_OPEN},
+        {TS_ICON_PANEL_LEFT, TS_ICON_PANEL_RIGHT},
+    };
+    for (auto& p : pairs) {
+        if (!strcmp(icon, p[0])) return p[1];
+        if (!strcmp(icon, p[1])) return p[0];
+    }
+    return icon;
+}
+
 void icon_centered(ImDrawList* dl, ImVec2 center, float size, ImU32 c, const char* icon) {
+    if (mirroring()) icon = mirrored_icon(icon);
     ImFont* f = ctx().body;
     unsigned int cp = 0;
     ImTextCharFromUtf8(&cp, icon, nullptr);
@@ -11479,6 +11726,159 @@ std::string font::icon(std::string_view name) {
 }
 
 } // namespace ts
+// ---- style/mirror.cpp --------------------------------------------------------------------------
+// Tessera right-to-left layout. When the language reads right to left (i18n::rtl()), the menu is
+// laid out as usual and then mirrored about its centre line: the sidebar ends up on the right,
+// labels on the right of their controls, sliders and switches run the other way. The mouse is
+// mirrored the same way while the menu draws, so everything is hit where it's seen.
+//
+// What must read the right way round isn't flipped but moved as a block to its mirrored place:
+// every text run and icon (style/draw.cpp), text fields with their own mouse mapping, and anything an
+// app wraps in draw::begin_rigid() / end_rigid(); raw ImGui rows (Group::custom) move as one block.
+// Popovers opened from the mirrored menu open at the mirrored spot;
+// their content, in windows of their own, isn't mirrored.
+
+#include <algorithm>
+
+namespace ts {
+
+bool mirror_wanted() { return has_ctx() && i18n::rtl() && ctx().opt.rtl_layout; }
+bool mirroring() { return has_ctx() && ctx().mirror.active && ctx().mirror.suspended == 0; }
+float mirror_axis2() { return ctx().mirror.axis2; }
+Box mirror_box(const Box& b) {
+    if (!mirroring()) return b;
+    float a2 = ctx().mirror.axis2;
+    return Box(ImVec2(a2 - b.max.x, b.min.y), ImVec2(a2 - b.min.x, b.max.y));
+}
+
+void mirror_begin(const Box& menu) {
+    Context& c = ctx();
+    MirrorState& m = c.mirror;
+    m = MirrorState();
+    if (!mirror_wanted()) return;
+    ImGuiContext& g = *GImGui;
+    m.active = true;
+    m.axis2 = menu.min.x + menu.max.x;
+    m.real_mouse = g.IO.MousePos;
+    m.real_hovered = g.HoveredWindow;
+    m.real_hovered_under = g.HoveredWindowUnderMovingWindow;
+    m.mouse = m.real_mouse;
+    m.hovered = m.real_hovered;
+    m.hovered_under = m.real_hovered_under;
+    // the mouse is mirrored only over the menu itself: over a popover or anything else on top of it,
+    // ImGui's own answer stands
+    ImGuiWindow* menu_window = ImGui::FindWindowByName("##tessera");
+    bool over_menu = menu.contains(m.real_mouse) && (!g.HoveredWindow || (menu_window && g.HoveredWindow->RootWindow == menu_window));
+    if (over_menu && ImGui::IsMousePosValid(&m.real_mouse)) {
+        m.mouse = ImVec2(m.axis2 - m.real_mouse.x, m.real_mouse.y);
+        ImGui::FindHoveredWindowEx(m.mouse, false, &m.hovered, &m.hovered_under);
+    }
+    g.IO.MousePos = m.mouse;
+    g.HoveredWindow = m.hovered;
+    g.HoveredWindowUnderMovingWindow = m.hovered_under;
+}
+
+void mirror_suspend() {
+    Context& c = ctx();
+    MirrorState& m = c.mirror;
+    if (!m.active || m.suspended++ > 0) return;
+    ImGuiContext& g = *GImGui;
+    g.IO.MousePos = m.real_mouse;
+    g.HoveredWindow = m.real_hovered;
+    g.HoveredWindowUnderMovingWindow = m.real_hovered_under;
+}
+void mirror_resume() {
+    Context& c = ctx();
+    MirrorState& m = c.mirror;
+    if (!m.active || m.suspended == 0 || --m.suspended > 0) return;
+    ImGuiContext& g = *GImGui;
+    g.IO.MousePos = m.mouse;
+    g.HoveredWindow = m.hovered;
+    g.HoveredWindowUnderMovingWindow = m.hovered_under;
+}
+
+void rigid_begin(ImDrawList* dl, const Box* box) {
+    Context& c = ctx();
+    MirrorState& m = c.mirror;
+    if (!m.active || m.suspended) return;
+    if (m.depth++ > 0) return;   // inside another block: it moves with that one
+    m.open = MirrorState::Rigid{dl, dl->VtxBuffer.Size, 0, box != nullptr, box ? box->min.x : 0.f, box ? box->max.x : 0.f};
+    // a block with a known extent may hold controls (a text field): the mouse maps onto it by moving,
+    // the way the block moves, instead of mirroring
+    ImGuiIO& io = ImGui::GetIO();
+    m.block_mouse_x = io.MousePos.x;
+    if (box && ImGui::IsMousePosValid(&io.MousePos)) io.MousePos.x = box->min.x + box->max.x - io.MousePos.x;
+}
+void rigid_end() {
+    Context& c = ctx();
+    MirrorState& m = c.mirror;
+    if (!m.active || m.suspended || m.depth == 0) return;
+    if (--m.depth > 0) return;
+    ImGui::GetIO().MousePos.x = m.block_mouse_x;
+    m.open.v1 = m.open.dl->VtxBuffer.Size;
+    if (m.open.v1 > m.open.v0) m.rigid.push_back(m.open);
+}
+
+namespace {
+
+void mirror_list(ImDrawList* dl, float a2, const std::vector<MirrorState::Rigid>& rigid) {
+    std::vector<unsigned char> done((size_t)dl->VtxBuffer.Size, 0);
+    // blocks move to their mirrored place
+    for (const MirrorState::Rigid& r : rigid) {
+        if (r.dl != dl) continue;
+        int v1 = std::min(r.v1, dl->VtxBuffer.Size);
+        float lo = r.has_box ? r.x0 : FLT_MAX, hi = r.has_box ? r.x1 : -FLT_MAX;
+        if (!r.has_box) for (int i = r.v0; i < v1; i++) { lo = std::min(lo, dl->VtxBuffer[i].pos.x); hi = std::max(hi, dl->VtxBuffer[i].pos.x); }
+        float shift = (a2 - hi) - lo;
+        for (int i = r.v0; i < v1; i++) if (!done[(size_t)i]) { dl->VtxBuffer[i].pos.x += shift; done[(size_t)i] = 1; }
+    }
+    // the rest is mirrored
+    for (int i = 0; i < dl->VtxBuffer.Size; i++) if (!done[(size_t)i]) dl->VtxBuffer[i].pos.x = a2 - dl->VtxBuffer[i].pos.x;
+    for (ImDrawCmd& cmd : dl->CmdBuffer) {
+        float x0 = cmd.ClipRect.x, x1 = cmd.ClipRect.z;
+        cmd.ClipRect.x = a2 - x1;
+        cmd.ClipRect.z = a2 - x0;
+    }
+}
+
+void mirror_tree(ImGuiWindow* w, float a2, const std::vector<MirrorState::Rigid>& rigid) {
+    for (ImGuiWindow* child : w->DC.ChildWindows) {
+        if (child->Hidden || !child->WasActive) continue;
+        mirror_list(child->DrawList, a2, rigid);
+        mirror_tree(child, a2, rigid);
+    }
+}
+
+} // namespace
+
+void mirror_apply(ImGuiWindow* root) {
+    Context& c = ctx();
+    MirrorState& m = c.mirror;
+    if (!m.active) return;
+    mirror_list(root->DrawList, m.axis2, m.rigid);
+    mirror_tree(root, m.axis2, m.rigid);
+}
+
+void mirror_end() {
+    Context& c = ctx();
+    MirrorState& m = c.mirror;
+    if (!m.active) return;
+    ImGuiContext& g = *GImGui;
+    g.IO.MousePos = m.real_mouse;
+    g.HoveredWindow = m.real_hovered;
+    g.HoveredWindowUnderMovingWindow = m.real_hovered_under;
+    m.active = false;
+    m.rigid.clear();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Public: blocks that keep their direction, and whether the layout is mirrored
+// ---------------------------------------------------------------------------------------------
+bool style::mirrored() { return mirroring(); }
+void draw::begin_rigid(ImDrawList* dl, const Box* box) { rigid_begin(dl ? dl : ImGui::GetWindowDrawList(), box); }
+void draw::end_rigid() { rigid_end(); }
+
+} // namespace ts
 // ---- style/rich.cpp ----------------------------------------------------------------------------
 // Tessera rich text: **bold**, `code`, [colour]...[/] spans and :icon: names in one string, wrapped.
 
@@ -12286,6 +12686,8 @@ bool code_editor(const char* id, std::string* text, const CodeEditorOpts& o) {
     ImGuiID frame_id = ImGui::GetID("##frame");
     float active_t = anim(frame_id, ImGui::GetStateStorage()->GetBool(frame_id) ? 1.f : 0.f, 18.f);
     field_frame(dl, pos, pos + ImVec2(w, h), 0.f, active_t, 8_rd);
+    Box editor_box(pos, pos + ImVec2(w, h));
+    rigid_begin(dl, &editor_box);   // right-to-left layout: code reads left to right, so the editor moves as one block
 
     ImFont* mono = font::mono();
     float fs = c.fs;
@@ -12409,6 +12811,7 @@ bool code_editor(const char* id, std::string* text, const CodeEditorOpts& o) {
     ImGui::SetCursorScreenPos(pos);
     ImGui::Dummy(ImVec2(w, h));
     ImGui::PopID();
+    rigid_end();
     return changed;
 }
 
@@ -12527,8 +12930,10 @@ void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover,
     float lw = text_w(c.body, c.fs, label);
     float shown_w = std::max(0.f, std::min(lw, max_w - label_tail(r)));
     Box lb = Box::at(p, ImVec2(shown_w, h));
+    rigid_begin(dl, &lb);   // right-to-left layout: the highlight stays on its text
     if (r.item) highlight_matches(dl, c.body, c.fs, lb, label);   // the menu's search
     text_in(dl, c.body, c.fs, lb, col(mix(mix(T().text, T().muted, 0.12f), T().text, hover)), label);
+    rigid_end();
     float x = lb.max.x, cy = lb.center().y;
     if (has_tip(r)) {
         // the info icon explains itself on hover, whatever part of the row normally shows the tooltip
@@ -12629,6 +13034,13 @@ void popup_open(const char* id, bool from_item) {
     st.opener_min = from_item ? ImGui::GetItemRectMin() : ImVec2(0, 0);
     st.opener_max = from_item ? ImGui::GetItemRectMax() : ImVec2(0, 0);
     ImVec2 m = ImGui::GetIO().MousePos;
+    st.mirrored = mirroring();
+    if (st.mirrored) {   // right-to-left layout: the opener as it's seen, and the real mouse
+        st.mirror_axis2 = c.mirror.axis2;
+        Box o = mirror_box(Box(st.opener_min, st.opener_max));
+        if (from_item) { st.opener_min = o.min; st.opener_max = o.max; }
+        m = c.mirror.real_mouse;
+    }
     st.anchor = from_item ? Box(st.opener_min, st.opener_max) : Box(m, m);
     st.parent = c.current_popup;
 }
@@ -12652,6 +13064,7 @@ bool popup_window(ImGuiID gid, PopupState& st, ImVec2 pos, ImVec2 size, float pa
     float travel = motion_px(1.f - e);
     ImGui::SetNextWindowPos(ImVec2(std::round(pos.x + slide.x * travel), std::round(pos.y + slide.y * travel)));
     ImGui::SetNextWindowSize(size);
+    mirror_suspend();   // its own window: real mouse, not mirrored (end_popup_anim resumes)
     push_panel_fade(measuring ? 0.0004f : e);   // a hair above 0: ImGui skips windows at alpha 0
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2_dp));
@@ -12699,6 +13112,7 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
     if (st.h <= 0.f || st.scale != c.scale) { st.h = est_h > 0.f ? est_h + pad * 2.f : 120_dp; st.scale = c.scale; }
     ImVec2 disp = ImGui::GetIO().DisplaySize;
+    if (st.mirrored) pos.x = st.mirror_axis2 - pos.x - width;   // laid out in the menu's (mirrored) terms
     pos.x = clampf(pos.x, 4_dp, std::max(4_dp, disp.x - width - 4_dp));
     return popup_window(gid, st, pos, ImVec2(width, st.h), pad, ImVec2(0.f, -8_dp), false);
 }
@@ -12723,6 +13137,7 @@ void end_popup_anim() {
         c.current_popup = st.prev_current;
     }
     ImGui::End();
+    mirror_resume();
     ImGui::PopStyleVar(3);
     pop_fade();
     if (restyle) {   // a popover drawn outside ts::render() pushed Tessera's style and font
@@ -13452,16 +13867,22 @@ bool input_core(const RowSpec& r, std::string* sp, const char* hint, float w, bo
     bool act = ImGui::GetActiveID() == id;
     float ac = anim(ImGui::GetID("a"), act ? 1.f : 0.f, 18.f);
     field_frame(dl, fa, fa + ImVec2(fw, K_FIELD), 0.f, ac);
+    Box field_box(fa, fa + ImVec2(fw, K_FIELD));
+    rigid_begin(dl, &field_box);   // right-to-left layout: the field moves, its text reads the right way
     std::string& s = *sp;
     ImGui::SetCursorScreenPos(ImVec2(fa.x + 1_dp, text_top_for(c.body, c.fs, fa.y + K_FIELD * 0.5f) - 7_dp));
     ImGui::SetNextItemWidth(fw - 2_dp);
     push_text_colors(T().text, T().faint);
     ImGuiInputTextFlags flags = ImGuiInputTextFlags_CallbackResize | (on_enter ? ImGuiInputTextFlags_EnterReturnsTrue : 0);
-    bool changed = ImGui::InputTextWithHint("##in", hint ? hint : "", (char*)s.c_str(), s.capacity() + 1, flags, input_resize, &s);
+    // a hint in a right-to-left script is drawn here, shaped and ordered (ImGui draws its own as is)
+    bool own_hint = hint && has_rtl(hint, nullptr);
+    if (own_hint && s.empty()) add_text(dl, c.body, c.fs, ImVec2(fa.x + 1_dp + ImGui::GetStyle().FramePadding.x, text_top_for(c.body, c.fs, fa.y + K_FIELD * 0.5f)), col(T().faint), hint);
+    bool changed = ImGui::InputTextWithHint("##in", hint && !own_hint ? hint : "", (char*)s.c_str(), s.capacity() + 1, flags, input_resize, &s);
     ImGui::PopStyleColor(2);
     row_tip(r, ImGui::IsItemHovered());
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, K_FIELD));
+    rigid_end();
     return changed;
 }
 
@@ -13621,6 +14042,7 @@ bool begin_modal(const char* id, const ModalOpts& o) {
     st.drawn_frame = frame;
     if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
     float e = ease_out(st.t);
+    mirror_suspend();   // its own window: real mouse, not mirrored (end_modal resumes)
 
     // the area it covers: the menu while it's shown, else the screen
     ImVec2 disp = ImGui::GetIO().DisplaySize;
@@ -13720,6 +14142,7 @@ void end_modal() {
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
     ImGui::End();
+    mirror_resume();
     ImGui::PopStyleVar(2);
     pop_fade();
     c.current_modal = 0;
@@ -14301,6 +14724,8 @@ bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const
         stroke_rect(dl, ea, ea + ImVec2(ew, eh), col(T().accent), 6_rd, 1.f);
         dl->AddRectFilled(ea - ImVec2(3_dp, 3_dp), ea + ImVec2(ew + 3_dp, eh + 3_dp), col(T().accent, 0.12f), 9_rd);
         const float epad = 4_dp;
+        Box edit_box(ea, ea + ImVec2(ew, eh));
+        rigid_begin(dl, &edit_box);
         ImGui::SetCursorScreenPos(ImVec2(ea.x, text_top_for(c.body, c.fs, ea.y + eh * 0.5f) - epad));
         ImGui::SetNextItemWidth(ew);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8_dp, epad));
@@ -14312,6 +14737,7 @@ bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const
         ImGui::PopStyleVar(2);
         bool cancel = ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape);
         bool lost = was_editing && !ImGui::IsItemActive();
+        rigid_end();
         if (cancel) st.editing = false;
         else if (done || lost) {
             st.editing = false;
@@ -14640,6 +15066,7 @@ bool begin_popover(const char* id, const PopoverOpts& o) {
     float w = std::round(o.width > 0.f ? dp(o.width) : (measuring ? 480_dp : std::max(st.fit_w, 1.f)));
     float h = measuring ? 120_dp : std::max(st.h, 1.f);
     Box a = unset(o.anchor) ? st.anchor : o.anchor;
+    if (!unset(o.anchor) && st.mirrored) a = Box(ImVec2(st.mirror_axis2 - a.max.x, a.min.y), ImVec2(st.mirror_axis2 - a.min.x, a.max.y));
     ImVec2 disp = ImGui::GetIO().DisplaySize;
 
     // the side: the one asked for, or the opposite one when it has no room there and more room
@@ -15306,11 +15733,13 @@ float Custom::height(float width) const {
 
 void Custom::draw(Ctx& c) {
     float w = c.row.w();
+    draw::begin_rigid(c.dl, &c.row);   // right-to-left layout: raw ImGui (its own text) moves as one block
     ImGui::BeginGroup();
     ImGui::PushItemWidth(w);
     if (fn_) fn_(w);
     ImGui::PopItemWidth();
     ImGui::EndGroup();
+    draw::end_rigid();
     last_h_ = std::max(1.f, ImGui::GetItemRectSize().y);
 }
 
@@ -16278,12 +16707,14 @@ bool TextArea::draw(Ctx& c, std::string& value) {
     ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
     style::push_text_colors(t.text, t.faint);
     ImGui::SetCursorScreenPos(field.min);
+    draw::begin_rigid(c.dl, &field);   // right-to-left layout: the field moves, its text reads the right way
     ImGuiInputTextFlags flags = ImGuiInputTextFlags_CallbackResize;
 #if IMGUI_VERSION_NUM >= 19300
     flags |= ImGuiInputTextFlags_WordWrap;
 #endif
     bool changed = ImGui::InputTextMultiline("##text", value.data(), value.capacity() + 1, field.size(), flags, textarea_resize, &value);
     active_ = ImGui::IsItemActive();
+    draw::end_rigid();
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar(2);
     if (value.empty() && !active_ && !hint_.empty())
@@ -17187,6 +17618,7 @@ static void draw_menu() {
     // closed by clicking elsewhere. Popups are separate windows, so keep the menu from rising.
     if (popups_visible() || modals_visible()) flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
     if (!c.open || c.dragging) flags |= ImGuiWindowFlags_NoInputs;
+    mirror_begin(c.menu_rect);   // right-to-left languages: the mouse as the mirrored menu sees it
     ImGui::Begin("##tessera", nullptr, flags);
     c.in_menu = true;
     ImGui::PopStyleVar();
@@ -17298,6 +17730,7 @@ static void draw_menu() {
     if (bot_a > 0.f) dl->AddRectFilledMultiColor(ImVec2(c0.x, c1.y - 22_dp), c1, clear, clear, col(t.bg, bot_a), col(t.bg, bot_a));
 
     dl->AddRect(wp, wp + ws, panel_col(t.border), 12_rd);
+    mirror_apply(ImGui::GetCurrentWindow());
 
     // open / close: the whole window scales up slightly from its centre as it fades in
     float sc = reduced_motion() ? 1.f : 0.965f + 0.035f * e;
@@ -17309,6 +17742,7 @@ static void draw_menu() {
     }
     c.in_menu = false;
     ImGui::End();
+    mirror_end();
     pop_fade();
 }
 
@@ -17794,7 +18228,7 @@ static Script make_script(const fs::path& p) {
     std::error_code ec;
     s.bytes = (size_t)fs::file_size(p, ec);
     auto t = fs::last_write_time(p, ec);
-    if (!ec) s.modified = std::chrono::duration_cast<std::chrono::seconds>(t.time_since_epoch()).count();
+    if (!ec) s.modified = unix_seconds(t);
     const auto& on = on_list();
     s.enabled = std::find(on.begin(), on.end(), s.name) != on.end();
     auto e = ss.errors.find(s.name);
@@ -18069,7 +18503,13 @@ static std::vector<std::string> language_files(std::vector<std::string>* names) 
     std::sort(files.begin(), files.end());
     if (names) {
         names->clear();
-        for (auto& f : files) names->push_back(language_display_name((d / f).string()));
+        for (auto& f : files) {
+            std::string path = (d / f).string(), name = language_display_name(path);
+            // an incomplete translation says how much of the text in use it covers ("Deutsch  92%")
+            i18n::Coverage cov;
+            if (i18n::check(path.c_str(), &cov) && cov.ratio() < 0.995f) name += "  " + std::to_string((int)std::floor(cov.ratio() * 100.f)) + "%";
+            names->push_back(name);
+        }
     }
     return files;
 }
@@ -18686,17 +19126,8 @@ using namespace style::literals;
 namespace fs = std::filesystem;
 namespace shell_ui {
 
-// "5 min ago"
-std::string time_ago(int64_t t) {
-    int64_t now = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now().time_since_epoch()).count();
-    int64_t d = std::max<int64_t>(0, now - t);
-    char b[48];
-    if (d < 60) return i18n::builtin("ui.just_now");
-    if (d < 3600) snprintf(b, sizeof b, i18n::builtin("ui.minutes_ago"), (long long)(d / 60));
-    else if (d < 86400) snprintf(b, sizeof b, i18n::builtin("ui.hours_ago"), (long long)(d / 3600));
-    else snprintf(b, sizeof b, i18n::builtin("ui.days_ago"), (long long)(d / 86400));
-    return b;
-}
+// "5m ago", in the language's words and plural forms
+std::string time_ago(int64_t t) { return i18n::ago(t); }
 
 // "2.1 KB"
 std::string file_size_text(size_t bytes) {
@@ -19589,16 +20020,7 @@ static bool page_button(const char* id, const char* icon, const char* label, ImV
     return ui::button(full.c_str(), {.icon = icon, .primary = primary, .danger = danger, .size_px = size});
 }
 
-static std::string ago(int64_t t) {
-    int64_t now = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now().time_since_epoch()).count();
-    int64_t d = std::max<int64_t>(0, now - t);
-    char b[48];
-    if (d < 60) return i18n::builtin("ui.just_now");
-    if (d < 3600) snprintf(b, sizeof b, i18n::builtin("ui.minutes_ago"), (long long)(d / 60));
-    else if (d < 86400) snprintf(b, sizeof b, i18n::builtin("ui.hours_ago"), (long long)(d / 3600));
-    else snprintf(b, sizeof b, i18n::builtin("ui.days_ago"), (long long)(d / 86400));
-    return b;
-}
+static std::string ago(int64_t t) { return i18n::ago(t); }
 
 // A list of saved files; returns the index double-clicked (or -1).
 static int file_list(const char* id, std::vector<config::Info>& list, int& selected, const std::string& loaded, bool dirty, float w, int max_rows, const char* empty_msg, const char* icon) {
@@ -20147,7 +20569,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
     float title_w = draw::text_size(title, title_opts).x;
     char count[48] = "";
     int search_count = (int)st.search_items.size();
-    if (search[0]) snprintf(count, sizeof count, search_count == 1 ? i18n::builtin("ui.result") : i18n::builtin("ui.results"), search_count);
+    if (search[0]) snprintf(count, sizeof count, "%s", i18n::plural("ui.results", search_count, i18n::builtin("ui.results.one"), i18n::builtin("ui.results")).c_str());
     const draw::TextOpts count_opts{.color = t.faint, .size = style::TextSize::Small, .dl = dl};
     float count_w = count[0] ? draw::text_size(count, count_opts).x + 10_dp : 0.f;
     auto subs_width = [&](float tab_pad) {
@@ -20293,6 +20715,8 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         ImVec2 sa(limit - sw, tb.y);
         bool focused = st.search_active;   // as of last frame: the frame is drawn before the field
         float fa = animation::anim(ImGui::GetID("search_focus"), focused ? 1.f : 0.f, 16.f);
+        Box search_box(sa, sa + ImVec2(sw, bs));
+        draw::begin_rigid(dl, &search_box);   // right-to-left layout: the whole field moves, it isn't flipped
         dl->AddRectFilled(sa, sa + ImVec2(sw, bs), style::col(t.raised), 9_rd);
         dl->AddRect(sa, sa + ImVec2(sw, bs), style::col(style::mix(t.border, t.accent, fa * 0.8f)), 9_rd);
         draw::icon_at(ImVec2(sa.x + 17_dp, sa.y + bs * 0.5f), TS_ICON_SEARCH, {.color = style::mix(t.faint, t.accent_text, fa), .px = 15_dp, .dl = dl});
@@ -20300,7 +20724,13 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         ImGui::SetNextItemWidth(std::max(10.f, sw - (search[0] ? 58_dp : 36_dp)));
         if (st.search_focus) { ImGui::SetKeyboardFocusHere(); st.search_focus = false; }
         style::push_text_colors(t.text, t.faint);
-        if (ImGui::InputTextWithHint("##search", i18n::builtin("ui.search_placeholder"), search, sizeof search)) shell::set_search(search);
+        // the placeholder is drawn here, so a right-to-left one is shaped and ordered like all text
+        if (!search[0]) {
+            ImVec2 tp = ImGui::GetCursorScreenPos() + ImGui::GetStyle().FramePadding;
+            tp.y = std::floor(tp.y);   // where ImGui puts a hint
+            draw::text(tp, i18n::builtin("ui.search_placeholder"), {.color = t.faint, .dl = dl});
+        }
+        if (ImGui::InputText("##search", search, sizeof search)) shell::set_search(search);
         ImGui::PopStyleColor(2);
         bool active = ImGui::IsItemActive();
         st.search_active = active;
@@ -20342,6 +20772,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
             if (xh) dl->AddRectFilled(xb, xb + ImVec2(24_dp, 24_dp), style::col(t.hover), 6_rd);
             draw::icon_at(xb + ImVec2(12_dp, 12_dp), TS_ICON_X, {.color = xh ? t.text : t.faint, .px = 14_dp, .dl = dl});
         }
+        draw::end_rigid();
     }
     if (st.last_search != shell::search()) { st.last_search = shell::search(); st.search_sel = 0; }
 

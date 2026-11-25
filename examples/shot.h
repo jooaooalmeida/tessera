@@ -17,6 +17,7 @@
 //     --scale F         interface scale (1.25 = 125%)   --lang FILE  load a language file
 //     --set PATH=VALUE  set a setting before the first frame (bool, int or float), e.g. settings.theme.shape.roundness=0
 //   tessera_demo --export-lang FILE    write a translation template with every key, then exit
+//   tessera_demo --check-lang FILE     list what a language file is missing and what it has that nothing uses
 #pragma once
 #include "imgui.h"
 #include <tessera/tessera.h>
@@ -47,6 +48,7 @@ struct Args {
     float scale = 0.f;
     const char* lang = nullptr;
     const char* export_lang = nullptr;
+    const char* check_lang = nullptr;
     const char* configs = nullptr;
     std::vector<std::string> sets;   // --set path=value
 };
@@ -79,6 +81,7 @@ inline Args parse(int argc, char** argv) {
         else if (is("--scale")) a.scale = (float)atof(argv[++i]);
         else if (is("--lang")) a.lang = argv[++i];
         else if (is("--export-lang")) a.export_lang = argv[++i];
+        else if (is("--check-lang")) a.check_lang = argv[++i];
         else if (is("--configs")) a.configs = argv[++i];
         else if (is("--set")) a.sets.push_back(argv[++i]);
         else if (!strcmp(argv[i], "--light")) a.light = true;
@@ -120,6 +123,16 @@ inline bool after_init(const Args& a, int* exit_code) {
         bool ok = ts::i18n::export_template(a.export_lang);
         printf("%s %s\n", ok ? "wrote" : "FAILED", a.export_lang);
         *exit_code = ok ? 0 : 1;
+        return false;
+    }
+    if (a.check_lang) {
+        ts::i18n::Coverage cov;
+        std::string err;
+        if (!ts::i18n::check(a.check_lang, &cov, &err)) { fprintf(stderr, "%s\n", err.c_str()); *exit_code = 1; return false; }
+        printf("%s: %d of %d keys translated (%.0f%%)\n", a.check_lang, cov.translated, cov.keys, cov.ratio() * 100.f);
+        for (auto& k : cov.missing) printf("  missing  %s\n", k.c_str());
+        for (auto& k : cov.unknown) printf("  unused   %s\n", k.c_str());
+        *exit_code = 0;
         return false;
     }
     if (a.lang) { std::string err; if (!ts::i18n::load(a.lang, &err)) fprintf(stderr, "%s\n", err.c_str()); }

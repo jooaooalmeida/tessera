@@ -35,7 +35,7 @@ static Script make_script(const fs::path& p) {
     std::error_code ec;
     s.bytes = (size_t)fs::file_size(p, ec);
     auto t = fs::last_write_time(p, ec);
-    if (!ec) s.modified = std::chrono::duration_cast<std::chrono::seconds>(t.time_since_epoch()).count();
+    if (!ec) s.modified = unix_seconds(t);
     const auto& on = on_list();
     s.enabled = std::find(on.begin(), on.end(), s.name) != on.end();
     auto e = ss.errors.find(s.name);

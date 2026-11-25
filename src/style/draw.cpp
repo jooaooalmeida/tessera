@@ -49,6 +49,7 @@ void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const ch
         return;
     }
     if (const char* d = display_text(s, e, tmp)) { s = d; e = nullptr; }
+    rigid_begin(dl, nullptr);   // right-to-left layout: a run of text moves, it isn't flipped
 #if IMGUI_VERSION_NUM >= 19300
     dl->PushDrawFlag(ImDrawFlags_TextNoPixelSnap, true);
     dl->AddText(f, size, snap_px(p), c, s, e, wrap);
@@ -56,6 +57,7 @@ void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const ch
 #else
     dl->AddText(f, size, ImVec2(std::floor(p.x), std::floor(p.y)), c, s, e, wrap);
 #endif
+    rigid_end();
 }
 
 void arc(ImDrawList* dl, ImVec2 center, float r, float a0, float a1, ImU32 c, float thickness) {
@@ -156,7 +158,23 @@ void text_in(ImDrawList* dl, ImFont* f, float size, const Box& b, ImU32 c, const
 }
 
 // Centres an icon on its real ink bounds (not its advance box), so every glyph sits dead centre.
+// Icons that point somewhere, and their mirror images (a right-to-left layout swaps them).
+static const char* mirrored_icon(const char* icon) {
+    static const char* pairs[][2] = {
+        {TS_ICON_ARROW_LEFT, TS_ICON_ARROW_RIGHT}, {TS_ICON_CHEVRON_LEFT, TS_ICON_CHEVRON_RIGHT},
+        {TS_ICON_CHEVRONS_LEFT, TS_ICON_CHEVRONS_RIGHT}, {TS_ICON_ARROW_BIG_LEFT, TS_ICON_ARROW_BIG_RIGHT},
+        {TS_ICON_PANEL_LEFT_CLOSE, TS_ICON_PANEL_RIGHT_CLOSE}, {TS_ICON_PANEL_LEFT_OPEN, TS_ICON_PANEL_RIGHT_OPEN},
+        {TS_ICON_PANEL_LEFT, TS_ICON_PANEL_RIGHT},
+    };
+    for (auto& p : pairs) {
+        if (!strcmp(icon, p[0])) return p[1];
+        if (!strcmp(icon, p[1])) return p[0];
+    }
+    return icon;
+}
+
 void icon_centered(ImDrawList* dl, ImVec2 center, float size, ImU32 c, const char* icon) {
+    if (mirroring()) icon = mirrored_icon(icon);
     ImFont* f = ctx().body;
     unsigned int cp = 0;
     ImTextCharFromUtf8(&cp, icon, nullptr);

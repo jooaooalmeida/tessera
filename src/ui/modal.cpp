@@ -49,6 +49,7 @@ bool begin_modal(const char* id, const ModalOpts& o) {
     st.drawn_frame = frame;
     if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
     float e = ease_out(st.t);
+    mirror_suspend();   // its own window: real mouse, not mirrored (end_modal resumes)
 
     // the area it covers: the menu while it's shown, else the screen
     ImVec2 disp = ImGui::GetIO().DisplaySize;
@@ -148,6 +149,7 @@ void end_modal() {
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
     ImGui::End();
+    mirror_resume();
     ImGui::PopStyleVar(2);
     pop_fade();
     c.current_modal = 0;

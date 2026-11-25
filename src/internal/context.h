@@ -115,6 +115,7 @@ struct UiState {
     int capture_seen = -1;
     ImGuiKey capture_mod = ImGuiKey_None;   // a modifier pressed alone: bound on release
     bool capture_in_menu = false;           // the capturing chip is in the menu (not a host window)
+    MirrorState mirror;                     // right-to-left layout of the menu
 };
 
 // overlays/*: overlays and toasts

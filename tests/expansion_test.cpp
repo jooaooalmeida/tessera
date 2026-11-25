@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <string>
 
@@ -207,6 +209,44 @@ void expansion_test(const ts::shell::Options& base) {
         CHECK(near(plain.x, marked.x, 0.5f));
         CHECK(ts::draw::rich_size("[nope]x").x > ts::draw::rich_size("x").x);
         CHECK(ts::draw::rich_size("a b c d e f g h i j k l m n o p", {}, ts::style::dp(30.f)).y > plain.y);   // wraps
+    }
+
+    // ---- i18n: plurals, relative time, coverage, right-to-left -------------------------------------
+    {
+        namespace i18n = ts::i18n;
+        CHECK(i18n::plural("t.files", 1, "{0} file", "{0} files") == "1 file");
+        CHECK(i18n::plural("t.files", 3, "{0} file", "{0} files") == "3 files");
+        CHECK(i18n::load_text("_plural = slavic\nt.files.one = {0} fajl\nt.files.few = {0} fajla\nt.files.many = {0} fajlov\n"));
+        CHECK(i18n::plural("t.files", 1, "x", "y") == "1 fajl" && i18n::plural("t.files", 21, "x", "y") == "21 fajl");
+        CHECK(i18n::plural("t.files", 3, "x", "y") == "3 fajla" && i18n::plural("t.files", 12, "x", "y") == "12 fajlov");
+        CHECK(i18n::load_text("_plural = ar\nt.n.zero = none\nt.n.two = pair\nt.n.few = {0} few\nt.n.many = {0} many\nt.n.other = {0} other\n"));
+        CHECK(i18n::plural("t.n", 0, "", "") == "none" && i18n::plural("t.n", 2, "", "") == "pair");
+        CHECK(i18n::plural("t.n", 5, "", "") == "5 few" && i18n::plural("t.n", 11, "", "") == "11 many" && i18n::plural("t.n", 100, "", "") == "100 other");
+        i18n::reset();
+        int64_t now = (int64_t)time(nullptr);
+        CHECK(i18n::ago(now) == "just now");
+        CHECK(i18n::ago(now - 3 * 60) == "3m ago" && i18n::ago(now - 3 * 60, true) == "3 minutes ago");
+        CHECK(i18n::ago(now - 86400 - 30, true) == "yesterday" && i18n::ago(now - 15 * 86400) == "2w ago");
+        // coverage: a file with one real key and one that nothing uses
+        {
+            const char* path = "/tmp/tessera-smoke-expansion-lang.lang";
+            FILE* f = fopen(path, "wb");
+            if (f) { fputs("_name = Test\nexpansion = Erweiterung\nno.such.key = x\n", f); fclose(f); }
+            i18n::Coverage cov;
+            CHECK(i18n::check(path, &cov));
+            CHECK(cov.keys > 10 && cov.translated == 1 && cov.ratio() < 0.5f);
+            CHECK(cov.unknown.size() == 1 && cov.unknown[0] == "no.such.key");
+            CHECK(!i18n::check("/tmp/tessera-no-such-file.lang", &cov));
+            std::remove(path);
+        }
+        // right-to-left: the layout mirrors while the menu draws (and only then), clicks still land
+        CHECK(!ts::i18n::rtl());
+        CHECK(i18n::load_text("_direction = rtl\n"));
+        CHECK(i18n::rtl());
+        frame(30);   // the mirrored menu draws (and its popovers and fields map the mouse)
+        CHECK(!ts::style::mirrored());   // only while the menu draws
+        i18n::reset();
+        frame(5);
     }
 
     // ---- theme shape and tokens ------------------------------------------------------------------

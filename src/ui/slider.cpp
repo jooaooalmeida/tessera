@@ -264,6 +264,8 @@ bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const
         stroke_rect(dl, ea, ea + ImVec2(ew, eh), col(T().accent), 6_rd, 1.f);
         dl->AddRectFilled(ea - ImVec2(3_dp, 3_dp), ea + ImVec2(ew + 3_dp, eh + 3_dp), col(T().accent, 0.12f), 9_rd);
         const float epad = 4_dp;
+        Box edit_box(ea, ea + ImVec2(ew, eh));
+        rigid_begin(dl, &edit_box);
         ImGui::SetCursorScreenPos(ImVec2(ea.x, text_top_for(c.body, c.fs, ea.y + eh * 0.5f) - epad));
         ImGui::SetNextItemWidth(ew);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8_dp, epad));
@@ -275,6 +277,7 @@ bool slider_core(const RowSpec& r, int kind, void* vp, float mn, float mx, const
         ImGui::PopStyleVar(2);
         bool cancel = ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape);
         bool lost = was_editing && !ImGui::IsItemActive();
+        rigid_end();
         if (cancel) st.editing = false;
         else if (done || lost) {
             st.editing = false;

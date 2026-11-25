@@ -17,16 +17,7 @@ static bool page_button(const char* id, const char* icon, const char* label, ImV
     return ui::button(full.c_str(), {.icon = icon, .primary = primary, .danger = danger, .size_px = size});
 }
 
-static std::string ago(int64_t t) {
-    int64_t now = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now().time_since_epoch()).count();
-    int64_t d = std::max<int64_t>(0, now - t);
-    char b[48];
-    if (d < 60) return i18n::builtin("ui.just_now");
-    if (d < 3600) snprintf(b, sizeof b, i18n::builtin("ui.minutes_ago"), (long long)(d / 60));
-    else if (d < 86400) snprintf(b, sizeof b, i18n::builtin("ui.hours_ago"), (long long)(d / 3600));
-    else snprintf(b, sizeof b, i18n::builtin("ui.days_ago"), (long long)(d / 86400));
-    return b;
-}
+static std::string ago(int64_t t) { return i18n::ago(t); }
 
 // A list of saved files; returns the index double-clicked (or -1).
 static int file_list(const char* id, std::vector<config::Info>& list, int& selected, const std::string& loaded, bool dirty, float w, int max_rows, const char* empty_msg, const char* icon) {

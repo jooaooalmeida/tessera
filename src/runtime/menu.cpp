@@ -69,6 +69,7 @@ static void draw_menu() {
     // closed by clicking elsewhere. Popups are separate windows, so keep the menu from rising.
     if (popups_visible() || modals_visible()) flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
     if (!c.open || c.dragging) flags |= ImGuiWindowFlags_NoInputs;
+    mirror_begin(c.menu_rect);   // right-to-left languages: the mouse as the mirrored menu sees it
     ImGui::Begin("##tessera", nullptr, flags);
     c.in_menu = true;
     ImGui::PopStyleVar();
@@ -180,6 +181,7 @@ static void draw_menu() {
     if (bot_a > 0.f) dl->AddRectFilledMultiColor(ImVec2(c0.x, c1.y - 22_dp), c1, clear, clear, col(t.bg, bot_a), col(t.bg, bot_a));
 
     dl->AddRect(wp, wp + ws, panel_col(t.border), 12_rd);
+    mirror_apply(ImGui::GetCurrentWindow());
 
     // open / close: the whole window scales up slightly from its centre as it fades in
     float sc = reduced_motion() ? 1.f : 0.965f + 0.035f * e;
@@ -191,6 +193,7 @@ static void draw_menu() {
     }
     c.in_menu = false;
     ImGui::End();
+    mirror_end();
     pop_fade();
 }
 

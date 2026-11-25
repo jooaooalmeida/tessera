@@ -258,6 +258,7 @@ bool begin_popover(const char* id, const PopoverOpts& o) {
     float w = std::round(o.width > 0.f ? dp(o.width) : (measuring ? 480_dp : std::max(st.fit_w, 1.f)));
     float h = measuring ? 120_dp : std::max(st.h, 1.f);
     Box a = unset(o.anchor) ? st.anchor : o.anchor;
+    if (!unset(o.anchor) && st.mirrored) a = Box(ImVec2(st.mirror_axis2 - a.max.x, a.min.y), ImVec2(st.mirror_axis2 - a.min.x, a.max.y));
     ImVec2 disp = ImGui::GetIO().DisplaySize;
 
     // the side: the one asked for, or the opposite one when it has no room there and more room

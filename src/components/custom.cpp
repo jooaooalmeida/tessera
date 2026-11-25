@@ -16,11 +16,13 @@ float Custom::height(float width) const {
 
 void Custom::draw(Ctx& c) {
     float w = c.row.w();
+    draw::begin_rigid(c.dl, &c.row);   // right-to-left layout: raw ImGui (its own text) moves as one block
     ImGui::BeginGroup();
     ImGui::PushItemWidth(w);
     if (fn_) fn_(w);
     ImGui::PopItemWidth();
     ImGui::EndGroup();
+    draw::end_rigid();
     last_h_ = std::max(1.f, ImGui::GetItemRectSize().y);
 }
 

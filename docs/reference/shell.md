@@ -274,6 +274,10 @@ struct Options {
     // Fill in scripts the text font lacks (Chinese, Japanese, Korean, Arabic, Hebrew...) from fonts the
     // OS has, so names and translations in them show. Memory-mapped: costs nothing until used.
     bool system_fallback = true;
+    // Right-to-left languages (i18n::rtl()) mirror the menu, as platforms do for Arabic and Hebrew:
+    // the sidebar on the right, labels right of their controls, sliders filling from the right.
+    // false: only the text is shaped and ordered; the layout stays left to right.
+    bool rtl_layout = true;
     ImGuiKey menu_key = ImGuiKey_Insert;  // shows and hides the menu (users rebind it in Settings)
     bool dark = true;  // start in dark mode (users switch in the top bar)
     ImVec4 accent = ImVec4(0.063f, 0.725f, 0.506f, 1.f);  // #10B981 emerald

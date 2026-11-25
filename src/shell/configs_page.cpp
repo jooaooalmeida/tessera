@@ -12,17 +12,8 @@ using namespace style::literals;
 namespace fs = std::filesystem;
 namespace shell_ui {
 
-// "5 min ago"
-std::string time_ago(int64_t t) {
-    int64_t now = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now().time_since_epoch()).count();
-    int64_t d = std::max<int64_t>(0, now - t);
-    char b[48];
-    if (d < 60) return i18n::builtin("ui.just_now");
-    if (d < 3600) snprintf(b, sizeof b, i18n::builtin("ui.minutes_ago"), (long long)(d / 60));
-    else if (d < 86400) snprintf(b, sizeof b, i18n::builtin("ui.hours_ago"), (long long)(d / 3600));
-    else snprintf(b, sizeof b, i18n::builtin("ui.days_ago"), (long long)(d / 86400));
-    return b;
-}
+// "5m ago", in the language's words and plural forms
+std::string time_ago(int64_t t) { return i18n::ago(t); }
 
 // "2.1 KB"
 std::string file_size_text(size_t bytes) {

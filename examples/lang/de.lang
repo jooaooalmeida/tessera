@@ -1,12 +1,13 @@
 # Tessera: German.
 _name = Deutsch
+_plural = one_other
 
 ui.search_title = Suche
 ui.search_placeholder = Einstellungen suchen
 ui.search_hint = Suchen (%s+F)
 ui.key_ctrl = Strg
 ui.key_cmd = Cmd
-ui.result = %d Treffer
+ui.results.one = %d Treffer
 ui.results = %d Treffer
 ui.no_results = Nichts passt zu "%s"
 ui.no_results_hint = Versuche ein kürzeres Wort oder den Namen eines Tabs

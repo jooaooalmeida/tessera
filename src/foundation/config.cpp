@@ -358,6 +358,12 @@ bool read_file(const std::filesystem::path& p, std::vector<uint8_t>& out) {
     return true;
 }
 
+int64_t unix_seconds(std::filesystem::file_time_type t) {
+    // the file clock's epoch is the platform's (1601 on Windows): measure from now on both clocks
+    auto sys = std::chrono::system_clock::now() + std::chrono::duration_cast<std::chrono::system_clock::duration>(t - std::filesystem::file_time_type::clock::now());
+    return std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
+}
+
 static std::vector<config::Info> list_dir(const fs::path& d, const char* ext) {
     std::vector<config::Info> r;
     std::error_code ec;
@@ -367,7 +373,7 @@ static std::vector<config::Info> list_dir(const fs::path& d, const char* ext) {
         i.name = e.path().stem().string();
         i.bytes = (size_t)e.file_size(ec);
         auto t = e.last_write_time(ec);
-        i.modified = std::chrono::duration_cast<std::chrono::seconds>(t.time_since_epoch()).count();
+        i.modified = unix_seconds(t);
         r.push_back(i);
     }
     std::sort(r.begin(), r.end(), [](const config::Info& a, const config::Info& b) { return a.modified > b.modified; });

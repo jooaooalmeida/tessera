@@ -208,6 +208,8 @@ void apply_palettes_to_theme();
 
 // i18n.cpp
 const char* ui_text(const char* key);   // built-in UI string by key ("ui.search")
+std::string ui_count(const char* key, long long n);   // a counted built-in string in n's plural form, n filled in
+int64_t unix_seconds(std::filesystem::file_time_type t);   // a file time as seconds since 1970 (file clocks have other epochs)
 // The key ImGui's Ctrl shortcuts use, by name: Cmd on macOS (ConfigMacOSXBehaviors), Ctrl elsewhere
 bool mac_keys();
 const char* shortcut_mod();
@@ -242,6 +244,18 @@ std::string lower_utf8(std::string_view s);   // case folding that keeps byte of
 bool read_file(const std::filesystem::path& p, std::vector<uint8_t>& out);
 std::filesystem::path local_path();           // the per-machine values file
 namespace detail { Setting* color_companion(Setting* s); }
+
+// mirror.cpp: right-to-left layout of the menu
+bool mirror_wanted();                 // the language reads right to left
+bool mirroring();                     // the menu is being drawn mirrored right now (not inside a popover)
+Box mirror_box(const Box& b);         // b as it's seen while mirroring (unchanged otherwise)
+void mirror_begin(const Box& menu);   // before the menu window begins (last frame's rect)
+void mirror_apply(ImGuiWindow* root); // flip what the menu and its child windows drew
+void mirror_end();                    // after the menu window ends: the real mouse back
+void mirror_suspend();                // a popover / modal draws in its own window: real mouse
+void mirror_resume();
+void rigid_begin(ImDrawList* dl, const Box* box);   // what follows moves as one block (box: its logical extent; the mouse maps onto it)
+void rigid_end();
 
 // fonts.cpp: the text fonts (Inter or the system's), Lucide and the system fallbacks
 void load_fonts(const Options& o);

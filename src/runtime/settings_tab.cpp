@@ -38,7 +38,13 @@ static std::vector<std::string> language_files(std::vector<std::string>* names) 
     std::sort(files.begin(), files.end());
     if (names) {
         names->clear();
-        for (auto& f : files) names->push_back(language_display_name((d / f).string()));
+        for (auto& f : files) {
+            std::string path = (d / f).string(), name = language_display_name(path);
+            // an incomplete translation says how much of the text in use it covers ("Deutsch  92%")
+            i18n::Coverage cov;
+            if (i18n::check(path.c_str(), &cov) && cov.ratio() < 0.995f) name += "  " + std::to_string((int)std::floor(cov.ratio() * 100.f)) + "%";
+            names->push_back(name);
+        }
     }
     return files;
 }

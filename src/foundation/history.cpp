@@ -96,7 +96,7 @@ static void announce(const char* verb, const HistoryEntry& e, bool backwards) {
         const Value& from = backwards ? ch.after : ch.before;
         const Value& to = backwards ? ch.before : ch.after;
         body = setting_label(s) + ": " + describe(s, from) + "  \xE2\x86\x92  " + describe(s, to);
-    } else { char b[48]; snprintf(b, sizeof b, ui_text("ui.n_settings"), (int)e.changes.size()); body = b; }
+    } else body = ui_count("ui.n_settings", (long long)e.changes.size());
     notify(verb, body, Toast::Info, 1.6f);
 }
 

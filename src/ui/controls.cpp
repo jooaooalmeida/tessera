@@ -60,8 +60,10 @@ void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover,
     float lw = text_w(c.body, c.fs, label);
     float shown_w = std::max(0.f, std::min(lw, max_w - label_tail(r)));
     Box lb = Box::at(p, ImVec2(shown_w, h));
+    rigid_begin(dl, &lb);   // right-to-left layout: the highlight stays on its text
     if (r.item) highlight_matches(dl, c.body, c.fs, lb, label);   // the menu's search
     text_in(dl, c.body, c.fs, lb, col(mix(mix(T().text, T().muted, 0.12f), T().text, hover)), label);
+    rigid_end();
     float x = lb.max.x, cy = lb.center().y;
     if (has_tip(r)) {
         // the info icon explains itself on hover, whatever part of the row normally shows the tooltip
@@ -162,6 +164,13 @@ void popup_open(const char* id, bool from_item) {
     st.opener_min = from_item ? ImGui::GetItemRectMin() : ImVec2(0, 0);
     st.opener_max = from_item ? ImGui::GetItemRectMax() : ImVec2(0, 0);
     ImVec2 m = ImGui::GetIO().MousePos;
+    st.mirrored = mirroring();
+    if (st.mirrored) {   // right-to-left layout: the opener as it's seen, and the real mouse
+        st.mirror_axis2 = c.mirror.axis2;
+        Box o = mirror_box(Box(st.opener_min, st.opener_max));
+        if (from_item) { st.opener_min = o.min; st.opener_max = o.max; }
+        m = c.mirror.real_mouse;
+    }
     st.anchor = from_item ? Box(st.opener_min, st.opener_max) : Box(m, m);
     st.parent = c.current_popup;
 }
@@ -185,6 +194,7 @@ bool popup_window(ImGuiID gid, PopupState& st, ImVec2 pos, ImVec2 size, float pa
     float travel = motion_px(1.f - e);
     ImGui::SetNextWindowPos(ImVec2(std::round(pos.x + slide.x * travel), std::round(pos.y + slide.y * travel)));
     ImGui::SetNextWindowSize(size);
+    mirror_suspend();   // its own window: real mouse, not mirrored (end_popup_anim resumes)
     push_panel_fade(measuring ? 0.0004f : e);   // a hair above 0: ImGui skips windows at alpha 0
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2_dp));
@@ -232,6 +242,7 @@ bool begin_popup_anim(const char* id, ImVec2 pos, float width, float pad, float 
     if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
     if (st.h <= 0.f || st.scale != c.scale) { st.h = est_h > 0.f ? est_h + pad * 2.f : 120_dp; st.scale = c.scale; }
     ImVec2 disp = ImGui::GetIO().DisplaySize;
+    if (st.mirrored) pos.x = st.mirror_axis2 - pos.x - width;   // laid out in the menu's (mirrored) terms
     pos.x = clampf(pos.x, 4_dp, std::max(4_dp, disp.x - width - 4_dp));
     return popup_window(gid, st, pos, ImVec2(width, st.h), pad, ImVec2(0.f, -8_dp), false);
 }
@@ -256,6 +267,7 @@ void end_popup_anim() {
         c.current_popup = st.prev_current;
     }
     ImGui::End();
+    mirror_resume();
     ImGui::PopStyleVar(3);
     pop_fade();
     if (restyle) {   // a popover drawn outside ts::render() pushed Tessera's style and font
@@ -985,16 +997,22 @@ bool input_core(const RowSpec& r, std::string* sp, const char* hint, float w, bo
     bool act = ImGui::GetActiveID() == id;
     float ac = anim(ImGui::GetID("a"), act ? 1.f : 0.f, 18.f);
     field_frame(dl, fa, fa + ImVec2(fw, K_FIELD), 0.f, ac);
+    Box field_box(fa, fa + ImVec2(fw, K_FIELD));
+    rigid_begin(dl, &field_box);   // right-to-left layout: the field moves, its text reads the right way
     std::string& s = *sp;
     ImGui::SetCursorScreenPos(ImVec2(fa.x + 1_dp, text_top_for(c.body, c.fs, fa.y + K_FIELD * 0.5f) - 7_dp));
     ImGui::SetNextItemWidth(fw - 2_dp);
     push_text_colors(T().text, T().faint);
     ImGuiInputTextFlags flags = ImGuiInputTextFlags_CallbackResize | (on_enter ? ImGuiInputTextFlags_EnterReturnsTrue : 0);
-    bool changed = ImGui::InputTextWithHint("##in", hint ? hint : "", (char*)s.c_str(), s.capacity() + 1, flags, input_resize, &s);
+    // a hint in a right-to-left script is drawn here, shaped and ordered (ImGui draws its own as is)
+    bool own_hint = hint && has_rtl(hint, nullptr);
+    if (own_hint && s.empty()) add_text(dl, c.body, c.fs, ImVec2(fa.x + 1_dp + ImGui::GetStyle().FramePadding.x, text_top_for(c.body, c.fs, fa.y + K_FIELD * 0.5f)), col(T().faint), hint);
+    bool changed = ImGui::InputTextWithHint("##in", hint && !own_hint ? hint : "", (char*)s.c_str(), s.capacity() + 1, flags, input_resize, &s);
     ImGui::PopStyleColor(2);
     row_tip(r, ImGui::IsItemHovered());
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, K_FIELD));
+    rigid_end();
     return changed;
 }
 

@@ -33,6 +33,10 @@ const Colors& colors();
 // a point on a gradient (0..1).
 ImVec4 accent(float along = 0.f);
 bool dark();
+// The menu is being drawn in a right-to-left layout (an RTL language): Tessera mirrors it, so code
+// drawing a direction (an arrow, a progress that fills one way) can check this. Text, icons and
+// draw::begin_rigid() blocks are moved, not flipped.
+bool mirrored();
 // The user's High contrast setting (Settings > Interface). Drawing with the theme's tokens and
 // draw::fill() already follows it; check this only for something the tokens can't express.
 bool high_contrast();

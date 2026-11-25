@@ -89,6 +89,13 @@ void spinner(ImVec2 center, float radius, ImVec4 color = ImVec4(0, 0, 0, -1), fl
 // A placeholder for content that is still loading: a soft shape with a light sweeping across it.
 // rounding < 0: style::rounding(Shape::Small). Keeps shell::needs_frame() true.
 void skeleton(const Box& b, float rounding = -1.f, ImDrawList* dl = nullptr);
+// In a right-to-left layout, what's drawn between these moves to its mirrored place as one block
+// instead of being flipped: a chart, a picture, a text field, a run of text drawn piece by piece.
+// box: the block's extent (nullptr: what it drew); with a box, the mouse maps onto the block while it
+// draws, so controls in it (an ImGui text field) are hit where they're seen. Text and icons drawn with
+// ts::draw already move as blocks. No effect in a left-to-right layout.
+void begin_rigid(ImDrawList* dl = nullptr, const Box* box = nullptr);
+void end_rigid();
 // A hairline across b, centred vertically; with a label, the line breaks around the label in the
 // middle (or at the left with label_left).
 void divider(const Box& b, const char* label = nullptr, bool label_left = false, ImDrawList* dl = nullptr);
