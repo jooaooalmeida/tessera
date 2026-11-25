@@ -27,9 +27,9 @@ static Subtab& overlays_subtab() {
     for (size_t i = 0; i < t->subs_.size(); i++) if (t->subs_[i].get() == active) t->active_ = (int)i;   // keep the open subtab open
     sub.group("Widgets", 0);
     Group& g = sub.group("Layout", 1);
-    g.text("Open the menu and drag any widget to move it. Hold Shift while dragging to snap it to the grid.");
+    g.text("Open the menu and drag any widget to move it: it lines up with the others (hold Alt to place it freely, Shift to snap to the grid). Right-click one for its options.");
     g.button("Reset positions", [] {
-        for (auto& o : ctx().overlays) slot(*o).pos.set(ImVec2(-1, -1));
+        for (auto& o : ctx().overlays) { slot(*o).pos.set(ImVec2(-1, -1)); slot(*o).locked.set(false); }
     }, TS_ICON_ROTATE_CCW);
     // they only apply while something listed can be dragged
     auto draggable = [] {
@@ -68,26 +68,33 @@ static void register_overlay(Overlay* o, std::string_view id, std::string_view n
     pos->local = true;
     s.enabled = Var<bool>(en);
     s.pos = Var<ImVec2>(pos);
+    // per machine, from its right-click menu: its own size and opacity, and whether it's pinned
+    auto own = [&](const char* name, Kind kind) { Setting* st = make_setting("overlays." + s.id + "." + name, kind); st->local = true; return st; };
+    Setting* sc = own("scale", Kind::Int);
+    sc->cur.i = sc->def.i = 100;
+    Setting* op = own("opacity", Kind::Int);
+    op->cur.i = op->def.i = 100;
+    Setting* lk = own("locked", Kind::Bool);
+    lk->cur.b = lk->def.b = false;
+    s.scale = Var<int>(sc);
+    s.opacity = Var<int>(op);
+    s.locked = Var<bool>(lk);
     s.alpha = enabled ? 1.f : 0.f;
     if (!listed) return;
-    // a toggle for it in Settings > Overlays, then its own rows, shown while it's on
+    // a toggle for it in Settings > Overlays; its own rows go to a group of their own that the page
+    // doesn't show: the overlay's right-click menu draws them
     Group* g = overlays_group();
     Row* it = add_row_for(g, id, name, std::make_unique<component::Toggle>(), en);
     s.row = it;
     pos->owner = it;
     pos->role = "position";
-    size_t first = g->items_.size();
-    o->settings(*g);
-    Var<bool> on = s.enabled;
-    for (size_t i = first; i < g->items_.size(); i++) {
-        Row* r = g->items_[i].get();
-        std::function<bool()> prev = std::move(r->visible);
-        r->visible = [on, prev] { return raw(on) && (!prev || prev()); };
-    }
+    Group& og = overlays_subtab().group("##overlay." + s.id, 0);
+    og.hidden_ = true;
+    o->settings(og);
+    for (auto& r : og.items_) r->searchable = false;   // (search can't open a right-click menu)
+    s.options = og.items_.empty() ? nullptr : &og;
     Context& c = ctx();
-    int sub = 0;
-    c.overlay_rows[it] = {s.opts.order, s.seq * 64 + sub++};
-    for (size_t i = first; i < g->items_.size(); i++) c.overlay_rows[g->items_[i].get()] = {s.opts.order, s.seq * 64 + sub++};
+    c.overlay_rows[it] = {s.opts.order, s.seq * 64};
     sort_overlay_rows(g);
     if (!c.first_frame) apply_language();   // registered after the language was applied
 }
@@ -240,6 +247,72 @@ static void draw_drag_hint(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
     pop_fade();
 }
 
+// While dragging: an edge or the centre within a few pixels of another overlay's lines up with it
+// (side by side with a small gap, or flush), per axis.
+static ImVec2 snap_to_others(Overlay& self, ImVec2 want, ImVec2 sz) {
+    Context& c = ctx();
+    const float reach = 8_dp, gap = 8_dp;
+    float best_x = reach, best_y = reach;
+    ImVec2 p = want;
+    for (auto& e : c.overlays) {
+        OverlaySlot& o = slot(*e);
+        if (e.get() == &self || o.alpha < 0.5f || o.size.x <= 0.f) continue;
+        Box b(o.shown, o.shown + o.size);
+        float xs[] = {b.min.x, b.max.x - sz.x, b.max.x + gap, b.min.x - gap - sz.x, b.center().x - sz.x * 0.5f};
+        float ys[] = {b.min.y, b.max.y - sz.y, b.max.y + gap, b.min.y - gap - sz.y, b.center().y - sz.y * 0.5f};
+        // only snap along an axis when the two are near each other on the other one
+        bool near_y = want.y < b.max.y + reach * 4.f && want.y + sz.y > b.min.y - reach * 4.f;
+        bool near_x = want.x < b.max.x + reach * 4.f && want.x + sz.x > b.min.x - reach * 4.f;
+        if (near_y) for (float x : xs) if (std::fabs(x - want.x) < best_x) { best_x = std::fabs(x - want.x); p.x = x; }
+        if (near_x) for (float y : ys) if (std::fabs(y - want.y) < best_y) { best_y = std::fabs(y - want.y); p.y = y; }
+    }
+    return p;
+}
+
+// The right-click menu of an overlay (menu open): its own options, then size, opacity, lock, reset
+// and hide.
+static void overlay_menu() {
+    Context& c = ctx();
+    if (!ui::begin_context_menu("##tessera_overlay_menu", 260.f)) return;
+    Overlay* o = c.overlay_menu;
+    bool alive = false;
+    for (auto& e : c.overlays) if (e.get() == o) alive = true;
+    if (!alive) { ui::end_context_menu(); return; }
+    OverlaySlot& s = slot(*o);
+    ui::menu_header(o->label(), nullptr);
+    const float w = 244_dp;
+    if (s.options) {
+        for (const shell::RowView& r : s.options->rows()) {
+            if (!r.visible()) continue;
+            ImVec2 at = ImGui::GetCursorScreenPos() + ImVec2(8_dp, 0.f);
+            float h = r.height(w - 16_dp);
+            ImGui::SetCursorScreenPos(at);
+            r.draw(w - 16_dp);
+            ImGui::SetCursorScreenPos(ImVec2(at.x - 8_dp, at.y + h + 6_dp));
+        }
+        ImGui::Dummy(ImVec2(w, 1.f));
+        ui::menu_separator();
+    }
+    ImGui::SetCursorScreenPos(ImGui::GetCursorScreenPos() + ImVec2(8_dp, 2_dp));
+    ImGui::BeginGroup();
+    int size = raw(s.scale), op = raw(s.opacity);
+    ui::set_next_width(w - 16_dp);
+    if (ui::slider(ui_text("ui.overlay_size"), &size, 50, 200, "%d%%")) s.scale.set(size);
+    ui::set_next_width(w - 16_dp);
+    if (ui::slider(ui_text("ui.overlay_opacity"), &op, 10, 100, "%d%%")) s.opacity.set(op);
+    ImGui::EndGroup();
+    ui::menu_separator();
+    bool locked = raw(s.locked);
+    if (s.opts.draggable && ui::menu_item(ui_text("ui.overlay_lock"), {.icon = TS_ICON_LOCK, .checked = locked, .keep_open = true})) s.locked.set(!locked);
+    if (ui::menu_item(ui_text("ui.overlay_reset"), {.icon = TS_ICON_ROTATE_CCW})) {
+        s.pos.set(ImVec2(-1, -1));
+        s.scale.set(100);
+        s.opacity.set(100);
+    }
+    if (ui::menu_item(ui_text("ui.overlay_hide"), {.icon = TS_ICON_EYE_OFF})) s.enabled.set(false);
+    ui::end_context_menu();
+}
+
 void overlays_frame() {
     Context& c = ctx();
     ImGuiIO& io = ImGui::GetIO();
@@ -267,7 +340,8 @@ void overlays_frame() {
         if (c.dragging == &o) {
             ImVec2 want = io.MousePos - c.drag_offset;
             if (io.KeyShift) p = ImVec2(snap_axis(want.x, sz.x, disp.x, c.snap_guides.x), snap_axis(want.y, sz.y, disp.y, c.snap_guides.y));
-            else p = want;   // free move; Shift snaps
+            else if (io.KeyAlt) p = want;   // free move
+            else p = snap_to_others(o, want, sz);   // lines up with the other overlays' edges
             raw(s.pos) = ImVec2(room.x > 0.f ? std::round(saturate(p.x / room.x) * 10000.f) : 0.f, room.y > 0.f ? std::round(saturate(p.y / room.y) * 10000.f) : 0.f);
         }
         p.x = clampf(p.x, 0.f, std::max(0.f, disp.x - sz.x));
@@ -298,7 +372,14 @@ void overlays_frame() {
         ImVec2 p(std::round(s.shown.x), std::round(s.shown.y));
         // fade + a slight scale from the centre: the motion keeps card and content reading as one piece
         float e = ease_out(s.alpha);
-        bool drag_target = editing && s.opts.draggable;   // menu open: a draggable overlay is moved, not used
+        bool drag_target = editing && s.opts.draggable && !raw(s.locked);   // menu open: a draggable overlay is moved, not used
+        // its size (Settings' overlay size x its own) through the units everything is drawn in, so
+        // text is rasterised at the new size rather than stretched
+        float own_scale = clampf((float)raw(s.scale) / 100.f, 0.5f, 2.f) * (c.overlay_scale.setting() ? clampf((float)raw(c.overlay_scale) / 100.f, 0.5f, 2.f) : 1.f);
+        const float saved_dp = g_dp, saved_round = g_round, saved_fs = c.fs;
+        if (own_scale != 1.f) { g_dp *= own_scale; g_round *= own_scale; c.fs = std::round(c.fs * own_scale * 2.f) * 0.5f; }
+        c.overlay_own_opacity = clampf((float)raw(s.opacity) / 100.f, 0.1f, 1.f);
+        if (c.body) ImGui::PushFont(c.body, c.fs);
         overlay::Ctx cx;
         cx.pos = p;
         cx.fade = e;
@@ -344,12 +425,18 @@ void overlays_frame() {
             float sc = reduced_motion() ? 1.f : 0.94f + 0.06f * e;   // (interactive ones don't scale: their items must stay under the mouse)
             if (sc < 0.999f) scale_verts(odl, vtx0, p + s.size * 0.5f, sc, false);
         }
+        ImGui::PopFont();
+        g_dp = saved_dp; g_round = saved_round; c.fs = saved_fs;
+        c.overlay_own_opacity = 1.f;
+        bool over = editing && s.opts.listed && !over_window && ImGui::IsMouseHoveringRect(p, p + s.size, false);
+        if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) { c.overlay_menu = &o; ui::open_context_menu("##tessera_overlay_menu"); }
+        if (over && raw(s.locked) && !popups_visible()) tip(true, &o, ui_text("ui.overlay_locked"));
         bool hov = drag_target && !over_window && ImGui::IsMouseHoveringRect(p, p + s.size, false);
         if (hov) hovered = &o;
         if (s.opts.draggable) {
             float hl = anim(ImHashStr(s.id.c_str()), (hov || c.dragging == &o) ? 1.f : 0.f, 16.f);
             if (hl > 0.01f) stroke_rect(odl, p - ImVec2(3_dp, 3_dp), p + s.size + ImVec2(3_dp, 3_dp), col(c.theme.accent, 0.8f * hl), 12_rd, 1.5_dp);
-            tip(hov && !c.dragging, &o, ui_text("ui.drag_to_move"));
+            tip(hov && !c.dragging && !popups_visible(), &o, ui_text("ui.drag_to_move"));
         }
     }
     if (hovered && !c.dragging && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -358,6 +445,7 @@ void overlays_frame() {
     }
     if (hovered || c.dragging) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     c.overlay_hovered = hovered != nullptr;
+    overlay_menu();
 }
 
 } // namespace ts

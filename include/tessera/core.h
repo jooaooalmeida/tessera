@@ -158,6 +158,16 @@ public:
     // The value it starts with and resets to.
     const T& default_value() const { return *static_cast<const T*>(detail::default_value(s_)); }
     void set(const T& v) { *static_cast<T*>(detail::value(s_)) = v; detail::changed(s_); }   // fires on_change, marks config dirty
+    // A new default: Reset goes back to it, and configs store values against it. A value still at
+    // the old default moves with it (a choice the user made stays). For defaults known only after
+    // the row exists (an overlay's options, set by the app after registering it).
+    void set_default(const T& v) const {
+        T& def = *static_cast<T*>(const_cast<void*>(detail::default_value(s_)));
+        T& cur = *static_cast<T*>(detail::value(s_));
+        bool follow = cur == def;
+        def = v;
+        if (follow) cur = v;
+    }
     bool valid() const { return s_ != nullptr; }
     Setting* setting() const { return s_; }
     // The value changed since the last ts::shell::render() began: by the user in the menu, a key

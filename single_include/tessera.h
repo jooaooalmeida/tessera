@@ -2604,6 +2604,16 @@ public:
     // The value it starts with and resets to.
     const T& default_value() const { return *static_cast<const T*>(detail::default_value(s_)); }
     void set(const T& v) { *static_cast<T*>(detail::value(s_)) = v; detail::changed(s_); }   // fires on_change, marks config dirty
+    // A new default: Reset goes back to it, and configs store values against it. A value still at
+    // the old default moves with it (a choice the user made stays). For defaults known only after
+    // the row exists (an overlay's options, set by the app after registering it).
+    void set_default(const T& v) const {
+        T& def = *static_cast<T*>(const_cast<void*>(detail::default_value(s_)));
+        T& cur = *static_cast<T*>(detail::value(s_));
+        bool follow = cur == def;
+        def = v;
+        if (follow) cur = v;
+    }
     bool valid() const { return s_ != nullptr; }
     Setting* setting() const { return s_; }
     // The value changed since the last ts::shell::render() began: by the user in the menu, a key
@@ -4010,8 +4020,9 @@ private:
 // to edit it. Pasting several lines into the add field adds each line. Entries are unique.
 class List : public Component<std::vector<std::string>> {
 public:
-    // hint: grey text in the add field while it's empty ("" : "Add an entry").
-    explicit List(std::string hint = {}) { opts_.hint = std::move(hint); }
+    // hint: grey text in the add field while it's empty ("" : "Add an entry"). reorder_only: the
+    // entries can be dragged into a new order, nothing more (no add field, remove or editing).
+    explicit List(std::string hint = {}, bool reorder_only = false) : reorder_only_(reorder_only) { opts_.hint = std::move(hint); }
     float height(float width) const override;   // grows and shrinks with its rows
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, std::vector<std::string>& value) override;
@@ -4021,6 +4032,7 @@ private:
     friend struct detail::RowAccess;
     ui::InputOpts opts_;             // add field hint, limits, validation
     detail::ListState state_;        // row animations, drag and the add field
+    bool reorder_only_ = false;      // drag to reorder only
 };
 
 // A path with a browse button that opens the system's file dialog (Group::file).
@@ -4583,8 +4595,9 @@ void reset();                       // both palettes, the accent and the mode ba
 } // namespace ts
 // ts::overlay: things drawn on screen every frame, menu open or not (a watermark, a keybind list,
 // a graph, a host's control bar). Tessera owns visibility and its toggle in Settings > Overlays,
-// placement (anchor, drag, snapping, saving), fades and the window of interactive overlays; an
-// overlay draws its content.
+// placement (anchor, drag, snapping to the screen and to other overlays, saving), fades, the window
+// of interactive overlays, and each overlay's right-click menu while the menu is open (its own
+// options, size, opacity, lock, reset, hide); an overlay draws its content.
 //   struct Compass : ts::overlay::Overlay {
 //       ImVec2 draw(ts::overlay::Ctx& c) override { ... return size; }
 //       ts::overlay::Opts defaults() const override { return {.anchor = ts::overlay::Anchor::Top}; }
@@ -4640,6 +4653,9 @@ struct OverlaySlot {
     const void* type = nullptr;         // overlay_type<O>() of the class it was added as
     int seq = 0;                        // registration order
     Row* row = nullptr;                 // its toggle in Settings > Overlays (listed ones)
+    shell::Group* options = nullptr;    // settings()' rows: shown in its right-click menu
+    Var<int> scale, opacity;            // percent, per machine (the right-click menu)
+    Var<bool> locked;                   // can't be dragged
 };
 struct OverlayAccess;
 // A tag per overlay class, for overlay::find<O>() without RTTI.
@@ -4667,9 +4683,10 @@ public:
     // Where it sits (top-left, pixels) when it has no anchor and wasn't moved, on a display of the
     // given size. Default: 16 px in from the top-left corner.
     virtual ImVec2 default_pos(ImVec2 display, ImVec2 size) const { (void)display; (void)size; return ImVec2(16, 16); }
-    // Its own options, as rows added to g: they're listed right under its toggle in Settings >
-    // Overlays and shown while it's on. Called once, when it's registered (listed overlays only).
-    // Default: none.
+    // Its own options, as rows added to g: users find them in the overlay's right-click menu (open
+    // the menu, right-click the overlay), above the size, opacity and lock every overlay has.
+    // Called once, when it's registered (listed overlays only). Every overlay's rows share one
+    // settings path ("settings.overlays.<row id>"), so start row ids with id(). Default: none.
     virtual void settings(shell::Group& g) { (void)g; }
     // Its translatable text besides its name (keys "settings.overlays.<id>.<suffix>"). Default: none.
     virtual void strings(component::Strings& s) { (void)s; }
@@ -4739,6 +4756,12 @@ public:
 
     std::function<std::vector<std::string>()> segments;   // text after the title; empty: user, fps, ping, clock
     std::function<float()> ping;                          // round-trip ms for the default segments (< 0 hides it)
+    // Its right-click menu: which default segments show, and in what order (per config).
+    void settings(shell::Group& g) override;
+
+private:
+    Var<uint64_t> shown_;                      // user, fps, ping, clock (bits in kSegments order)
+    Var<std::vector<std::string>> order_;      // the segments' names, in the order they're drawn
 };
 
 // The binds in effect (or all of them), with their keys. Registered by Tessera once the app has a
@@ -4775,26 +4798,50 @@ private:
     std::unordered_map<std::string, Spectator> last_;          // rows keep their text while fading out
 };
 
-// A line graph of the last n values (overlay::graph). Its title is its name.
+// A graph of the last n values (overlay::graph): one series or several, as a line or bars, with an
+// optional threshold line and min / average / max. Its title is its name. Users switch line / bars
+// and the statistics in its right-click menu.
 class Graph : public Overlay {
 public:
     // unit: shown after the value (translated by "settings.overlays.<id>.unit"). min / max: the
     // range (max <= min: automatic). samples: how many values it shows.
     Graph(std::string unit, float min = 0.f, float max = 0.f, int samples = 128);
-    void push(float v);                                        // add a value
+    void push(float v);                                        // add a value to the first series
+    void push(int series, float v);                            // to another one, 0..7 (made on first use)
+    // Name and colour a series (a legend appears with two or more). color: w == 0 picks one.
+    void series(int index, std::string name, ImVec4 color = ImVec4(0, 0, 0, 0));
     ImVec2 draw(Ctx& c) override;
     ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;   // bottom centre
+    void settings(shell::Group& g) override;                   // line / bars, min / avg / max
     void strings(component::Strings& s) override { s.text("unit", unit_src_, unit_); }
 
     const char* fmt = "%.1f";            // printf format of the current value
     float min = 0.f, max = 0.f;          // the range; max <= min: automatic
-    ImVec2 size = ImVec2(232, 92);       // design px
+    ImVec2 size = ImVec2(232, 92);       // design px (taller with a legend or the statistics)
+    bool bars = false;                   // the default style (users can switch it)
+    bool stats = false;                  // show min / avg / max by default
+    // A dashed line at this value; the current value turns to the warning colour past it (above
+    // it, or below with threshold_below). has_threshold = false: none.
+    bool has_threshold = false;
+    float threshold = 0.f;
+    bool threshold_below = false;
 
 private:
+    struct Series {                          // one line of values
+        std::string name;                    // in the legend
+        ImVec4 color = ImVec4(0, 0, 0, 0);   // w == 0: from the palette
+        std::vector<float> samples;          // ring buffer
+        int head = 0, count = 0;             // next write, values stored
+        float at(int i) const { int n = (int)samples.size(); return samples[(size_t)((head - count + i + n) % n)]; }   // i-th oldest
+    };
+    Series& series_at(int index);        // made on first use
     std::string unit_src_, unit_;        // as written / translated
-    std::vector<float> samples_;         // ring buffer
-    int head_ = 0, count_ = 0;           // next write, values stored
+    std::vector<Series> series_;         // series_[0] always exists
+    int capacity_ = 128;                 // samples per series
     float shown_max_ = 1.f;              // eased automatic range
+    Var<int> style_;                     // 0 line, 1 bars (its right-click menu)
+    Var<bool> show_stats_;               // min / avg / max
+    int applied_ = -1;                   // bars / stats as last made the options' defaults (bits)
 };
 
 // An overlay drawn by a function (overlay::custom).
@@ -4981,6 +5028,9 @@ public:
     // --- for drawing a shell (the built-in one uses these) ---
     const std::string& label() const;   // its title as shown (translated)
     int column() const;                 // 0 left, 1 right, -1 whichever is shorter, 2 full width
+    // Drawn somewhere else, not as a card on its page (an overlay's options, in its right-click
+    // menu); search skips it too.
+    bool hidden() const;
     bool actions() const;               // it offers reset / copy / paste: made with actions and has settings
     Var<bool> header() const;           // its header switch (header_toggle), or an invalid Var
     Subtab& subtab() const;             // the page it's on
@@ -5623,6 +5673,7 @@ struct GroupState final : shell::Group {
     std::string name_, label_, slug_;
     int column_;
     bool actions_ = true;                      // Subtab::group's actions: the reset / copy / paste menu
+    bool hidden_ = false;                      // drawn elsewhere (an overlay's right-click menu)
     float height_ = 0.f;
     Setting* header_ = nullptr;
     std::vector<std::unique_ptr<Row>> items_;
@@ -5988,6 +6039,9 @@ struct ShellState {
     Var<int> overlay_opacity;       // percent: overlay cards
     Var<bool> blur;                 // blur behind see-through panels (needs the app's hook)
     bool in_overlay = false;        // drawing an overlay: cards take the overlay opacity
+    float overlay_own_opacity = 1.f;   // the overlay being drawn's own (its right-click menu)
+    Var<int> overlay_scale;         // percent: every overlay's size (Settings > Interface)
+    overlay::Overlay* overlay_menu = nullptr;   // the overlay whose right-click menu is open
     Var<bool> reduced_motion;
     Var<bool> high_contrast;
     Var<int> density;               // style::Density (theme)
@@ -7385,7 +7439,13 @@ static const UiString kUi[] = {
     {"ui.no_active_binds", "None active"},
     {"ui.spectators", "Spectators"},
     {"ui.nobody_watching", "Nobody is watching"},
-    {"ui.drag_to_move", "Drag to move"},
+    {"ui.drag_to_move", "Drag to move. Right-click for options"},
+    {"ui.overlay_locked", "Locked. Right-click for options"},
+    {"ui.overlay_size", "Size"},
+    {"ui.overlay_opacity", "Opacity"},
+    {"ui.overlay_lock", "Lock position"},
+    {"ui.overlay_reset", "Reset position and size"},
+    {"ui.overlay_hide", "Hide"},
     {"ui.hold_shift", "Hold Shift to snap to the grid"},
     {"ui.snapping", "Snapping to the grid"},
     // configs
@@ -9629,7 +9689,7 @@ void request_blur(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float opac
 
 float overlay_opacity() {
     Context& c = ctx();
-    return c.overlay_opacity.setting() ? (float)c.overlay_opacity.value() / 100.f : 1.f;
+    return (c.overlay_opacity.setting() ? (float)c.overlay_opacity.value() / 100.f : 1.f) * c.overlay_own_opacity;
 }
 
 void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) {
@@ -27070,7 +27130,8 @@ static const float kListRow = 30.f;
 
 float List::height(float width) const {
     (void)width;
-    return 20_dp + 4_dp + std::max(1.f, state_.shown) * style::dp(kListRow) + 6_dp + 6_dp + 32_dp;
+    float add_row = reorder_only_ ? 0.f : 6_dp + 32_dp;   // the add field
+    return 20_dp + 4_dp + std::max(1.f, state_.shown) * style::dp(kListRow) + 6_dp + add_row;
 }
 
 // match the animated rows to the entries (by text; repeated entries by occurrence)
@@ -27168,7 +27229,7 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
         draw::icon_in(row.take_left(14_dp, 8_dp), TS_ICON_GRIP_VERTICAL, {.color = style::mix(t.faint, lift_t > 0.5f ? t.accent_text : t.muted, std::max(h_t, lift_t)), .alpha = a, .px = 13_dp, .dl = dl});
         row.take_right(26_dp, 4_dp);
         draw::text_in(row, key.c_str(), {.color = t.text, .alpha = a, .size = style::TextSize::Control, .dl = dl});
-        if (h_t > 0.01f && lift_t < 0.5f) {
+        if (h_t > 0.01f && lift_t < 0.5f && !reorder_only_) {
             ImVec2 xa(x0 + rw - 26_dp, ra.y + (hh - 22_dp) * 0.5f);
             if (x_t > 0.f) dl->AddRectFilled(xa, xa + ImVec2(22_dp, 22_dp), style::col(style::with_alpha(t.danger, 0.14f), x_t * a), 6_rd);
             draw::icon_at(xa + ImVec2(11_dp, 11_dp), TS_ICON_X, {.color = style::mix(t.faint, t.danger, x_t), .alpha = h_t * a, .px = 13_dp, .dl = dl});
@@ -27193,10 +27254,10 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
         if (r.alive && !editing) {
             // the row (minus its remove button) is the drag handle
             ImGui::SetCursorScreenPos(ImVec2(x0, ry));
-            ImGui::InvisibleButton("##row", ImVec2(rw - 30_dp, rh));
+            ImGui::InvisibleButton("##row", ImVec2(reorder_only_ ? rw : rw - 30_dp, rh));
             rhov = ImGui::IsItemHovered();
             bool ract = ImGui::IsItemActive();
-            if (rhov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {   // edit it in place
+            if (rhov && !reorder_only_ && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {   // edit it in place
                 st.edit_row = i;
                 st.edit_buf = v[(size_t)i];
                 st.edit_focus = true;
@@ -27229,10 +27290,12 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
                 drawn_drag = (int)ri;
                 r.y = drag_y / rstep;   // when it's dropped it eases from here into its slot
             }
-            ImVec2 xa(x0 + rw - 26_dp, ry + (rh - 22_dp) * 0.5f);
-            ImGui::SetCursorScreenPos(xa);
-            if (ImGui::InvisibleButton("##x", ImVec2(22_dp, 22_dp))) remove = i;
-            xhov = ImGui::IsItemHovered();
+            if (!reorder_only_) {
+                ImVec2 xa(x0 + rw - 26_dp, ry + (rh - 22_dp) * 0.5f);
+                ImGui::SetCursorScreenPos(xa);
+                if (ImGui::InvisibleButton("##x", ImVec2(22_dp, 22_dp))) remove = i;
+                xhov = ImGui::IsItemHovered();
+            }
             if (ract || rhov) ImGui::SetMouseCursor(st.drag_row == i ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
         }
         float hv = animation::anim(ImGui::GetID("h"), (rhov || xhov) && st.drag_row < 0 ? 1.f : 0.f, 20.f);
@@ -27268,6 +27331,7 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
     // the lifted row, above the rest (and not clipped by the box, so it can float over its edge)
     if (drawn_drag >= 0) draw_row(rows[drawn_drag].key, y0 + drag_y, 1.f, std::max(rows[drawn_drag].lift, 0.01f), 0.f, 0.f);
     if (remove >= 0) { v.erase(v.begin() + remove); changed = true; }
+    if (reorder_only_) return changed;
 
     // add row
     ImVec2 fa(p.x, lb.y + 6_dp);
@@ -27892,7 +27956,8 @@ bool Toggle::draw(Ctx& c, bool& value) {
 } // namespace component
 } // namespace ts
 // ---- overlays/graph.cpp ------------------------------------------------------------------------
-// overlay::Graph: a line graph of the last n values.
+// overlay::Graph: the last n values of one or more series, as a line or bars, with an optional
+// threshold and min / average / max.
 
 #include <algorithm>
 #include <cmath>
@@ -27902,15 +27967,41 @@ namespace ts {
 namespace overlay {
 using namespace style::literals;
 
-Graph::Graph(std::string unit, float mn, float mx, int n) : min(mn), max(mx), unit_src_(unit), unit_(std::move(unit)) {
-    samples_.assign((size_t)std::max(2, n), 0.f);
+Graph::Graph(std::string unit, float mn, float mx, int n) : min(mn), max(mx), unit_src_(unit), unit_(std::move(unit)), capacity_(std::max(2, n)) {
+    series_.resize(1);
+    series_[0].samples.assign((size_t)capacity_, 0.f);
 }
 
-void Graph::push(float v) {
-    if (samples_.empty()) return;
-    samples_[(size_t)head_] = v;
-    head_ = (head_ + 1) % (int)samples_.size();
-    count_ = std::min(count_ + 1, (int)samples_.size());
+Graph::Series& Graph::series_at(int index) {
+    index = std::clamp(index, 0, 7);
+    if ((int)series_.size() <= index) {
+        series_.resize((size_t)index + 1);
+        for (Series& s : series_) if (s.samples.empty()) s.samples.assign((size_t)capacity_, 0.f);
+    }
+    return series_[(size_t)index];
+}
+
+void Graph::push(float v) { push(0, v); }
+
+void Graph::push(int index, float v) {
+    if (index < 0 || index > 7) return;
+    Series& s = series_at(index);
+    s.samples[(size_t)s.head] = v;
+    s.head = (s.head + 1) % (int)s.samples.size();
+    s.count = std::min(s.count + 1, (int)s.samples.size());
+}
+
+void Graph::series(int index, std::string name, ImVec4 color) {
+    if (index < 0 || index > 7) return;
+    Series& s = series_at(index);
+    s.name = std::move(name);
+    s.color = color;
+}
+
+void Graph::settings(shell::Group& g) {
+    // ids carry the overlay's: every overlay's options share Settings > Overlays' path
+    style_ = g.segmented(id() + "_style", "Style", {"Line", "Bars"}, bars ? 1 : 0);
+    show_stats_ = g.toggle(id() + "_stats", "Min / average / max", stats);
 }
 
 ImVec2 Graph::default_pos(ImVec2 display, ImVec2 sz) const { return ImVec2((display.x - sz.x) * 0.5f, display.y - sz.y - 28_dp); }
@@ -27919,16 +28010,30 @@ ImVec2 Graph::draw(Ctx& c) {
     const style::Colors& t = style::colors();
     ImDrawList* dl = c.dl;
     ImVec2 p = c.pos;
-    ImVec2 sz(style::dp(size.x), style::dp(size.y));
+    // bars / stats set by the app (after the options were made): the options' defaults follow
+    int want = (bars ? 1 : 0) | (stats ? 2 : 0);
+    if (want != applied_ && style_.valid() && show_stats_.valid()) {
+        style_.set_default(bars ? 1 : 0);
+        show_stats_.set_default(stats);
+        applied_ = want;
+    }
+    bool as_bars = style_.valid() ? style_.value() == 1 : bars;
+    bool with_stats = show_stats_.valid() ? show_stats_.value() : stats;
+    bool legend = series_.size() > 1;
+    float foot = (with_stats || legend) ? 16_dp : 0.f;   // a line under the plot
+    ImVec2 sz(style::dp(size.x), style::dp(size.y) + foot);
     ImVec2 b = p + sz;
     draw::card(Box(p, b), 1.f, 10_rd, dl);
-    int n = (int)samples_.size();
-    float cur = count_ ? samples_[(size_t)((head_ - 1 + n) % n)] : 0.f;
+    const ImVec4 palette[] = {t.accent, t.info, t.warning, t.danger, t.success, t.muted, t.accent_text, t.text};
+    auto color_of = [&](size_t i) { return series_[i].color.w > 0.f ? series_[i].color : palette[i % 8]; };
+    const Series& main = series_[0];
+    float cur = main.count ? main.at(main.count - 1) : 0.f;
+    bool past = has_threshold && main.count && (threshold_below ? cur < threshold : cur > threshold);
 
     // title, value and unit share one baseline
     char val[32];
     snprintf(val, sizeof val, fmt, cur);
-    const draw::TextOpts big{.color = t.text, .size = style::TextSize::Title, .weight = style::Weight::Bold, .dl = dl};
+    const draw::TextOpts big{.color = past ? t.warning : t.text, .size = style::TextSize::Title, .weight = style::Weight::Bold, .dl = dl};
     const draw::TextOpts small{.color = t.faint, .size = style::TextSize::Hint, .dl = dl};
     float base = std::round(p.y + 14_dp + draw::cap_height(style::TextSize::Title, style::Weight::Bold));
     float uw = unit_.empty() ? 0.f : draw::text_size(unit_.c_str(), small).x + 4_dp;
@@ -27937,46 +28042,96 @@ ImVec2 Graph::draw(Ctx& c) {
     draw::text_on_baseline(b.x - 14_dp - uw - vw, base, val, big);
     if (!unit_.empty()) draw::text_on_baseline(b.x - 14_dp - uw + 4_dp, base, unit_.c_str(), small);
 
-    // auto range eases so the curve doesn't jump
+    // the range: fixed, or the largest value shown (eased, so the curve doesn't jump)
     float hi = max, lo = min;
     if (max <= min) {
         float m = 1e-3f;
-        for (int i = 0; i < count_; i++) m = std::max(m, samples_[(size_t)((head_ - count_ + i + n) % n)]);
+        for (const Series& s : series_) for (int i = 0; i < s.count; i++) m = std::max(m, s.at(i));
+        if (has_threshold) m = std::max(m, threshold);
         float target = m * 1.15f;
         shown_max_ += (target - shown_max_) * (1.f - std::exp(-4.f * animation::dt()));
         hi = shown_max_;
     }
-    ImVec2 pa(p.x + 14_dp, p.y + 38_dp), pb(b.x - 14_dp, b.y - 12_dp);
+    ImVec2 pa(p.x + 14_dp, p.y + 38_dp), pb(b.x - 14_dp, b.y - 12_dp - foot);
     for (int i = 1; i <= 2; i++) {
         float gy = std::floor(pa.y + (pb.y - pa.y) * i / 3.f) + 0.5f;
         for (float x = pa.x; x < pb.x; x += 6_dp) dl->AddLine(ImVec2(x, gy), ImVec2(std::min(x + 2_dp, pb.x), gy), style::col(t.border));
     }
-    if (count_ < 2) return sz;
+    auto y_of = [&](float v) { return pb.y - (pb.y - pa.y) * std::clamp((v - lo) / std::max(1e-6f, hi - lo), 0.f, 1.f); };
+    const int n = capacity_;
+    auto x_of = [&](const Series& s, int i) { return pa.x + (pb.x - pa.x) * (float)(i + (n - s.count)) / (float)(n - 1); };
 
-    std::vector<ImVec2> pts((size_t)count_);
-    for (int i = 0; i < count_; i++) {
-        float v = samples_[(size_t)((head_ - count_ + i + n) % n)];
-        float k = std::clamp((v - lo) / std::max(1e-6f, hi - lo), 0.f, 1.f);
-        pts[(size_t)i] = ImVec2(pa.x + (pb.x - pa.x) * (float)(i + (n - count_)) / (float)(n - 1), pb.y - (pb.y - pa.y) * k);
+    // the footer: the legend (several series) on the left, min / avg / max of the first on the right
+    if (foot > 0.f) {
+        float fy = b.y - 10_dp - foot * 0.5f;
+        const draw::TextOpts tiny{.color = t.faint, .size = style::TextSize::Tiny, .dl = dl};
+        float lx = pa.x;
+        if (legend)
+            for (size_t i = 0; i < series_.size(); i++) {
+                const char* name = series_[i].name.empty() ? "-" : series_[i].name.c_str();
+                ImVec2 ts = draw::text_size(name, tiny);
+                dl->AddCircleFilled(ImVec2(lx + 3_dp, fy), 3_dp, style::col(color_of(i)));
+                draw::text(ImVec2(lx + 9_dp, std::round(fy - ts.y * 0.5f)), name, tiny);
+                lx += 9_dp + ts.x + 10_dp;
+            }
+        if (with_stats && main.count) {
+            float mn = main.at(0), mx = mn, sum = 0.f;
+            for (int i = 0; i < main.count; i++) { float v = main.at(i); mn = std::min(mn, v); mx = std::max(mx, v); sum += v; }
+            char lo_s[24], avg_s[24], hi_s[24], line[96];
+            snprintf(lo_s, sizeof lo_s, fmt, mn);
+            snprintf(avg_s, sizeof avg_s, fmt, sum / (float)main.count);
+            snprintf(hi_s, sizeof hi_s, fmt, mx);
+            snprintf(line, sizeof line, "%s / %s / %s", lo_s, avg_s, hi_s);
+            ImVec2 ts = draw::text_size(line, tiny);
+            if (pb.x - ts.x > lx) draw::text(ImVec2(pb.x - ts.x, std::round(fy - ts.y * 0.5f)), line, tiny);
+        }
     }
-    // gradient fill under the line
+
+    // the threshold: a dashed line in the warning colour
+    if (has_threshold && threshold >= lo && threshold <= hi) {
+        float ty = std::floor(y_of(threshold)) + 0.5f;
+        for (float x = pa.x; x < pb.x; x += 7_dp) dl->AddLine(ImVec2(x, ty), ImVec2(std::min(x + 4_dp, pb.x), ty), style::col(t.warning, 0.8f), 1.f);
+    }
+
     ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
-    ImU32 bot = style::col(t.accent, 0.f);
-    dl->PrimReserve((count_ - 1) * 6, (count_ - 1) * 4);
-    for (int i = 0; i < count_ - 1; i++) {
-        ImDrawIdx idx = (ImDrawIdx)dl->_VtxCurrentIdx;
-        float t0 = (pb.y - pts[(size_t)i].y) / (pb.y - pa.y), t1 = (pb.y - pts[(size_t)i + 1].y) / (pb.y - pa.y);
-        ImU32 c0 = style::col(t.accent, 0.28f * t0 + 0.02f), c1 = style::col(t.accent, 0.28f * t1 + 0.02f);
-        dl->PrimWriteVtx(pts[(size_t)i], uv, c0);
-        dl->PrimWriteVtx(pts[(size_t)i + 1], uv, c1);
-        dl->PrimWriteVtx(ImVec2(pts[(size_t)i + 1].x, pb.y), uv, bot);
-        dl->PrimWriteVtx(ImVec2(pts[(size_t)i].x, pb.y), uv, bot);
-        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 1)); dl->PrimWriteIdx((ImDrawIdx)(idx + 2));
-        dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 2)); dl->PrimWriteIdx((ImDrawIdx)(idx + 3));
+    // later series first, so the first one is on top
+    for (size_t si = series_.size(); si-- > 0;) {
+        const Series& s = series_[si];
+        if (s.count < 2) continue;
+        ImVec4 sc = color_of(si);
+        if (si == 0 && as_bars) {   // bars: one per sample with rounded tops; past the threshold in the warning colour
+            float step = (pb.x - pa.x) / (float)(n - 1);
+            float bw = std::max(1.f, step - std::max(1.f, step * 0.3f));
+            for (int i = 0; i < s.count; i++) {
+                float v = s.at(i), x = x_of(s, i);
+                bool over = has_threshold && (threshold_below ? v < threshold : v > threshold);
+                dl->AddRectFilled(ImVec2(x - bw * 0.5f, y_of(v)), ImVec2(x + bw * 0.5f, pb.y), style::col(over ? t.warning : sc, i == s.count - 1 ? 1.f : 0.75f),
+                                  std::min(bw * 0.5f, 2_dp), ImDrawFlags_RoundCornersTop);
+            }
+            continue;
+        }
+        std::vector<ImVec2> pts((size_t)s.count);
+        for (int i = 0; i < s.count; i++) pts[(size_t)i] = ImVec2(x_of(s, i), y_of(s.at(i)));
+        if (si == 0) {   // the first series gets a gradient fill under its line
+            ImU32 bot = style::col(sc, 0.f);
+            dl->PrimReserve((s.count - 1) * 6, (s.count - 1) * 4);
+            for (int i = 0; i < s.count - 1; i++) {
+                ImDrawIdx idx = (ImDrawIdx)dl->_VtxCurrentIdx;
+                float t0 = (pb.y - pts[(size_t)i].y) / (pb.y - pa.y), t1 = (pb.y - pts[(size_t)i + 1].y) / (pb.y - pa.y);
+                dl->PrimWriteVtx(pts[(size_t)i], uv, style::col(sc, 0.28f * t0 + 0.02f));
+                dl->PrimWriteVtx(pts[(size_t)i + 1], uv, style::col(sc, 0.28f * t1 + 0.02f));
+                dl->PrimWriteVtx(ImVec2(pts[(size_t)i + 1].x, pb.y), uv, bot);
+                dl->PrimWriteVtx(ImVec2(pts[(size_t)i].x, pb.y), uv, bot);
+                dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 1)); dl->PrimWriteIdx((ImDrawIdx)(idx + 2));
+                dl->PrimWriteIdx(idx); dl->PrimWriteIdx((ImDrawIdx)(idx + 2)); dl->PrimWriteIdx((ImDrawIdx)(idx + 3));
+            }
+        }
+        draw::polyline(pts.data(), s.count, sc, si == 0 ? 1.75_dp : 1.25_dp, dl);
+        if (si == 0) {
+            dl->AddCircleFilled(pts.back(), 3_dp, style::col(past ? t.warning : sc));
+            dl->AddCircleFilled(pts.back(), 6_dp, style::col(past ? t.warning : sc, 0.2f));
+        }
     }
-    draw::polyline(pts.data(), count_, t.accent, 1.75_dp, dl);
-    dl->AddCircleFilled(pts.back(), 3_dp, style::col(t.accent));
-    dl->AddCircleFilled(pts.back(), 6_dp, style::col(t.accent, 0.2f));
     return sz;
 }
 
@@ -28214,6 +28369,7 @@ ImVec2 SpectatorList::draw(Ctx& c) {
 // ---- overlays/watermark.cpp --------------------------------------------------------------------
 // overlay::Watermark: logo, title, then segments (user, fps, ping, clock).
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -28221,6 +28377,15 @@ ImVec2 SpectatorList::draw(Ctx& c) {
 namespace ts {
 namespace overlay {
 using namespace style::literals;
+
+// the default segments, as the right-click menu names them (and the order list stores them)
+static const char* const kSegments[] = {"User", "Frame rate", "Ping", "Clock"};
+
+void Watermark::settings(shell::Group& g) {
+    std::vector<std::string> names(std::begin(kSegments), std::end(kSegments));
+    shown_ = g.chips(id() + "_segments", "Show", names, 0b1111);   // (ids carry the overlay's: see Graph::settings)
+    order_ = g.add<component::List>(id() + "_order", "Order", names, std::string(), true).tooltip("Drag to reorder.");
+}
 
 ImVec2 Watermark::draw(Ctx& c) {
     const style::Colors& t = style::colors();
@@ -28235,19 +28400,28 @@ ImVec2 Watermark::draw(Ctx& c) {
         snprintf(fps, sizeof fps, "%.0f fps", ImGui::GetIO().Framerate);
         std::time_t now = std::time(nullptr);
         std::strftime(clock, sizeof clock, "%H:%M", std::localtime(&now));
-        segs.push_back({TS_ICON_USER, shell::user_name(), t.muted});
-        segs.push_back({TS_ICON_ACTIVITY, fps, t.muted});
-        if (ping) {
-            float ms = ping();
-            if (ms >= 0.f) {
-                char pg[32];
-                snprintf(pg, sizeof pg, "%.0f ms", ms);
-                // green / amber / red, softened so it reads as information rather than an alert
-                ImVec4 pc = ms < 60.f ? t.success : ms < 120.f ? t.warning : t.danger;
-                segs.push_back({TS_ICON_WIFI, pg, style::mix(t.muted, pc, 0.85f)});
+        uint64_t shown = shown_.valid() ? shown_.value() : 0b1111;
+        std::vector<std::string> order = order_.valid() ? order_.value() : std::vector<std::string>();
+        for (const char* n : kSegments)   // names a config doesn't have yet go at the end
+            if (std::find(order.begin(), order.end(), n) == order.end()) order.push_back(n);
+        for (const std::string& name : order) {
+            int k = -1;
+            for (int i = 0; i < 4; i++) if (name == kSegments[i]) k = i;
+            if (k < 0 || !(shown & (1ull << k))) continue;
+            if (k == 0) segs.push_back({TS_ICON_USER, shell::user_name(), t.muted});
+            if (k == 1) segs.push_back({TS_ICON_ACTIVITY, fps, t.muted});
+            if (k == 2 && ping) {
+                float ms = ping();
+                if (ms >= 0.f) {
+                    char pg[32];
+                    snprintf(pg, sizeof pg, "%.0f ms", ms);
+                    // green / amber / red, softened so it reads as information rather than an alert
+                    ImVec4 pc = ms < 60.f ? t.success : ms < 120.f ? t.warning : t.danger;
+                    segs.push_back({TS_ICON_WIFI, pg, style::mix(t.muted, pc, 0.85f)});
+                }
             }
+            if (k == 3) segs.push_back({TS_ICON_CLOCK, clock, t.muted});
         }
-        segs.push_back({TS_ICON_CLOCK, clock, t.muted});
     }
     const draw::TextOpts body{.size = style::TextSize::Control, .dl = dl};
     const draw::TextOpts bold{.size = style::TextSize::Control, .weight = style::Weight::Bold, .dl = dl};
@@ -29061,9 +29235,9 @@ static Subtab& overlays_subtab() {
     for (size_t i = 0; i < t->subs_.size(); i++) if (t->subs_[i].get() == active) t->active_ = (int)i;   // keep the open subtab open
     sub.group("Widgets", 0);
     Group& g = sub.group("Layout", 1);
-    g.text("Open the menu and drag any widget to move it. Hold Shift while dragging to snap it to the grid.");
+    g.text("Open the menu and drag any widget to move it: it lines up with the others (hold Alt to place it freely, Shift to snap to the grid). Right-click one for its options.");
     g.button("Reset positions", [] {
-        for (auto& o : ctx().overlays) slot(*o).pos.set(ImVec2(-1, -1));
+        for (auto& o : ctx().overlays) { slot(*o).pos.set(ImVec2(-1, -1)); slot(*o).locked.set(false); }
     }, TS_ICON_ROTATE_CCW);
     // they only apply while something listed can be dragged
     auto draggable = [] {
@@ -29102,26 +29276,33 @@ static void register_overlay(Overlay* o, std::string_view id, std::string_view n
     pos->local = true;
     s.enabled = Var<bool>(en);
     s.pos = Var<ImVec2>(pos);
+    // per machine, from its right-click menu: its own size and opacity, and whether it's pinned
+    auto own = [&](const char* name, Kind kind) { Setting* st = make_setting("overlays." + s.id + "." + name, kind); st->local = true; return st; };
+    Setting* sc = own("scale", Kind::Int);
+    sc->cur.i = sc->def.i = 100;
+    Setting* op = own("opacity", Kind::Int);
+    op->cur.i = op->def.i = 100;
+    Setting* lk = own("locked", Kind::Bool);
+    lk->cur.b = lk->def.b = false;
+    s.scale = Var<int>(sc);
+    s.opacity = Var<int>(op);
+    s.locked = Var<bool>(lk);
     s.alpha = enabled ? 1.f : 0.f;
     if (!listed) return;
-    // a toggle for it in Settings > Overlays, then its own rows, shown while it's on
+    // a toggle for it in Settings > Overlays; its own rows go to a group of their own that the page
+    // doesn't show: the overlay's right-click menu draws them
     Group* g = overlays_group();
     Row* it = add_row_for(g, id, name, std::make_unique<component::Toggle>(), en);
     s.row = it;
     pos->owner = it;
     pos->role = "position";
-    size_t first = g->items_.size();
-    o->settings(*g);
-    Var<bool> on = s.enabled;
-    for (size_t i = first; i < g->items_.size(); i++) {
-        Row* r = g->items_[i].get();
-        std::function<bool()> prev = std::move(r->visible);
-        r->visible = [on, prev] { return raw(on) && (!prev || prev()); };
-    }
+    Group& og = overlays_subtab().group("##overlay." + s.id, 0);
+    og.hidden_ = true;
+    o->settings(og);
+    for (auto& r : og.items_) r->searchable = false;   // (search can't open a right-click menu)
+    s.options = og.items_.empty() ? nullptr : &og;
     Context& c = ctx();
-    int sub = 0;
-    c.overlay_rows[it] = {s.opts.order, s.seq * 64 + sub++};
-    for (size_t i = first; i < g->items_.size(); i++) c.overlay_rows[g->items_[i].get()] = {s.opts.order, s.seq * 64 + sub++};
+    c.overlay_rows[it] = {s.opts.order, s.seq * 64};
     sort_overlay_rows(g);
     if (!c.first_frame) apply_language();   // registered after the language was applied
 }
@@ -29274,6 +29455,72 @@ static void draw_drag_hint(ImDrawList* dl, ImVec2 disp, float t, float snap_t) {
     pop_fade();
 }
 
+// While dragging: an edge or the centre within a few pixels of another overlay's lines up with it
+// (side by side with a small gap, or flush), per axis.
+static ImVec2 snap_to_others(Overlay& self, ImVec2 want, ImVec2 sz) {
+    Context& c = ctx();
+    const float reach = 8_dp, gap = 8_dp;
+    float best_x = reach, best_y = reach;
+    ImVec2 p = want;
+    for (auto& e : c.overlays) {
+        OverlaySlot& o = slot(*e);
+        if (e.get() == &self || o.alpha < 0.5f || o.size.x <= 0.f) continue;
+        Box b(o.shown, o.shown + o.size);
+        float xs[] = {b.min.x, b.max.x - sz.x, b.max.x + gap, b.min.x - gap - sz.x, b.center().x - sz.x * 0.5f};
+        float ys[] = {b.min.y, b.max.y - sz.y, b.max.y + gap, b.min.y - gap - sz.y, b.center().y - sz.y * 0.5f};
+        // only snap along an axis when the two are near each other on the other one
+        bool near_y = want.y < b.max.y + reach * 4.f && want.y + sz.y > b.min.y - reach * 4.f;
+        bool near_x = want.x < b.max.x + reach * 4.f && want.x + sz.x > b.min.x - reach * 4.f;
+        if (near_y) for (float x : xs) if (std::fabs(x - want.x) < best_x) { best_x = std::fabs(x - want.x); p.x = x; }
+        if (near_x) for (float y : ys) if (std::fabs(y - want.y) < best_y) { best_y = std::fabs(y - want.y); p.y = y; }
+    }
+    return p;
+}
+
+// The right-click menu of an overlay (menu open): its own options, then size, opacity, lock, reset
+// and hide.
+static void overlay_menu() {
+    Context& c = ctx();
+    if (!ui::begin_context_menu("##tessera_overlay_menu", 260.f)) return;
+    Overlay* o = c.overlay_menu;
+    bool alive = false;
+    for (auto& e : c.overlays) if (e.get() == o) alive = true;
+    if (!alive) { ui::end_context_menu(); return; }
+    OverlaySlot& s = slot(*o);
+    ui::menu_header(o->label(), nullptr);
+    const float w = 244_dp;
+    if (s.options) {
+        for (const shell::RowView& r : s.options->rows()) {
+            if (!r.visible()) continue;
+            ImVec2 at = ImGui::GetCursorScreenPos() + ImVec2(8_dp, 0.f);
+            float h = r.height(w - 16_dp);
+            ImGui::SetCursorScreenPos(at);
+            r.draw(w - 16_dp);
+            ImGui::SetCursorScreenPos(ImVec2(at.x - 8_dp, at.y + h + 6_dp));
+        }
+        ImGui::Dummy(ImVec2(w, 1.f));
+        ui::menu_separator();
+    }
+    ImGui::SetCursorScreenPos(ImGui::GetCursorScreenPos() + ImVec2(8_dp, 2_dp));
+    ImGui::BeginGroup();
+    int size = raw(s.scale), op = raw(s.opacity);
+    ui::set_next_width(w - 16_dp);
+    if (ui::slider(ui_text("ui.overlay_size"), &size, 50, 200, "%d%%")) s.scale.set(size);
+    ui::set_next_width(w - 16_dp);
+    if (ui::slider(ui_text("ui.overlay_opacity"), &op, 10, 100, "%d%%")) s.opacity.set(op);
+    ImGui::EndGroup();
+    ui::menu_separator();
+    bool locked = raw(s.locked);
+    if (s.opts.draggable && ui::menu_item(ui_text("ui.overlay_lock"), {.icon = TS_ICON_LOCK, .checked = locked, .keep_open = true})) s.locked.set(!locked);
+    if (ui::menu_item(ui_text("ui.overlay_reset"), {.icon = TS_ICON_ROTATE_CCW})) {
+        s.pos.set(ImVec2(-1, -1));
+        s.scale.set(100);
+        s.opacity.set(100);
+    }
+    if (ui::menu_item(ui_text("ui.overlay_hide"), {.icon = TS_ICON_EYE_OFF})) s.enabled.set(false);
+    ui::end_context_menu();
+}
+
 void overlays_frame() {
     Context& c = ctx();
     ImGuiIO& io = ImGui::GetIO();
@@ -29301,7 +29548,8 @@ void overlays_frame() {
         if (c.dragging == &o) {
             ImVec2 want = io.MousePos - c.drag_offset;
             if (io.KeyShift) p = ImVec2(snap_axis(want.x, sz.x, disp.x, c.snap_guides.x), snap_axis(want.y, sz.y, disp.y, c.snap_guides.y));
-            else p = want;   // free move; Shift snaps
+            else if (io.KeyAlt) p = want;   // free move
+            else p = snap_to_others(o, want, sz);   // lines up with the other overlays' edges
             raw(s.pos) = ImVec2(room.x > 0.f ? std::round(saturate(p.x / room.x) * 10000.f) : 0.f, room.y > 0.f ? std::round(saturate(p.y / room.y) * 10000.f) : 0.f);
         }
         p.x = clampf(p.x, 0.f, std::max(0.f, disp.x - sz.x));
@@ -29332,7 +29580,14 @@ void overlays_frame() {
         ImVec2 p(std::round(s.shown.x), std::round(s.shown.y));
         // fade + a slight scale from the centre: the motion keeps card and content reading as one piece
         float e = ease_out(s.alpha);
-        bool drag_target = editing && s.opts.draggable;   // menu open: a draggable overlay is moved, not used
+        bool drag_target = editing && s.opts.draggable && !raw(s.locked);   // menu open: a draggable overlay is moved, not used
+        // its size (Settings' overlay size x its own) through the units everything is drawn in, so
+        // text is rasterised at the new size rather than stretched
+        float own_scale = clampf((float)raw(s.scale) / 100.f, 0.5f, 2.f) * (c.overlay_scale.setting() ? clampf((float)raw(c.overlay_scale) / 100.f, 0.5f, 2.f) : 1.f);
+        const float saved_dp = g_dp, saved_round = g_round, saved_fs = c.fs;
+        if (own_scale != 1.f) { g_dp *= own_scale; g_round *= own_scale; c.fs = std::round(c.fs * own_scale * 2.f) * 0.5f; }
+        c.overlay_own_opacity = clampf((float)raw(s.opacity) / 100.f, 0.1f, 1.f);
+        if (c.body) ImGui::PushFont(c.body, c.fs);
         overlay::Ctx cx;
         cx.pos = p;
         cx.fade = e;
@@ -29378,12 +29633,18 @@ void overlays_frame() {
             float sc = reduced_motion() ? 1.f : 0.94f + 0.06f * e;   // (interactive ones don't scale: their items must stay under the mouse)
             if (sc < 0.999f) scale_verts(odl, vtx0, p + s.size * 0.5f, sc, false);
         }
+        ImGui::PopFont();
+        g_dp = saved_dp; g_round = saved_round; c.fs = saved_fs;
+        c.overlay_own_opacity = 1.f;
+        bool over = editing && s.opts.listed && !over_window && ImGui::IsMouseHoveringRect(p, p + s.size, false);
+        if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) { c.overlay_menu = &o; ui::open_context_menu("##tessera_overlay_menu"); }
+        if (over && raw(s.locked) && !popups_visible()) tip(true, &o, ui_text("ui.overlay_locked"));
         bool hov = drag_target && !over_window && ImGui::IsMouseHoveringRect(p, p + s.size, false);
         if (hov) hovered = &o;
         if (s.opts.draggable) {
             float hl = anim(ImHashStr(s.id.c_str()), (hov || c.dragging == &o) ? 1.f : 0.f, 16.f);
             if (hl > 0.01f) stroke_rect(odl, p - ImVec2(3_dp, 3_dp), p + s.size + ImVec2(3_dp, 3_dp), col(c.theme.accent, 0.8f * hl), 12_rd, 1.5_dp);
-            tip(hov && !c.dragging, &o, ui_text("ui.drag_to_move"));
+            tip(hov && !c.dragging && !popups_visible(), &o, ui_text("ui.drag_to_move"));
         }
     }
     if (hovered && !c.dragging && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -29392,6 +29653,7 @@ void overlays_frame() {
     }
     if (hovered || c.dragging) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     c.overlay_hovered = hovered != nullptr;
+    overlay_menu();
 }
 
 } // namespace ts
@@ -29944,6 +30206,8 @@ void build_settings_tab() {
     c.sidebar_collapsed = look.toggle("sidebar_collapsed", "Compact sidebar", false).local();
     c.menu_opacity = look.slider("menu_opacity", "Menu opacity", 40, 100, 100, "%d%%").local().tooltip("See the game through the menu.");
     c.overlay_opacity = look.slider("overlay_opacity", "Overlay opacity", 30, 100, 100, "%d%%").local();
+    c.overlay_scale = look.slider("overlay_scale", "Overlay size", 50, 200, 100, "%d%%").local()
+                          .tooltip("Every overlay at once. Right-click one (menu open) to size it on its own.");
     c.blur = look.toggle("blur", "Background blur", true).local()
                  .enabled_if([] { return (bool)blur_hook(); }, "Your app hasn't set up blur (shell::set_blur_hook)")
                  .tooltip("Blurs what's behind the menu and overlays while they're see-through.");
@@ -30077,6 +30341,7 @@ bool RowView::matches(std::string_view query) const {
 // ---------------------------------------------------------------------------------------------
 const std::string& Group::label() const { return detail::state(this)->label_; }
 int Group::column() const { return detail::state(this)->column_; }
+bool Group::hidden() const { return detail::state(this)->hidden_; }
 bool Group::actions() const {
     const detail::GroupState* g = detail::state(this);
     if (!g->actions_) return false;
@@ -31234,7 +31499,7 @@ void draw_content(float w) {
                 card.crumb = sub.label();
                 card.icon = tab->icon().c_str();
                 for (shell::Group* g : sub.groups())
-                    for (const shell::RowView& it : g->rows()) {
+                    for (const shell::RowView& it : g->hidden() ? std::vector<shell::RowView>() : g->rows()) {
                         if (!it.has_value()) continue;   // display-only rows
                         if (!it.visible()) continue;
                         if (it.matches(search)) card.items.push_back(it);
@@ -31268,6 +31533,7 @@ void draw_content(float w) {
         if (!subs.empty()) {
             tab->set_current(tab->current());
             for (shell::Group* g : subs[(size_t)tab->current()]->groups()) {
+                if (g->hidden()) continue;   // (an overlay's options: in its right-click menu)
                 CardSpec card;
                 card.group = g;
                 card.title = g->label();

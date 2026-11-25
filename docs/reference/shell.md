@@ -136,6 +136,9 @@ The name the group was created with (its title before translation).
 ```cpp
     const std::string& label() const;  // its title as shown (translated)
     int column() const;  // 0 left, 1 right, -1 whichever is shorter, 2 full width
+    // Drawn somewhere else, not as a card on its page (an overlay's options, in its right-click
+    // menu); search skips it too.
+    bool hidden() const;
     bool actions() const;  // it offers reset / copy / paste: made with actions and has settings
     Var<bool> header() const;  // its header switch (header_toggle), or an invalid Var
     Subtab& subtab() const;  // the page it's on

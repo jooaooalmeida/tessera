@@ -240,7 +240,7 @@ void request_blur(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float opac
 
 float overlay_opacity() {
     Context& c = ctx();
-    return c.overlay_opacity.setting() ? (float)c.overlay_opacity.value() / 100.f : 1.f;
+    return (c.overlay_opacity.setting() ? (float)c.overlay_opacity.value() / 100.f : 1.f) * c.overlay_own_opacity;
 }
 
 void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) {

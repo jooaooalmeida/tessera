@@ -456,7 +456,13 @@ int main() {
         CHECK(sub);
         if (sub) {
             auto& items = sub->groups_[0]->items_;
-            CHECK(items.size() == 4 && items[0]->id == "watermark" && items[1]->id == "keybinds" && items[2]->id == "keybinds_all" && items[3]->id == "mine");
+            CHECK(items.size() == 3 && items[0]->id == "watermark" && items[1]->id == "keybinds" && items[2]->id == "mine");
+            // an overlay's own options sit in a group the page doesn't show (its right-click menu)
+            bool found = false;
+            for (auto& g : sub->groups_)
+                for (auto& it : g->items_)
+                    if (it->id == "keybinds_all") found = g->hidden_ && !it->searchable;
+            CHECK(found);
         }
         CHECK(ts::ctx().overlays.size() == 3 && ts::ctx().overlays[1]->id() == "keybinds");
         std::filesystem::remove_all("/tmp/tessera-smoke-ov", ec);

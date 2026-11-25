@@ -361,8 +361,9 @@ An editable list of strings (Group::list): add, remove, drag to reorder, double-
 
 ```cpp
 class List : public Component<std::vector<std::string>> {
-    // hint: grey text in the add field while it's empty ("" : "Add an entry").
-    explicit List(std::string hint = {});
+    // hint: grey text in the add field while it's empty ("" : "Add an entry"). reorder_only: the
+    // entries can be dragged into a new order, nothing more (no add field, remove or editing).
+    explicit List(std::string hint = {}, bool reorder_only = false) : reorder_only_(reorder_only);
     float height(float width) const override;  // grows and shrinks with its rows
     Layout layout() const override;
     bool draw(Ctx& c, std::vector<std::string>& value) override;

@@ -129,6 +129,8 @@ void build_settings_tab() {
     c.sidebar_collapsed = look.toggle("sidebar_collapsed", "Compact sidebar", false).local();
     c.menu_opacity = look.slider("menu_opacity", "Menu opacity", 40, 100, 100, "%d%%").local().tooltip("See the game through the menu.");
     c.overlay_opacity = look.slider("overlay_opacity", "Overlay opacity", 30, 100, 100, "%d%%").local();
+    c.overlay_scale = look.slider("overlay_scale", "Overlay size", 50, 200, 100, "%d%%").local()
+                          .tooltip("Every overlay at once. Right-click one (menu open) to size it on its own.");
     c.blur = look.toggle("blur", "Background blur", true).local()
                  .enabled_if([] { return (bool)blur_hook(); }, "Your app hasn't set up blur (shell::set_blur_hook)")
                  .tooltip("Blurs what's behind the menu and overlays while they're see-through.");

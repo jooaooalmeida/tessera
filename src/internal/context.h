@@ -189,6 +189,9 @@ struct ShellState {
     Var<int> overlay_opacity;       // percent: overlay cards
     Var<bool> blur;                 // blur behind see-through panels (needs the app's hook)
     bool in_overlay = false;        // drawing an overlay: cards take the overlay opacity
+    float overlay_own_opacity = 1.f;   // the overlay being drawn's own (its right-click menu)
+    Var<int> overlay_scale;         // percent: every overlay's size (Settings > Interface)
+    overlay::Overlay* overlay_menu = nullptr;   // the overlay whose right-click menu is open
     Var<bool> reduced_motion;
     Var<bool> high_contrast;
     Var<int> density;               // style::Density (theme)

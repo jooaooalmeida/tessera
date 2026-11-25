@@ -4,6 +4,7 @@
 #endif
 #include "tessera/tessera.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -11,6 +12,15 @@
 namespace ts {
 namespace overlay {
 using namespace style::literals;
+
+// the default segments, as the right-click menu names them (and the order list stores them)
+static const char* const kSegments[] = {"User", "Frame rate", "Ping", "Clock"};
+
+void Watermark::settings(shell::Group& g) {
+    std::vector<std::string> names(std::begin(kSegments), std::end(kSegments));
+    shown_ = g.chips(id() + "_segments", "Show", names, 0b1111);   // (ids carry the overlay's: see Graph::settings)
+    order_ = g.add<component::List>(id() + "_order", "Order", names, std::string(), true).tooltip("Drag to reorder.");
+}
 
 ImVec2 Watermark::draw(Ctx& c) {
     const style::Colors& t = style::colors();
@@ -25,19 +35,28 @@ ImVec2 Watermark::draw(Ctx& c) {
         snprintf(fps, sizeof fps, "%.0f fps", ImGui::GetIO().Framerate);
         std::time_t now = std::time(nullptr);
         std::strftime(clock, sizeof clock, "%H:%M", std::localtime(&now));
-        segs.push_back({TS_ICON_USER, shell::user_name(), t.muted});
-        segs.push_back({TS_ICON_ACTIVITY, fps, t.muted});
-        if (ping) {
-            float ms = ping();
-            if (ms >= 0.f) {
-                char pg[32];
-                snprintf(pg, sizeof pg, "%.0f ms", ms);
-                // green / amber / red, softened so it reads as information rather than an alert
-                ImVec4 pc = ms < 60.f ? t.success : ms < 120.f ? t.warning : t.danger;
-                segs.push_back({TS_ICON_WIFI, pg, style::mix(t.muted, pc, 0.85f)});
+        uint64_t shown = shown_.valid() ? shown_.value() : 0b1111;
+        std::vector<std::string> order = order_.valid() ? order_.value() : std::vector<std::string>();
+        for (const char* n : kSegments)   // names a config doesn't have yet go at the end
+            if (std::find(order.begin(), order.end(), n) == order.end()) order.push_back(n);
+        for (const std::string& name : order) {
+            int k = -1;
+            for (int i = 0; i < 4; i++) if (name == kSegments[i]) k = i;
+            if (k < 0 || !(shown & (1ull << k))) continue;
+            if (k == 0) segs.push_back({TS_ICON_USER, shell::user_name(), t.muted});
+            if (k == 1) segs.push_back({TS_ICON_ACTIVITY, fps, t.muted});
+            if (k == 2 && ping) {
+                float ms = ping();
+                if (ms >= 0.f) {
+                    char pg[32];
+                    snprintf(pg, sizeof pg, "%.0f ms", ms);
+                    // green / amber / red, softened so it reads as information rather than an alert
+                    ImVec4 pc = ms < 60.f ? t.success : ms < 120.f ? t.warning : t.danger;
+                    segs.push_back({TS_ICON_WIFI, pg, style::mix(t.muted, pc, 0.85f)});
+                }
             }
+            if (k == 3) segs.push_back({TS_ICON_CLOCK, clock, t.muted});
         }
-        segs.push_back({TS_ICON_CLOCK, clock, t.muted});
     }
     const draw::TextOpts body{.size = style::TextSize::Control, .dl = dl};
     const draw::TextOpts bold{.size = style::TextSize::Control, .weight = style::Weight::Bold, .dl = dl};

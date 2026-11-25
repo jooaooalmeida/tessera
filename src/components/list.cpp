@@ -24,7 +24,8 @@ static const float kListRow = 30.f;
 
 float List::height(float width) const {
     (void)width;
-    return 20_dp + 4_dp + std::max(1.f, state_.shown) * style::dp(kListRow) + 6_dp + 6_dp + 32_dp;
+    float add_row = reorder_only_ ? 0.f : 6_dp + 32_dp;   // the add field
+    return 20_dp + 4_dp + std::max(1.f, state_.shown) * style::dp(kListRow) + 6_dp + add_row;
 }
 
 // match the animated rows to the entries (by text; repeated entries by occurrence)
@@ -122,7 +123,7 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
         draw::icon_in(row.take_left(14_dp, 8_dp), TS_ICON_GRIP_VERTICAL, {.color = style::mix(t.faint, lift_t > 0.5f ? t.accent_text : t.muted, std::max(h_t, lift_t)), .alpha = a, .px = 13_dp, .dl = dl});
         row.take_right(26_dp, 4_dp);
         draw::text_in(row, key.c_str(), {.color = t.text, .alpha = a, .size = style::TextSize::Control, .dl = dl});
-        if (h_t > 0.01f && lift_t < 0.5f) {
+        if (h_t > 0.01f && lift_t < 0.5f && !reorder_only_) {
             ImVec2 xa(x0 + rw - 26_dp, ra.y + (hh - 22_dp) * 0.5f);
             if (x_t > 0.f) dl->AddRectFilled(xa, xa + ImVec2(22_dp, 22_dp), style::col(style::with_alpha(t.danger, 0.14f), x_t * a), 6_rd);
             draw::icon_at(xa + ImVec2(11_dp, 11_dp), TS_ICON_X, {.color = style::mix(t.faint, t.danger, x_t), .alpha = h_t * a, .px = 13_dp, .dl = dl});
@@ -147,10 +148,10 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
         if (r.alive && !editing) {
             // the row (minus its remove button) is the drag handle
             ImGui::SetCursorScreenPos(ImVec2(x0, ry));
-            ImGui::InvisibleButton("##row", ImVec2(rw - 30_dp, rh));
+            ImGui::InvisibleButton("##row", ImVec2(reorder_only_ ? rw : rw - 30_dp, rh));
             rhov = ImGui::IsItemHovered();
             bool ract = ImGui::IsItemActive();
-            if (rhov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {   // edit it in place
+            if (rhov && !reorder_only_ && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {   // edit it in place
                 st.edit_row = i;
                 st.edit_buf = v[(size_t)i];
                 st.edit_focus = true;
@@ -183,10 +184,12 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
                 drawn_drag = (int)ri;
                 r.y = drag_y / rstep;   // when it's dropped it eases from here into its slot
             }
-            ImVec2 xa(x0 + rw - 26_dp, ry + (rh - 22_dp) * 0.5f);
-            ImGui::SetCursorScreenPos(xa);
-            if (ImGui::InvisibleButton("##x", ImVec2(22_dp, 22_dp))) remove = i;
-            xhov = ImGui::IsItemHovered();
+            if (!reorder_only_) {
+                ImVec2 xa(x0 + rw - 26_dp, ry + (rh - 22_dp) * 0.5f);
+                ImGui::SetCursorScreenPos(xa);
+                if (ImGui::InvisibleButton("##x", ImVec2(22_dp, 22_dp))) remove = i;
+                xhov = ImGui::IsItemHovered();
+            }
             if (ract || rhov) ImGui::SetMouseCursor(st.drag_row == i ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
         }
         float hv = animation::anim(ImGui::GetID("h"), (rhov || xhov) && st.drag_row < 0 ? 1.f : 0.f, 20.f);
@@ -222,6 +225,7 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
     // the lifted row, above the rest (and not clipped by the box, so it can float over its edge)
     if (drawn_drag >= 0) draw_row(rows[drawn_drag].key, y0 + drag_y, 1.f, std::max(rows[drawn_drag].lift, 0.01f), 0.f, 0.f);
     if (remove >= 0) { v.erase(v.begin() + remove); changed = true; }
+    if (reorder_only_) return changed;
 
     // add row
     ImVec2 fa(p.x, lb.y + 6_dp);

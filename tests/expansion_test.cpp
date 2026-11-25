@@ -534,6 +534,42 @@ void expansion_test(const ts::shell::Options& base) {
         frame(2);
     }
 
+    // ---- overlays: options in the right-click menu, own size / opacity / lock, graph series -------------
+    {
+        auto& gr = ts::overlay::graph("exp_graph", "Exp graph", "ms");
+        gr.series(1, "Other");
+        for (int i = 0; i < 10; i++) { gr.push((float)i); gr.push(1, (float)i * 2.f); }
+        gr.has_threshold = true;
+        gr.threshold = 5.f;
+        gr.bars = true;
+        frame(3);
+        auto style = ts::settings::get<int>("settings.overlays.exp_graph_style");
+        CHECK(style.valid() && style.value() == 1 && style.default_value() == 1);   // the app's bars became the default
+        auto scale = ts::settings::get<int>("overlays.exp_graph.scale");
+        auto locked = ts::settings::get<bool>("overlays.exp_graph.locked");
+        CHECK(scale.valid() && scale.value() == 100 && locked.valid() && !locked.value());
+        // its options group isn't a card on the Overlays page, and search doesn't list it
+        bool hidden = false;
+        if (ts::shell::Tab* st = ts::shell::settings_tab())
+            for (ts::shell::Subtab* sub : st->subtabs())
+                for (ts::shell::Group* g : sub->groups())
+                    if (g->hidden() && g->label().find("exp_graph") != std::string::npos && g->rows().size() == 2)
+                        for (auto& r : g->rows()) hidden = !r.matches("Style");   // and search skips its rows
+        CHECK(hidden);
+        scale.set(150);
+        frame(2);
+        CHECK(static_cast<ts::overlay::Overlay&>(gr).size().x > ts::style::dp(232.f) * 1.4f);   // drawn bigger
+        scale.set(100);
+        // a value the user chose stays when the default moves
+        ts::Var<int> v = style;
+        v.set(0);
+        v.set_default(1);
+        CHECK(v.value() == 0);
+        v.set_default(0);
+        CHECK(v.value() == 0 && v.default_value() == 0);
+        frame(2);
+    }
+
     ts::shell::shutdown();
     ts::shell::init(base);
 }

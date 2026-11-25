@@ -76,6 +76,7 @@ bool RowView::matches(std::string_view query) const {
 // ---------------------------------------------------------------------------------------------
 const std::string& Group::label() const { return detail::state(this)->label_; }
 int Group::column() const { return detail::state(this)->column_; }
+bool Group::hidden() const { return detail::state(this)->hidden_; }
 bool Group::actions() const {
     const detail::GroupState* g = detail::state(this);
     if (!g->actions_) return false;

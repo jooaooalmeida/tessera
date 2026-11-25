@@ -472,8 +472,9 @@ private:
 // to edit it. Pasting several lines into the add field adds each line. Entries are unique.
 class List : public Component<std::vector<std::string>> {
 public:
-    // hint: grey text in the add field while it's empty ("" : "Add an entry").
-    explicit List(std::string hint = {}) { opts_.hint = std::move(hint); }
+    // hint: grey text in the add field while it's empty ("" : "Add an entry"). reorder_only: the
+    // entries can be dragged into a new order, nothing more (no add field, remove or editing).
+    explicit List(std::string hint = {}, bool reorder_only = false) : reorder_only_(reorder_only) { opts_.hint = std::move(hint); }
     float height(float width) const override;   // grows and shrinks with its rows
     Layout layout() const override { return Layout::Full; }
     bool draw(Ctx& c, std::vector<std::string>& value) override;
@@ -483,6 +484,7 @@ private:
     friend struct detail::RowAccess;
     ui::InputOpts opts_;             // add field hint, limits, validation
     detail::ListState state_;        // row animations, drag and the add field
+    bool reorder_only_ = false;      // drag to reorder only
 };
 
 // A path with a browse button that opens the system's file dialog (Group::file).

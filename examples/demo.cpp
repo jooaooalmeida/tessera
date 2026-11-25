@@ -887,6 +887,13 @@ void demo_build() {
     // ---- Overlays --------------------------------------------------------------------------------
     g_speed = &overlay::graph("speed", "Speed", "u/s", 0.f, 0.f, 160);
     g_speed->fmt = "%.0f";
+    // two series (a legend appears), a threshold the value turns amber past, and min / avg / max;
+    // right-click it (menu open) to switch to bars
+    g_speed->series(0, "Speed");
+    g_speed->series(1, "Average");
+    g_speed->has_threshold = true;
+    g_speed->threshold = 320.f;
+    g_speed->stats = true;
     overlay::watermark_ping([] { return 24.f + 6.f * std::sin(g_time * 0.7f); });
     overlay::spectators([] {
         // people come and go every few seconds
@@ -908,7 +915,8 @@ void demo_frame() {
     if (g_bhop && g_bhop->active()) v += 60.f;
     static float acc = 0.f;
     acc += ImGui::GetIO().DeltaTime;
-    while (acc > 1.f / 60.f) { acc -= 1.f / 60.f; g_speed->push(v); }
+    static float avg = 250.f;
+    while (acc > 1.f / 60.f) { acc -= 1.f / 60.f; g_speed->push(v); avg += (v - avg) * 0.02f; g_speed->push(1, avg); }
 
     // the "Progress" toast's upload: a few seconds, then the toast says it's done and counts down
     if (g_toast_progress >= 0.f && g_progress_toast.alive()) {

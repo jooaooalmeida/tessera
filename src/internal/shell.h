@@ -10,6 +10,7 @@ struct GroupState final : shell::Group {
     std::string name_, label_, slug_;
     int column_;
     bool actions_ = true;                      // Subtab::group's actions: the reset / copy / paste menu
+    bool hidden_ = false;                      // drawn elsewhere (an overlay's right-click menu)
     float height_ = 0.f;
     Setting* header_ = nullptr;
     std::vector<std::unique_ptr<Row>> items_;

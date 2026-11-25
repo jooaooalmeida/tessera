@@ -334,7 +334,7 @@ void draw_content(float w) {
                 card.crumb = sub.label();
                 card.icon = tab->icon().c_str();
                 for (shell::Group* g : sub.groups())
-                    for (const shell::RowView& it : g->rows()) {
+                    for (const shell::RowView& it : g->hidden() ? std::vector<shell::RowView>() : g->rows()) {
                         if (!it.has_value()) continue;   // display-only rows
                         if (!it.visible()) continue;
                         if (it.matches(search)) card.items.push_back(it);
@@ -368,6 +368,7 @@ void draw_content(float w) {
         if (!subs.empty()) {
             tab->set_current(tab->current());
             for (shell::Group* g : subs[(size_t)tab->current()]->groups()) {
+                if (g->hidden()) continue;   // (an overlay's options: in its right-click menu)
                 CardSpec card;
                 card.group = g;
                 card.title = g->label();
