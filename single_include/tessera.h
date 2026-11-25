@@ -4525,6 +4525,7 @@ bool can_redo();
 // ts::config: saving, loading and sharing settings.
 
 
+
 namespace ts {
 
 // ---------------------------------------------------------------------------------------------
@@ -4535,8 +4536,15 @@ namespace ts {
 // Settings that are added or removed are fine both ways.
 // ---------------------------------------------------------------------------------------------
 namespace config {
-// A saved file: its name (no extension), when it was written (seconds since the epoch) and its size.
-struct Info { std::string name; int64_t modified = 0; size_t bytes = 0; };
+// A saved file: its name (no extension), when it was written (seconds since the epoch) and its size,
+// the id of whoever made it (see set_author) and whether it's a favourite on this machine.
+struct Info {
+    std::string name;
+    int64_t modified = 0;
+    size_t bytes = 0;
+    std::string author;      // "" when it has none
+    bool favourite = false;
+};
 
 // Every setting as a blob (local = the per-machine values instead), and back: values missing from
 // the blob go back to their defaults. false: nothing changed; error says why.
@@ -4562,6 +4570,38 @@ std::vector<Info> list();             // saved configs, newest first
 void reset();                         // every shared value back to its default
 const std::string& current();         // name of the loaded config ("" if none)
 bool dirty();                         // changed since last save/load
+
+// Who made a config. A config stores only its author's id - your backend's user id - so nothing
+// personal is written into files people share; the name and picture come from your resolver
+// whenever the list is drawn, and stay current.
+struct Author {
+    std::string name;        // shown under the config's name
+    std::string detail;      // a short tag after it ("Verified", "Staff"); optional
+    image::Image avatar;     // e.g. image::from_url(...); optional (initials otherwise)
+};
+// The id stamped into configs made from now on: the signed-in user's ("" : none). Saving over a
+// config keeps the id it has; a new one (Create, or saving under a new name) gets this one.
+void set_author(std::string id);
+const std::string& author();
+// Looks an id up: fill `out` and return true, or return false while you don't know yet (a request
+// in flight); it's asked again a few seconds later. Main thread only. Without one, rows show no author.
+void set_author_resolver(std::function<bool(const std::string& id, Author& out)> resolver);
+const Author* find_author(std::string_view id);   // what the resolver said (nullptr: not known yet)
+void refresh_authors();               // forget the answers, so the resolver is asked again
+
+// Favourites sit at the top of the Configs list (per machine).
+bool favourite(std::string_view name);
+void set_favourite(std::string_view name, bool on);
+
+// Backups: saving over a config first keeps the old file (at most one every five minutes, the ten
+// newest). A deleted config takes its backups with it.
+std::vector<Info> backups(std::string_view name);         // newest first; modified: when it was kept
+bool restore_backup(std::string_view name, int64_t when); // loads it as unsaved changes: Save keeps it
+
+// Changes to the loaded config save themselves a moment after they're made (users turn it on in
+// the Configs tab; off by default).
+void set_autosave(bool on);
+bool autosave();
 } // namespace config
 
 } // namespace ts
@@ -5892,6 +5932,13 @@ struct ConfigState {
     int files_epoch = 0;                    // bumped when the config / theme / language folders may have changed
     bool app_focused = true;
     std::string config_name_seen;           // config_name as last copied into last_config
+    Var<std::string> config_author;         // "config.author": the id stored in the config
+    Var<std::vector<std::string>> config_favourites;   // per machine
+    Var<bool> config_autosave;              // per machine (Configs > Options)
+    std::string author_id;                  // config::set_author
+    std::function<bool(const std::string&, config::Author&)> author_resolver;
+    struct AuthorEntry { config::Author author; bool known = false; double asked = -100.0; };
+    std::unordered_map<std::string, AuthorEntry> authors;   // the resolver's answers
 };
 
 // foundation/i18n.cpp: translations
@@ -6487,6 +6534,8 @@ template <class F> bool control(const char* label, F&& body) {
 // Text form (clipboard) is base85 (Z85 alphabet) of the same bytes.
 
 #include <algorithm>
+#include <cstdlib>
+#include <ctime>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -6818,6 +6867,8 @@ bool config::from_text(std::string_view text, std::vector<uint8_t>& out) {
 // ---------------------------------------------------------------------------------------------
 static fs::path dir() { return fs::path(ctx().opt.config_dir); }
 static fs::path theme_dir() { return dir() / "themes"; }
+static fs::path backup_dir(const std::string& n);                 // (below, with the backups)
+static void keep_backup(const std::string& n, const fs::path& file);
 
 static std::string clean_name(std::string_view n) {
     std::string r;
@@ -6855,6 +6906,32 @@ int64_t unix_seconds(std::filesystem::file_time_type t) {
     // the file clock's epoch is the platform's (1601 on Windows): measure from now on both clocks
     auto sys = std::chrono::system_clock::now() + std::chrono::duration_cast<std::chrono::system_clock::duration>(t - std::filesystem::file_time_type::clock::now());
     return std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
+}
+
+// The text value stored under `key` in a config blob, without applying anything ("" : none).
+static std::string peek_text(const std::vector<uint8_t>& b, uint32_t key) {
+    Reader r{b.data(), b.data() + b.size()};
+    r.varint();
+    r.u8();
+    while (r.ok && r.p < r.e) {
+        uint32_t k = r.u8(); k |= (uint32_t)r.u8() << 8; k |= (uint32_t)r.u8() << 16;
+        uint32_t type = k & 7;
+        switch (type) {
+        case 0: case 1: break;
+        case 2: case 5: r.varint(); break;
+        case 3: case 4: for (int i = 0; i < 4; i++) r.u8(); break;
+        case 6: r.varint(); r.varint(); break;
+        case 7: {
+            uint64_t n = r.varint();
+            if (!r.ok || n > (uint64_t)(r.e - r.p)) return {};
+            if ((k >> 3) == key) return std::string((const char*)r.p, (size_t)n);
+            r.p += n;
+            break;
+        }
+        default: return {};
+        }
+    }
+    return {};
 }
 
 static std::vector<config::Info> list_dir(const fs::path& d, const char* ext) {
@@ -6908,15 +6985,24 @@ bool config::import_clipboard() {
     return true;
 }
 
-bool config::save(std::string_view name) {
+static bool save_config(std::string_view name, bool quiet) {
+    Context& c = ctx();
     std::string n = clean_name(name);
     if (n.empty()) { notify(ui_text("ui.cant_save"), ui_text("ui.cant_save_body"), Toast::Warning); return false; }
-    if (!write_file(dir() / (n + kExt), encode(false))) { notify(ui_text("ui.save_failed"), dir().string(), Toast::Error); return false; }
-    ctx().config_name = n;
+    fs::path file = dir() / (n + kExt);
+    std::error_code ec;
+    bool existed = fs::exists(file, ec);
+    // a new config is the current author's; saving over one keeps who made it
+    if (c.config_author.setting() && (!existed || n != c.config_name || raw(c.config_author).empty())) raw(c.config_author) = c.author_id;
+    keep_backup(n, file);
+    if (!write_file(file, config::encode(false))) { notify(ui_text("ui.save_failed"), dir().string(), Toast::Error); return false; }
+    c.config_name = n;
     snapshot();
-    notify(ui_text("ui.config_saved"), n, Toast::Success, 2.5f);
+    if (!quiet) notify(ui_text("ui.config_saved"), n, Toast::Success, 2.5f);
     return true;
 }
+
+bool config::save(std::string_view name) { return save_config(name, false); }
 
 static bool load_config(std::string_view name, bool quiet) {
     std::string n = clean_name(name);
@@ -6936,6 +7022,7 @@ bool config::remove(std::string_view name) {
     std::error_code ec;
     std::string n = clean_name(name);
     bool ok = fs::remove(dir() / (n + kExt), ec);
+    if (ok) { fs::remove_all(backup_dir(n), ec); set_favourite(n, false); }
     if (ok && ctx().config_name == n) ctx().config_name.clear();
     ctx().files_epoch++;
     if (ok) notify(ui_text("ui.config_deleted"), n, Toast::Info, 2.5f);
@@ -6950,12 +7037,109 @@ bool config::rename(std::string_view from, std::string_view to) {
     // never replace another config (a case-only rename of the same file is fine)
     if (fs::exists(dst, ec) && !fs::equivalent(src, dst, ec)) return false;
     fs::rename(src, dst, ec);
+    if (!ec) {   // its backups and favourite go with it
+        std::error_code ec2;
+        if (fs::exists(backup_dir(a), ec2)) fs::rename(backup_dir(a), backup_dir(b), ec2);
+        if (favourite(a)) { set_favourite(a, false); set_favourite(b, true); }
+    }
     if (!ec && ctx().config_name == a) ctx().config_name = b;
     ctx().files_epoch++;
     return !ec;
 }
 
-std::vector<config::Info> config::list() { return list_dir(dir(), kExt); }
+std::vector<config::Info> config::list() {
+    std::vector<Info> r = list_dir(dir(), kExt);
+    Context& c = ctx();
+    Setting* au = c.config_author.setting();
+    for (Info& i : r) {
+        std::vector<uint8_t> b;
+        if (au && read_file(dir() / (i.name + kExt), b)) i.author = peek_text(b, au->key);
+        i.favourite = favourite(i.name);
+    }
+    return r;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Authors, favourites, backups, autosave
+void config::set_author(std::string id) { ctx().author_id = std::move(id); }
+const std::string& config::author() { return ctx().author_id; }
+void config::set_author_resolver(std::function<bool(const std::string&, Author&)> fn) {
+    Context& c = ctx();
+    c.author_resolver = std::move(fn);
+    c.authors.clear();
+}
+const config::Author* config::find_author(std::string_view id) {
+    Context& c = ctx();
+    if (id.empty() || !c.author_resolver) return nullptr;
+    Context::AuthorEntry& e = c.authors[std::string(id)];
+    if (!e.known && c.time - e.asked > 4.0) {   // unknown: ask now, then again every few seconds
+        e.asked = c.time;
+        e.known = c.author_resolver(std::string(id), e.author);
+    }
+    return e.known ? &e.author : nullptr;
+}
+void config::refresh_authors() { ctx().authors.clear(); }
+
+bool config::favourite(std::string_view name) {
+    Context& c = ctx();
+    if (!c.config_favourites.setting()) return false;
+    const std::vector<std::string>& f = c.config_favourites.value();
+    return std::find(f.begin(), f.end(), std::string(name)) != f.end();
+}
+void config::set_favourite(std::string_view name, bool on) {
+    Context& c = ctx();
+    if (!c.config_favourites.setting() || favourite(name) == on) return;
+    std::vector<std::string> f = c.config_favourites.value();
+    if (on) f.push_back(std::string(name));
+    else f.erase(std::remove(f.begin(), f.end(), std::string(name)), f.end());
+    c.config_favourites.set(f);
+    c.files_epoch++;
+}
+
+static fs::path backup_dir(const std::string& n) { return dir() / ".backups" / n; }
+
+// The file about to be replaced, kept (not more than one every five minutes; the ten newest stay).
+static void keep_backup(const std::string& n, const fs::path& file) {
+    std::error_code ec;
+    if (!fs::exists(file, ec)) return;
+    int64_t now = (int64_t)std::time(nullptr);
+    std::vector<config::Info> old = config::backups(n);
+    if (!old.empty() && now - old.front().modified < 300) return;
+    fs::create_directories(backup_dir(n), ec);
+    fs::copy_file(file, backup_dir(n) / (std::to_string(now) + kExt), fs::copy_options::overwrite_existing, ec);
+    old = config::backups(n);
+    for (size_t i = 10; i < old.size(); i++) fs::remove(backup_dir(n) / (std::to_string(old[i].modified) + kExt), ec);
+}
+
+std::vector<config::Info> config::backups(std::string_view name) {
+    std::vector<Info> r = list_dir(backup_dir(clean_name(name)), kExt);
+    for (Info& i : r) {   // the file name is when it was kept
+        char* end = nullptr;
+        long long t = std::strtoll(i.name.c_str(), &end, 10);
+        if (end && !*end) i.modified = (int64_t)t;
+        i.name = clean_name(name);
+    }
+    std::sort(r.begin(), r.end(), [](const Info& a, const Info& b) { return a.modified > b.modified; });
+    return r;
+}
+
+bool config::restore_backup(std::string_view name, int64_t when) {
+    std::string n = clean_name(name);
+    std::vector<uint8_t> b;
+    std::string err;
+    if (!read_file(backup_dir(n) / (std::to_string(when) + kExt), b) || !decode(b.data(), b.size(), &err, false)) {
+        notify(ui_text("ui.load_failed"), err.empty() ? n : err, Toast::Error);
+        return false;
+    }
+    Context& c = ctx();
+    c.config_name = n;   // it's this config, with changes not saved yet
+    c.config_dirty = true;
+    notify(ui_text("ui.backup_loaded"), ui_text("ui.backup_loaded_body"), Toast::Success);
+    return true;
+}
+
+void config::set_autosave(bool on) { if (ctx().config_autosave.setting()) ctx().config_autosave.set(on); }
+bool config::autosave() { return ctx().config_autosave.setting() && ctx().config_autosave.value(); }
 
 void config::reset() {
     for (Setting& s : ctx().settings) if (!s.local && !s.transient && !s.is_default()) { s.reset(); fire_changed(&s); }
@@ -7040,6 +7224,10 @@ void config_frame() {
     if (c.dirty_timer < 0.25f) return;
     c.dirty_timer = 0.f;
     c.config_dirty = config::encode(false) != c.config_snapshot;
+    // autosave: the loaded config, a moment after the last change, not mid-drag or mid-typing
+    if (c.config_dirty && !c.config_name.empty() && config::autosave() && c.time - c.last_change > 1.5 &&
+        !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::GetIO().WantTextInput)
+        save_config(c.config_name, true);
     std::vector<uint8_t> local = config::encode(true);
     if ((local != c.local_snapshot || c.local_stale) && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         write_file(local_path(), local);
@@ -7394,6 +7582,17 @@ static const UiString kUi[] = {
     {"ui.key_binds", "Key binds"},
     {"ui.key_shared", "already in use"},
     {"ui.recent_searches", "Recent searches"},
+    {"ui.search_configs", "Search configs"},
+    {"ui.sort_newest", "Newest"},
+    {"ui.sort_name", "Name"},
+    {"ui.sort_author", "Author"},
+    {"ui.favourite", "Favourite"},
+    {"ui.unfavourite", "Remove from favourites"},
+    {"ui.backups", "Restore a backup"},
+    {"ui.no_backups", "No backups yet"},
+    {"ui.backup_loaded", "Backup loaded"},
+    {"ui.backup_loaded_body", "Save to keep it, or load the config again to go back."},
+    {"ui.no_config_matches", "No config matches"},
     {"ui.clear_recent", "Clear recent searches"},
     {"ui.help", "Keyboard shortcuts"},
     {"ui.help_menu", "Menu"},
@@ -30156,6 +30355,19 @@ void build_settings_tab() {
     ll->local = true;
     ll->history = false;
     c.load_last = Var<bool>(ll);
+    // the config's author id travels inside it (a hidden shared value); favourites and autosave
+    // are this machine's
+    Setting* au = make_setting("config.author", Kind::Text);
+    au->history = false;
+    c.config_author = Var<std::string>(au);
+    Setting* fav = make_setting("configs.favourites", Kind::List);
+    fav->local = true;
+    fav->history = false;
+    c.config_favourites = Var<std::vector<std::string>>(fav);
+    Setting* as = make_setting("settings.configs.autosave", Kind::Bool);
+    as->local = true;
+    as->history = false;
+    c.config_autosave = Var<bool>(as);
     if (c.opt.configs) {
         Tab& ct = detail::tab_state("Configs", TS_ICON_FOLDER_OPEN);
         ct.builtin_ = true;
@@ -30168,6 +30380,8 @@ void build_settings_tab() {
         Group& opts = ct.group("Options", 2, false);
         Row* r = add_row_for(&opts, "load_last", "Load last config on start", std::make_unique<component::Toggle>(), ll);
         detail::row_tooltip(r, "Opens with the config you used last time instead of the defaults.");
+        Row* ar = add_row_for(&opts, "autosave", "Save changes automatically", std::make_unique<component::Toggle>(), as);
+        detail::row_tooltip(ar, "The loaded config saves itself a moment after each change. Older versions are kept as backups (right-click a config).");
         opts.custom(configs_footer_ui);
     }
 
@@ -30872,6 +31086,8 @@ struct State {
     float delete_armed = 0.f, theme_delete_armed = 0.f, reset_armed = 0.f;
     std::string renaming, rename_to;   // the config being renamed inline, and its new name
     std::string config_menu;           // the config whose "..." menu is open
+    std::string config_search;         // the Configs list's filter
+    int config_sort = 0;               // 0 newest, 1 name, 2 author (favourites always first)
     Presence<config::Info> config_rows;   // the rows as drawn: growing in, folding away
     // the Scripts tab
     std::vector<scripts::Script> script_list;
@@ -31011,12 +31227,42 @@ float configs_page_ui(float w) {
     if (ui::icon_button("##copy", TS_ICON_CLIPBOARD_COPY, {.size = ib / style::dp(1.f), .tooltip = i18n::builtin("ui.copy_config_hint")})) config::export_clipboard();
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ib + 12_dp));
 
-    st.config_rows.sync(st.config_list, [](const config::Info& i) { return i.name; });
+    // search and sort, once there's something to look through
+    auto author_name = [](const config::Info& i) -> std::string {
+        const config::Author* a = config::find_author(i.author);
+        return a ? a->name : std::string();
+    };
+    if (st.config_list.size() > 1) {
+        ImVec2 q = ImGui::GetCursorScreenPos();
+        const float sort_w = 132_dp;
+        ui::set_next_width(w - sort_w - 8_dp);
+        ui::input("##cfgsearch", &st.config_search, {.hint = i18n::builtin("ui.search_configs"), .icon = TS_ICON_SEARCH, .clear_button = true});
+        ImGui::SetCursorScreenPos(ImVec2(q.x + w - sort_w, q.y));
+        ui::set_next_width(sort_w);
+        ui::combo("##cfgsort", &st.config_sort, {i18n::builtin("ui.sort_newest"), i18n::builtin("ui.sort_name"), i18n::builtin("ui.sort_author")});
+        ImGui::SetCursorScreenPos(ImVec2(q.x, q.y + ib + 10_dp));
+    }
+    std::vector<config::Info> shown;
+    for (const config::Info& i : st.config_list)
+        if (st.config_search.empty() || ui::match(i.name + " " + author_name(i), st.config_search) >= 0) shown.push_back(i);
+    std::stable_sort(shown.begin(), shown.end(), [&](const config::Info& a, const config::Info& b) {
+        if (a.favourite != b.favourite) return a.favourite;   // favourites first
+        if (st.config_sort == 1) return a.name < b.name;
+        if (st.config_sort == 2) {
+            std::string x = author_name(a), y = author_name(b);
+            if (x != y) return !x.empty() && (y.empty() || x < y);   // configs without an author last
+        }
+        return a.modified > b.modified;
+    });
+
+    st.config_rows.sync(shown, [](const config::Info& i) { return i.name; });
     const float row = 56_dp;
     float rows_h = 0.f;
     for (const auto& entry : st.config_rows.rows) rows_h += (row + 1_dp) * entry.shown();
     EmptyState empty;
-    empty.begin(st.config_rows.presence(), rows_h, w, TS_ICON_FOLDER_OPEN, i18n::builtin("ui.no_configs_title"), i18n::builtin("ui.no_configs"));
+    bool filtered_out = !st.config_list.empty() && shown.empty();
+    empty.begin(st.config_rows.presence(), rows_h, w, filtered_out ? TS_ICON_SEARCH_X : TS_ICON_FOLDER_OPEN,
+                filtered_out ? i18n::builtin("ui.no_config_matches") : i18n::builtin("ui.no_configs_title"), filtered_out ? "" : i18n::builtin("ui.no_configs"));
 
     const std::string& loaded = config::current();
     bool dirty = config::dirty();
@@ -31047,19 +31293,40 @@ float configs_page_ui(float w) {
         ImGui::InvisibleButton("##row", rb.size());
         bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem) || ui::popover_open("##menu");
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !renaming) load_now = info.name;
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !entry.gone) { ui::open_popover("##menu"); st.config_menu = info.name; }   // right-click: the same menu
         float hv = animation::anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 20.f);
         if (hv > 0.f) dl->AddRectFilled(rb.min, rb.max, style::col(t.hover, 0.45f * hv), style::rounding(style::Shape::Control));
 
-        // icon tile
+        // the author's picture (or initials), else a file icon; the loaded one gets an accent ring
         Box tile = Box::at(ImVec2(rb.min.x + 10_dp, rb.center().y - 17_dp), ImVec2(34_dp, 34_dp));
-        draw::fill(tile, is_loaded ? style::with_alpha(t.accent, 0.16f) : t.raised, 9_rd, 1.f, dl);
-        draw::icon_in(tile, is_loaded ? TS_ICON_FILE_CHECK : TS_ICON_FILE, {.color = is_loaded ? t.accent_text : t.muted, .px = 16_dp, .dl = dl});
+        const config::Author* who = config::find_author(info.author);
+        if (who && who->avatar.ready()) {
+            dl->AddImageRounded(who->avatar.texture(), tile.min, tile.max, ImVec2(0, 0), ImVec2(1, 1), style::col(ImVec4(1, 1, 1, 1)), 17_dp);
+        } else if (who && !who->name.empty()) {
+            draw::initials(tile.center(), 17_dp, who->name, t.raised, t.muted, 1.f, dl);
+        } else {
+            draw::fill(tile, is_loaded ? style::with_alpha(t.accent, 0.16f) : t.raised, 9_rd, 1.f, dl);
+            draw::icon_in(tile, is_loaded ? TS_ICON_FILE_CHECK : TS_ICON_FILE, {.color = is_loaded ? t.accent_text : t.muted, .px = 16_dp, .dl = dl});
+        }
+        if (who && is_loaded) dl->AddCircle(tile.center(), 18.5_dp, style::col(t.accent), 0, 1.5_dp);
 
         // actions on the right: the main one, then the menu
         Box right = Box(ImVec2(rb.max.x - 220_dp, rb.min.y), ImVec2(rb.max.x - 10_dp, rb.max.y));
         Box mb = right.take_right(30_dp).right(30_dp, 30_dp);
         ImGui::SetCursorScreenPos(mb.min);
-        if (ui::icon_button("##more", TS_ICON_ELLIPSIS, {.lit = ui::popover_open("##menu"), .flat = true, .size = 30.f, .tooltip = i18n::builtin("ui.more")})) ui::toggle_popover("##menu");
+        if (ui::icon_button("##more", TS_ICON_ELLIPSIS, {.lit = ui::popover_open("##menu"), .flat = true, .size = 30.f, .tooltip = i18n::builtin("ui.more")})) { ui::toggle_popover("##menu"); st.config_menu = info.name; }
+        // favourite: a star, always shown on favourites, on hover otherwise
+        Box sb = Box::at(ImVec2(mb.min.x - 34_dp, mb.min.y), ImVec2(30_dp, 30_dp));
+        mb.min.x = sb.min.x;   // the main button goes left of the star
+        float star_vis = info.favourite ? 1.f : hv;
+        if (star_vis > 0.01f && !renaming) {
+            ImGui::SetCursorScreenPos(sb.min);
+            style::push_fade(star_vis);
+            if (ui::icon_button("##fav", TS_ICON_STAR, {.lit = info.favourite, .flat = true, .size = 30.f,
+                                                        .tooltip = info.favourite ? i18n::builtin("ui.unfavourite") : i18n::builtin("ui.favourite")}))
+                config::set_favourite(info.name, !info.favourite);
+            style::pop_fade();
+        }
         const char* main = nullptr;
         bool primary = false;
         if (is_loaded && dirty) { main = i18n::builtin("ui.save"); primary = true; }
@@ -31106,6 +31373,7 @@ float configs_page_ui(float w) {
                 if (dirty) pill(ImVec2(top.min.x, top.center().y), i18n::builtin("ui.unsaved"), t.warning, dl);
             }
             std::string meta = time_ago(info.modified) + "  -  " + file_size_text(info.bytes);
+            if (who && !who->name.empty()) meta = who->name + (who->detail.empty() ? "" : "  -  " + who->detail) + "  -  " + meta;
             draw::text_in(lines, meta.c_str(), {.color = t.faint, .size = style::TextSize::Tiny, .dl = dl});
         }
 
@@ -31114,6 +31382,18 @@ float configs_page_ui(float w) {
             if (ui::menu_item(i18n::builtin("ui.load"), {.icon = TS_ICON_FOLDER_OPEN, .enabled = !is_loaded || dirty})) load_now = info.name;
             if (ui::menu_item(i18n::builtin("ui.save_here"), {.icon = TS_ICON_SAVE})) save_now = info.name;
             if (ui::menu_item(i18n::builtin("ui.rename"), {.icon = TS_ICON_PENCIL})) { st.renaming = info.name; st.rename_to = info.name; }
+            if (ui::menu_item(info.favourite ? i18n::builtin("ui.unfavourite") : i18n::builtin("ui.favourite"), {.icon = TS_ICON_STAR, .checked = info.favourite}))
+                config::set_favourite(info.name, !info.favourite);
+            if (ui::begin_submenu(i18n::builtin("ui.backups"), TS_ICON_HISTORY, 220.f)) {
+                std::vector<config::Info> kept = config::backups(info.name);
+                if (kept.empty()) ui::menu_item(i18n::builtin("ui.no_backups"), {.enabled = false});
+                for (const config::Info& k : kept) {
+                    std::string label = time_ago(k.modified) + "##" + std::to_string(k.modified);
+                    std::string size = file_size_text(k.bytes);
+                    if (ui::menu_item(label.c_str(), {.icon = TS_ICON_FILE_CLOCK, .hint = size.c_str()})) config::restore_backup(info.name, k.modified);
+                }
+                ui::end_submenu();
+            }
             ui::menu_separator();
             bool armed = st.delete_armed > 0.f && st.config_menu == info.name;
             std::string del = std::string(armed ? i18n::builtin("ui.confirm_delete") : i18n::builtin("ui.delete")) + "###delete";

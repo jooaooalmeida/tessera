@@ -285,6 +285,16 @@ void demo_build() {
     //   set_user("nova", i18n::text("demo.expires", "Expires {0}", {i18n::date(expiry_unix_time)}));
     set_user("nova", i18n::text("demo.plan", "Lifetime access"));
 
+    // Configs: a config keeps only its author's id; your backend says who that is. Here a table
+    // stands in for it (a real resolver would start a request and return false until it's back).
+    config::set_author("u_1001");   // the signed-in user: stamped into configs they create
+    config::set_author_resolver([](const std::string& id, config::Author& out) {
+        if (id == "u_1001") { out.name = "nova"; out.detail = "You"; return true; }
+        if (id == "u_2002") { out.name = "kairo"; out.detail = "Verified"; return true; }
+        if (id == "u_3003") { out.name = "mei"; return true; }
+        return false;
+    });
+
     // ---- Aim -----------------------------------------------------------------------------------
     auto& aim = tab("Aim", TS_ICON_CROSSHAIR);
     {
@@ -492,6 +502,17 @@ void demo_build() {
 
         auto& act = lib.subtab("Feedback").group("Actions", 1);
         act.button("Restart download", [] { g_download = 0.f; g_downloading = true; notify("Download restarted", {}, Toast::Info, 2.f); }, TS_ICON_REFRESH_CW, true);
+        act.button("Add sample configs from others", [] {
+            // as if downloaded from other users: each keeps its author's id (see set_author_resolver)
+            const char* names[] = {"kairo - rage", "mei - legit"};
+            const char* ids[] = {"u_2002", "u_3003"};
+            std::string loaded = ts::config::current();
+            for (int i = 0; i < 2; i++) { ts::config::set_author(ids[i]); ts::config::save(names[i]); }
+            ts::config::set_author("u_1001");
+            ts::config::set_favourite("mei - legit", true);
+            if (!loaded.empty()) ts::config::load(loaded);
+            ts::shell::notify("Sample configs added", "See them in Configs: authors, a favourite, search and sort.", Toast::Success);
+        }, TS_ICON_USERS);
         act.buttons({
             {.label = "Import", .on_click = [] { notify("Imported", "Settings read from the clipboard.", Toast::Success); }, .icon = TS_ICON_DOWNLOAD},
             {.label = "Export", .on_click = [] { notify("Exported", "Settings copied to the clipboard.", Toast::Success); }, .icon = TS_ICON_UPLOAD},

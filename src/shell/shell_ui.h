@@ -149,6 +149,8 @@ struct State {
     float delete_armed = 0.f, theme_delete_armed = 0.f, reset_armed = 0.f;
     std::string renaming, rename_to;   // the config being renamed inline, and its new name
     std::string config_menu;           // the config whose "..." menu is open
+    std::string config_search;         // the Configs list's filter
+    int config_sort = 0;               // 0 newest, 1 name, 2 author (favourites always first)
     Presence<config::Info> config_rows;   // the rows as drawn: growing in, folding away
     // the Scripts tab
     std::vector<scripts::Script> script_list;

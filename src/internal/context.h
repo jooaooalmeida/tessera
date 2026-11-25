@@ -42,6 +42,13 @@ struct ConfigState {
     int files_epoch = 0;                    // bumped when the config / theme / language folders may have changed
     bool app_focused = true;
     std::string config_name_seen;           // config_name as last copied into last_config
+    Var<std::string> config_author;         // "config.author": the id stored in the config
+    Var<std::vector<std::string>> config_favourites;   // per machine
+    Var<bool> config_autosave;              // per machine (Configs > Options)
+    std::string author_id;                  // config::set_author
+    std::function<bool(const std::string&, config::Author&)> author_resolver;
+    struct AuthorEntry { config::Author author; bool known = false; double asked = -100.0; };
+    std::unordered_map<std::string, AuthorEntry> authors;   // the resolver's answers
 };
 
 // foundation/i18n.cpp: translations

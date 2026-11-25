@@ -570,6 +570,62 @@ void expansion_test(const ts::shell::Options& base) {
         frame(2);
     }
 
+    // ---- configs: author ids and a resolver, favourites, backups, autosave -------------------------------
+    {
+        namespace cf = ts::config;
+        auto knob = ts::shell::tab("Cfg", TS_ICON_BLOCKS).group("G").slider("knob", "Knob", 0, 100, 10);
+        frame(2);
+        cf::set_author("u_me");
+        int asked = 0;
+        cf::set_author_resolver([&](const std::string& id, cf::Author& out) {
+            asked++;
+            if (id == "u_me") { out.name = "Me"; return true; }
+            return false;   // still loading
+        });
+        CHECK(cf::save("mine"));
+        cf::set_author("u_other");
+        CHECK(cf::save("theirs"));
+        cf::set_author("u_me");
+        bool mine_ok = false, theirs_ok = false;
+        for (const cf::Info& i : cf::list()) {
+            if (i.name == "mine") mine_ok = i.author == "u_me";
+            if (i.name == "theirs") theirs_ok = i.author == "u_other";
+        }
+        CHECK(mine_ok && theirs_ok);
+        const cf::Author* me = cf::find_author("u_me");
+        CHECK(me && me->name == "Me");
+        CHECK(cf::find_author("u_other") == nullptr && cf::find_author("u_other") == nullptr);
+        CHECK(asked == 2);                     // an unknown id isn't asked again every call
+        // saving over someone's config keeps their id
+        CHECK(cf::load("theirs"));
+        knob.set(20);
+        CHECK(cf::save("theirs"));
+        for (const cf::Info& i : cf::list()) if (i.name == "theirs") CHECK(i.author == "u_other");
+        // favourites
+        cf::set_favourite("theirs", true);
+        CHECK(cf::favourite("theirs") && !cf::favourite("mine"));
+        CHECK(cf::rename("theirs", "theirs2") && cf::favourite("theirs2") && !cf::favourite("theirs"));
+        // the save over "theirs" kept the first version as a backup; it moved with the rename
+        std::vector<cf::Info> kept = cf::backups("theirs2");
+        CHECK(kept.size() == 1);
+        if (!kept.empty()) {
+            CHECK(cf::restore_backup("theirs2", kept[0].modified));
+            frame(2);
+            CHECK(knob.value() == 10 && cf::current() == "theirs2" && cf::dirty());
+        }
+        // autosave: the loaded config saves itself shortly after a change
+        cf::set_autosave(true);
+        CHECK(cf::load("mine"));
+        knob.set(77);
+        frame(150);                            // 2.5 s at 60 fps
+        CHECK(!cf::dirty());
+        CHECK(cf::load("theirs2") && cf::load("mine") && knob.value() == 77);
+        cf::set_autosave(false);
+        CHECK(cf::remove("theirs2") && cf::backups("theirs2").empty() && !cf::favourite("theirs2"));
+        cf::set_author_resolver(nullptr);
+        cf::set_author("");
+    }
+
     ts::shell::shutdown();
     ts::shell::init(base);
 }

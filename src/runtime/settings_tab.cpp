@@ -79,6 +79,19 @@ void build_settings_tab() {
     ll->local = true;
     ll->history = false;
     c.load_last = Var<bool>(ll);
+    // the config's author id travels inside it (a hidden shared value); favourites and autosave
+    // are this machine's
+    Setting* au = make_setting("config.author", Kind::Text);
+    au->history = false;
+    c.config_author = Var<std::string>(au);
+    Setting* fav = make_setting("configs.favourites", Kind::List);
+    fav->local = true;
+    fav->history = false;
+    c.config_favourites = Var<std::vector<std::string>>(fav);
+    Setting* as = make_setting("settings.configs.autosave", Kind::Bool);
+    as->local = true;
+    as->history = false;
+    c.config_autosave = Var<bool>(as);
     if (c.opt.configs) {
         Tab& ct = detail::tab_state("Configs", TS_ICON_FOLDER_OPEN);
         ct.builtin_ = true;
@@ -91,6 +104,8 @@ void build_settings_tab() {
         Group& opts = ct.group("Options", 2, false);
         Row* r = add_row_for(&opts, "load_last", "Load last config on start", std::make_unique<component::Toggle>(), ll);
         detail::row_tooltip(r, "Opens with the config you used last time instead of the defaults.");
+        Row* ar = add_row_for(&opts, "autosave", "Save changes automatically", std::make_unique<component::Toggle>(), as);
+        detail::row_tooltip(ar, "The loaded config saves itself a moment after each change. Older versions are kept as backups (right-click a config).");
         opts.custom(configs_footer_ui);
     }
 

@@ -19,6 +19,8 @@
 #include "internal.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <ctime>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -350,6 +352,8 @@ bool config::from_text(std::string_view text, std::vector<uint8_t>& out) {
 // ---------------------------------------------------------------------------------------------
 static fs::path dir() { return fs::path(ctx().opt.config_dir); }
 static fs::path theme_dir() { return dir() / "themes"; }
+static fs::path backup_dir(const std::string& n);                 // (below, with the backups)
+static void keep_backup(const std::string& n, const fs::path& file);
 
 static std::string clean_name(std::string_view n) {
     std::string r;
@@ -387,6 +391,32 @@ int64_t unix_seconds(std::filesystem::file_time_type t) {
     // the file clock's epoch is the platform's (1601 on Windows): measure from now on both clocks
     auto sys = std::chrono::system_clock::now() + std::chrono::duration_cast<std::chrono::system_clock::duration>(t - std::filesystem::file_time_type::clock::now());
     return std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
+}
+
+// The text value stored under `key` in a config blob, without applying anything ("" : none).
+static std::string peek_text(const std::vector<uint8_t>& b, uint32_t key) {
+    Reader r{b.data(), b.data() + b.size()};
+    r.varint();
+    r.u8();
+    while (r.ok && r.p < r.e) {
+        uint32_t k = r.u8(); k |= (uint32_t)r.u8() << 8; k |= (uint32_t)r.u8() << 16;
+        uint32_t type = k & 7;
+        switch (type) {
+        case 0: case 1: break;
+        case 2: case 5: r.varint(); break;
+        case 3: case 4: for (int i = 0; i < 4; i++) r.u8(); break;
+        case 6: r.varint(); r.varint(); break;
+        case 7: {
+            uint64_t n = r.varint();
+            if (!r.ok || n > (uint64_t)(r.e - r.p)) return {};
+            if ((k >> 3) == key) return std::string((const char*)r.p, (size_t)n);
+            r.p += n;
+            break;
+        }
+        default: return {};
+        }
+    }
+    return {};
 }
 
 static std::vector<config::Info> list_dir(const fs::path& d, const char* ext) {
@@ -440,15 +470,24 @@ bool config::import_clipboard() {
     return true;
 }
 
-bool config::save(std::string_view name) {
+static bool save_config(std::string_view name, bool quiet) {
+    Context& c = ctx();
     std::string n = clean_name(name);
     if (n.empty()) { notify(ui_text("ui.cant_save"), ui_text("ui.cant_save_body"), Toast::Warning); return false; }
-    if (!write_file(dir() / (n + kExt), encode(false))) { notify(ui_text("ui.save_failed"), dir().string(), Toast::Error); return false; }
-    ctx().config_name = n;
+    fs::path file = dir() / (n + kExt);
+    std::error_code ec;
+    bool existed = fs::exists(file, ec);
+    // a new config is the current author's; saving over one keeps who made it
+    if (c.config_author.setting() && (!existed || n != c.config_name || raw(c.config_author).empty())) raw(c.config_author) = c.author_id;
+    keep_backup(n, file);
+    if (!write_file(file, config::encode(false))) { notify(ui_text("ui.save_failed"), dir().string(), Toast::Error); return false; }
+    c.config_name = n;
     snapshot();
-    notify(ui_text("ui.config_saved"), n, Toast::Success, 2.5f);
+    if (!quiet) notify(ui_text("ui.config_saved"), n, Toast::Success, 2.5f);
     return true;
 }
+
+bool config::save(std::string_view name) { return save_config(name, false); }
 
 static bool load_config(std::string_view name, bool quiet) {
     std::string n = clean_name(name);
@@ -468,6 +507,7 @@ bool config::remove(std::string_view name) {
     std::error_code ec;
     std::string n = clean_name(name);
     bool ok = fs::remove(dir() / (n + kExt), ec);
+    if (ok) { fs::remove_all(backup_dir(n), ec); set_favourite(n, false); }
     if (ok && ctx().config_name == n) ctx().config_name.clear();
     ctx().files_epoch++;
     if (ok) notify(ui_text("ui.config_deleted"), n, Toast::Info, 2.5f);
@@ -482,12 +522,109 @@ bool config::rename(std::string_view from, std::string_view to) {
     // never replace another config (a case-only rename of the same file is fine)
     if (fs::exists(dst, ec) && !fs::equivalent(src, dst, ec)) return false;
     fs::rename(src, dst, ec);
+    if (!ec) {   // its backups and favourite go with it
+        std::error_code ec2;
+        if (fs::exists(backup_dir(a), ec2)) fs::rename(backup_dir(a), backup_dir(b), ec2);
+        if (favourite(a)) { set_favourite(a, false); set_favourite(b, true); }
+    }
     if (!ec && ctx().config_name == a) ctx().config_name = b;
     ctx().files_epoch++;
     return !ec;
 }
 
-std::vector<config::Info> config::list() { return list_dir(dir(), kExt); }
+std::vector<config::Info> config::list() {
+    std::vector<Info> r = list_dir(dir(), kExt);
+    Context& c = ctx();
+    Setting* au = c.config_author.setting();
+    for (Info& i : r) {
+        std::vector<uint8_t> b;
+        if (au && read_file(dir() / (i.name + kExt), b)) i.author = peek_text(b, au->key);
+        i.favourite = favourite(i.name);
+    }
+    return r;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Authors, favourites, backups, autosave
+void config::set_author(std::string id) { ctx().author_id = std::move(id); }
+const std::string& config::author() { return ctx().author_id; }
+void config::set_author_resolver(std::function<bool(const std::string&, Author&)> fn) {
+    Context& c = ctx();
+    c.author_resolver = std::move(fn);
+    c.authors.clear();
+}
+const config::Author* config::find_author(std::string_view id) {
+    Context& c = ctx();
+    if (id.empty() || !c.author_resolver) return nullptr;
+    Context::AuthorEntry& e = c.authors[std::string(id)];
+    if (!e.known && c.time - e.asked > 4.0) {   // unknown: ask now, then again every few seconds
+        e.asked = c.time;
+        e.known = c.author_resolver(std::string(id), e.author);
+    }
+    return e.known ? &e.author : nullptr;
+}
+void config::refresh_authors() { ctx().authors.clear(); }
+
+bool config::favourite(std::string_view name) {
+    Context& c = ctx();
+    if (!c.config_favourites.setting()) return false;
+    const std::vector<std::string>& f = c.config_favourites.value();
+    return std::find(f.begin(), f.end(), std::string(name)) != f.end();
+}
+void config::set_favourite(std::string_view name, bool on) {
+    Context& c = ctx();
+    if (!c.config_favourites.setting() || favourite(name) == on) return;
+    std::vector<std::string> f = c.config_favourites.value();
+    if (on) f.push_back(std::string(name));
+    else f.erase(std::remove(f.begin(), f.end(), std::string(name)), f.end());
+    c.config_favourites.set(f);
+    c.files_epoch++;
+}
+
+static fs::path backup_dir(const std::string& n) { return dir() / ".backups" / n; }
+
+// The file about to be replaced, kept (not more than one every five minutes; the ten newest stay).
+static void keep_backup(const std::string& n, const fs::path& file) {
+    std::error_code ec;
+    if (!fs::exists(file, ec)) return;
+    int64_t now = (int64_t)std::time(nullptr);
+    std::vector<config::Info> old = config::backups(n);
+    if (!old.empty() && now - old.front().modified < 300) return;
+    fs::create_directories(backup_dir(n), ec);
+    fs::copy_file(file, backup_dir(n) / (std::to_string(now) + kExt), fs::copy_options::overwrite_existing, ec);
+    old = config::backups(n);
+    for (size_t i = 10; i < old.size(); i++) fs::remove(backup_dir(n) / (std::to_string(old[i].modified) + kExt), ec);
+}
+
+std::vector<config::Info> config::backups(std::string_view name) {
+    std::vector<Info> r = list_dir(backup_dir(clean_name(name)), kExt);
+    for (Info& i : r) {   // the file name is when it was kept
+        char* end = nullptr;
+        long long t = std::strtoll(i.name.c_str(), &end, 10);
+        if (end && !*end) i.modified = (int64_t)t;
+        i.name = clean_name(name);
+    }
+    std::sort(r.begin(), r.end(), [](const Info& a, const Info& b) { return a.modified > b.modified; });
+    return r;
+}
+
+bool config::restore_backup(std::string_view name, int64_t when) {
+    std::string n = clean_name(name);
+    std::vector<uint8_t> b;
+    std::string err;
+    if (!read_file(backup_dir(n) / (std::to_string(when) + kExt), b) || !decode(b.data(), b.size(), &err, false)) {
+        notify(ui_text("ui.load_failed"), err.empty() ? n : err, Toast::Error);
+        return false;
+    }
+    Context& c = ctx();
+    c.config_name = n;   // it's this config, with changes not saved yet
+    c.config_dirty = true;
+    notify(ui_text("ui.backup_loaded"), ui_text("ui.backup_loaded_body"), Toast::Success);
+    return true;
+}
+
+void config::set_autosave(bool on) { if (ctx().config_autosave.setting()) ctx().config_autosave.set(on); }
+bool config::autosave() { return ctx().config_autosave.setting() && ctx().config_autosave.value(); }
 
 void config::reset() {
     for (Setting& s : ctx().settings) if (!s.local && !s.transient && !s.is_default()) { s.reset(); fire_changed(&s); }
@@ -572,6 +709,10 @@ void config_frame() {
     if (c.dirty_timer < 0.25f) return;
     c.dirty_timer = 0.f;
     c.config_dirty = config::encode(false) != c.config_snapshot;
+    // autosave: the loaded config, a moment after the last change, not mid-drag or mid-typing
+    if (c.config_dirty && !c.config_name.empty() && config::autosave() && c.time - c.last_change > 1.5 &&
+        !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::GetIO().WantTextInput)
+        save_config(c.config_name, true);
     std::vector<uint8_t> local = config::encode(true);
     if ((local != c.local_snapshot || c.local_stale) && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         write_file(local_path(), local);

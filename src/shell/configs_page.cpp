@@ -108,12 +108,42 @@ float configs_page_ui(float w) {
     if (ui::icon_button("##copy", TS_ICON_CLIPBOARD_COPY, {.size = ib / style::dp(1.f), .tooltip = i18n::builtin("ui.copy_config_hint")})) config::export_clipboard();
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ib + 12_dp));
 
-    st.config_rows.sync(st.config_list, [](const config::Info& i) { return i.name; });
+    // search and sort, once there's something to look through
+    auto author_name = [](const config::Info& i) -> std::string {
+        const config::Author* a = config::find_author(i.author);
+        return a ? a->name : std::string();
+    };
+    if (st.config_list.size() > 1) {
+        ImVec2 q = ImGui::GetCursorScreenPos();
+        const float sort_w = 132_dp;
+        ui::set_next_width(w - sort_w - 8_dp);
+        ui::input("##cfgsearch", &st.config_search, {.hint = i18n::builtin("ui.search_configs"), .icon = TS_ICON_SEARCH, .clear_button = true});
+        ImGui::SetCursorScreenPos(ImVec2(q.x + w - sort_w, q.y));
+        ui::set_next_width(sort_w);
+        ui::combo("##cfgsort", &st.config_sort, {i18n::builtin("ui.sort_newest"), i18n::builtin("ui.sort_name"), i18n::builtin("ui.sort_author")});
+        ImGui::SetCursorScreenPos(ImVec2(q.x, q.y + ib + 10_dp));
+    }
+    std::vector<config::Info> shown;
+    for (const config::Info& i : st.config_list)
+        if (st.config_search.empty() || ui::match(i.name + " " + author_name(i), st.config_search) >= 0) shown.push_back(i);
+    std::stable_sort(shown.begin(), shown.end(), [&](const config::Info& a, const config::Info& b) {
+        if (a.favourite != b.favourite) return a.favourite;   // favourites first
+        if (st.config_sort == 1) return a.name < b.name;
+        if (st.config_sort == 2) {
+            std::string x = author_name(a), y = author_name(b);
+            if (x != y) return !x.empty() && (y.empty() || x < y);   // configs without an author last
+        }
+        return a.modified > b.modified;
+    });
+
+    st.config_rows.sync(shown, [](const config::Info& i) { return i.name; });
     const float row = 56_dp;
     float rows_h = 0.f;
     for (const auto& entry : st.config_rows.rows) rows_h += (row + 1_dp) * entry.shown();
     EmptyState empty;
-    empty.begin(st.config_rows.presence(), rows_h, w, TS_ICON_FOLDER_OPEN, i18n::builtin("ui.no_configs_title"), i18n::builtin("ui.no_configs"));
+    bool filtered_out = !st.config_list.empty() && shown.empty();
+    empty.begin(st.config_rows.presence(), rows_h, w, filtered_out ? TS_ICON_SEARCH_X : TS_ICON_FOLDER_OPEN,
+                filtered_out ? i18n::builtin("ui.no_config_matches") : i18n::builtin("ui.no_configs_title"), filtered_out ? "" : i18n::builtin("ui.no_configs"));
 
     const std::string& loaded = config::current();
     bool dirty = config::dirty();
@@ -144,19 +174,40 @@ float configs_page_ui(float w) {
         ImGui::InvisibleButton("##row", rb.size());
         bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem) || ui::popover_open("##menu");
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !renaming) load_now = info.name;
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !entry.gone) { ui::open_popover("##menu"); st.config_menu = info.name; }   // right-click: the same menu
         float hv = animation::anim(ImGui::GetID("h"), hov ? 1.f : 0.f, 20.f);
         if (hv > 0.f) dl->AddRectFilled(rb.min, rb.max, style::col(t.hover, 0.45f * hv), style::rounding(style::Shape::Control));
 
-        // icon tile
+        // the author's picture (or initials), else a file icon; the loaded one gets an accent ring
         Box tile = Box::at(ImVec2(rb.min.x + 10_dp, rb.center().y - 17_dp), ImVec2(34_dp, 34_dp));
-        draw::fill(tile, is_loaded ? style::with_alpha(t.accent, 0.16f) : t.raised, 9_rd, 1.f, dl);
-        draw::icon_in(tile, is_loaded ? TS_ICON_FILE_CHECK : TS_ICON_FILE, {.color = is_loaded ? t.accent_text : t.muted, .px = 16_dp, .dl = dl});
+        const config::Author* who = config::find_author(info.author);
+        if (who && who->avatar.ready()) {
+            dl->AddImageRounded(who->avatar.texture(), tile.min, tile.max, ImVec2(0, 0), ImVec2(1, 1), style::col(ImVec4(1, 1, 1, 1)), 17_dp);
+        } else if (who && !who->name.empty()) {
+            draw::initials(tile.center(), 17_dp, who->name, t.raised, t.muted, 1.f, dl);
+        } else {
+            draw::fill(tile, is_loaded ? style::with_alpha(t.accent, 0.16f) : t.raised, 9_rd, 1.f, dl);
+            draw::icon_in(tile, is_loaded ? TS_ICON_FILE_CHECK : TS_ICON_FILE, {.color = is_loaded ? t.accent_text : t.muted, .px = 16_dp, .dl = dl});
+        }
+        if (who && is_loaded) dl->AddCircle(tile.center(), 18.5_dp, style::col(t.accent), 0, 1.5_dp);
 
         // actions on the right: the main one, then the menu
         Box right = Box(ImVec2(rb.max.x - 220_dp, rb.min.y), ImVec2(rb.max.x - 10_dp, rb.max.y));
         Box mb = right.take_right(30_dp).right(30_dp, 30_dp);
         ImGui::SetCursorScreenPos(mb.min);
-        if (ui::icon_button("##more", TS_ICON_ELLIPSIS, {.lit = ui::popover_open("##menu"), .flat = true, .size = 30.f, .tooltip = i18n::builtin("ui.more")})) ui::toggle_popover("##menu");
+        if (ui::icon_button("##more", TS_ICON_ELLIPSIS, {.lit = ui::popover_open("##menu"), .flat = true, .size = 30.f, .tooltip = i18n::builtin("ui.more")})) { ui::toggle_popover("##menu"); st.config_menu = info.name; }
+        // favourite: a star, always shown on favourites, on hover otherwise
+        Box sb = Box::at(ImVec2(mb.min.x - 34_dp, mb.min.y), ImVec2(30_dp, 30_dp));
+        mb.min.x = sb.min.x;   // the main button goes left of the star
+        float star_vis = info.favourite ? 1.f : hv;
+        if (star_vis > 0.01f && !renaming) {
+            ImGui::SetCursorScreenPos(sb.min);
+            style::push_fade(star_vis);
+            if (ui::icon_button("##fav", TS_ICON_STAR, {.lit = info.favourite, .flat = true, .size = 30.f,
+                                                        .tooltip = info.favourite ? i18n::builtin("ui.unfavourite") : i18n::builtin("ui.favourite")}))
+                config::set_favourite(info.name, !info.favourite);
+            style::pop_fade();
+        }
         const char* main = nullptr;
         bool primary = false;
         if (is_loaded && dirty) { main = i18n::builtin("ui.save"); primary = true; }
@@ -203,6 +254,7 @@ float configs_page_ui(float w) {
                 if (dirty) pill(ImVec2(top.min.x, top.center().y), i18n::builtin("ui.unsaved"), t.warning, dl);
             }
             std::string meta = time_ago(info.modified) + "  -  " + file_size_text(info.bytes);
+            if (who && !who->name.empty()) meta = who->name + (who->detail.empty() ? "" : "  -  " + who->detail) + "  -  " + meta;
             draw::text_in(lines, meta.c_str(), {.color = t.faint, .size = style::TextSize::Tiny, .dl = dl});
         }
 
@@ -211,6 +263,18 @@ float configs_page_ui(float w) {
             if (ui::menu_item(i18n::builtin("ui.load"), {.icon = TS_ICON_FOLDER_OPEN, .enabled = !is_loaded || dirty})) load_now = info.name;
             if (ui::menu_item(i18n::builtin("ui.save_here"), {.icon = TS_ICON_SAVE})) save_now = info.name;
             if (ui::menu_item(i18n::builtin("ui.rename"), {.icon = TS_ICON_PENCIL})) { st.renaming = info.name; st.rename_to = info.name; }
+            if (ui::menu_item(info.favourite ? i18n::builtin("ui.unfavourite") : i18n::builtin("ui.favourite"), {.icon = TS_ICON_STAR, .checked = info.favourite}))
+                config::set_favourite(info.name, !info.favourite);
+            if (ui::begin_submenu(i18n::builtin("ui.backups"), TS_ICON_HISTORY, 220.f)) {
+                std::vector<config::Info> kept = config::backups(info.name);
+                if (kept.empty()) ui::menu_item(i18n::builtin("ui.no_backups"), {.enabled = false});
+                for (const config::Info& k : kept) {
+                    std::string label = time_ago(k.modified) + "##" + std::to_string(k.modified);
+                    std::string size = file_size_text(k.bytes);
+                    if (ui::menu_item(label.c_str(), {.icon = TS_ICON_FILE_CLOCK, .hint = size.c_str()})) config::restore_backup(info.name, k.modified);
+                }
+                ui::end_submenu();
+            }
             ui::menu_separator();
             bool armed = st.delete_armed > 0.f && st.config_menu == info.name;
             std::string del = std::string(armed ? i18n::builtin("ui.confirm_delete") : i18n::builtin("ui.delete")) + "###delete";
