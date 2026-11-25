@@ -16,6 +16,43 @@ bool RowView::has_value() const { return row_->s != nullptr; }
 float RowView::height(float width) const { return item_height(*row_, width); }
 void RowView::draw(float width) const { draw_item(*row_, width); }
 ImGuiID RowView::id() const { return row_->uid; }
+
+bool RowView::focusable() const {
+    Row& it = *row_;
+    if (it.header || !item_visible(it) || !is_enabled(it)) return false;
+    if (it.group && it.group->header_ && !*(bool*)it.group->header_->ptr()) return false;   // the card's switch is off
+    return it.s ? true : it.comp->pressable_erased();
+}
+
+// A change from the keyboard or gamepad: on a copy, kept inside what the row allows, and through
+// Ref::confirm's question when the row has one.
+template <class F> static bool nav_change(Row& it, F&& edit) {
+    if (!it.s) return false;
+    Value v = get_value(it.s);
+    if (!edit(v.ptr())) return false;
+    clamp_value(it.s, v);
+    if (same_value(v, get_value(it.s))) return false;
+    if (!it.confirm.empty() && (!it.confirm_when || it.confirm_when(v.ptr()))) {
+        it.confirm_scratch = v;
+        it.confirm_pending = true;
+        it.confirm_request = true;   // the row opens its question when it next draws
+        return false;
+    }
+    store_value(it.s, v);
+    fire_changed(it.s);
+    return true;
+}
+
+bool RowView::step(int dir, bool big) const {
+    Row& it = *row_;
+    return nav_change(it, [&](void* p) { return it.comp->step_erased(p, dir, big); });
+}
+
+bool RowView::press() const {
+    Row& it = *row_;
+    if (!it.s) return it.comp->press_erased(nullptr);
+    return nav_change(it, [&](void* p) { return it.comp->press_erased(p); });
+}
 Group& RowView::group() const { return *row_->group; }
 
 bool RowView::matches(std::string_view query) const {

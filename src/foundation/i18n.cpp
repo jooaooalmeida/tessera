@@ -166,6 +166,8 @@ static const UiString kUi[] = {
     {"ui.key_hint", "Click to bind (hold modifier keys for a combination). Right-click for hold / toggle / always. Esc cancels, Backspace clears."},
     {"ui.key_hint_short", "Click to bind. Esc cancels, Backspace clears."},
     {"ui.key_binds", "Key binds"},
+    {"ui.key_shared", "already in use"},
+    {"ui.key_also", "Also bound to:"},
     {"ui.vb_none", "No key binds yet"},
     {"ui.vb_add", "Add key bind"},
     {"ui.vb_hold", "Hold"},

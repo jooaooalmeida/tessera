@@ -59,6 +59,7 @@ struct PopupState {
     float mirror_axis2 = 0.f;        // the menu's axis then
     float t = 0.f;
     int opened_frame = -1;
+    int drawn_frame = -1;            // last frame its window was drawn (a popup whose opener went away is ignored)
     ImVec2 opener_min, opener_max;   // a press here doesn't close it (the opener toggles it itself)
     float h = 0.f;                   // content height measured last frame
     float scale = 0.f;

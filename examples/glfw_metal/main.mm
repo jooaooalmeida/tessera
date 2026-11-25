@@ -136,6 +136,7 @@ int main(int argc, char** argv) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;   // feed the gamepad (the menu's navigation uses it)
     io.IniFilename = nullptr;   // no imgui.ini: Tessera keeps its settings in configs/
 
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();

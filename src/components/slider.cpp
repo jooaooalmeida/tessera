@@ -47,6 +47,14 @@ void Slider::clamp(float& value) const {
     value = on_step(value, min_, opts_.step);
 }
 void Slider::strings(Strings& s) { stop_strings(s, opts_, stop_src_); }
+bool Slider::step(float& value, int dir, bool big) {
+    float d = opts_.step > 0.f ? opts_.step : std::fabs(max_ - min_) / 100.f;
+    float nv = value + d * (big ? 10.f : 1.f) * (dir > 0 ? 1.f : -1.f);
+    nv = std::clamp(nv, std::min(min_, max_), std::max(min_, max_));
+    if (nv == value) return false;
+    value = nv;
+    return true;
+}
 std::string Slider::format(const float& value) const { return slider_text(fmt_, value, false); }
 
 float IntSlider::height(float width) const { (void)width; return ui::slider_height(opts_); }
@@ -60,6 +68,13 @@ void IntSlider::clamp(int& value) const {
     value = (int)std::lround(on_step((float)value, (float)min_, opts_.step));
 }
 void IntSlider::strings(Strings& s) { stop_strings(s, opts_, stop_src_); }
+bool IntSlider::step(int& value, int dir, bool big) {
+    int d = opts_.step >= 1.f ? (int)std::lround(opts_.step) : 1;
+    int nv = std::max(std::min(min_, max_), std::min(value + d * (big ? 10 : 1) * (dir > 0 ? 1 : -1), std::max(min_, max_)));
+    if (nv == value) return false;
+    value = nv;
+    return true;
+}
 std::string IntSlider::format(const int& value) const { return slider_text(fmt_, value, true); }
 
 float Range::height(float width) const { (void)width; return ui::slider_height(opts_); }

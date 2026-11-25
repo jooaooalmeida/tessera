@@ -92,6 +92,7 @@ struct Row {
     Value confirm_scratch;      // what the control shows and edits
     bool confirm_gesture = false;   // an edit is in progress (mouse held, field focused)
     bool confirm_pending = false;   // asking: the popover is open
+    bool confirm_request = false;   // a keyboard change asks: open the popover when the row draws
 };
 
 // Tessera's side of component::Base: the private link from a component to its row.

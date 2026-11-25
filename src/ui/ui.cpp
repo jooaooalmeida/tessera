@@ -185,6 +185,7 @@ void close_popover(const char* id) {
     if (it != p.end()) it->second.open = false;
 }
 bool popover_open(const char* id) { return popup_is_open(id); }
+bool any_popup_open() { return popups_visible() || modals_visible(); }
 
 bool begin_popover(const char* id, const PopoverOpts& o) {
     Context& c = ctx();

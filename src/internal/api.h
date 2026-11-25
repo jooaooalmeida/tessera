@@ -171,6 +171,7 @@ struct ComboState;
 bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<ui::Option>& options, float w, bool field_only, ComboState& st, bool* opened = nullptr);
 bool input_core(const RowSpec& r, std::string* s, const ui::InputOpts& o, float w);
 bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w);
+std::vector<std::string> key_conflicts(const Keybind& k, const void* id);   // other rows' labels on the same key
 bool segmented_core(const RowSpec& r, int* v, const std::vector<std::string>& options, float w);
 float segmented_core_height(const RowSpec& r, const std::vector<std::string>& options, float w);
 // what a colour control edits

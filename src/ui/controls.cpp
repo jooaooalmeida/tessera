@@ -181,13 +181,21 @@ void popup_toggle(const char* id) {
 }
 void popup_close_current() { Context& c = ctx(); if (c.current_popup) c.popups[c.current_popup].open = false; }
 void popups_close_all() { for (auto& kv : ctx().popups) kv.second.open = false; }
-bool popups_visible() { for (auto& kv : ctx().popups) if (kv.second.open || kv.second.t > 0.f) return true; return false; }
+bool popups_visible() {
+    int now = ImGui::GetFrameCount();
+    for (auto& kv : ctx().popups) {
+        const PopupState& p = kv.second;
+        if ((p.open || p.t > 0.f) && now - std::max(p.drawn_frame, p.opened_frame) <= 2) return true;
+    }
+    return false;
+}
 
 // The window shared by every popup: fades and slides in from `slide` (an offset, eased away),
 // stays on top, and closes on a press outside it (and outside its opener and the popups opened
 // from it) or Esc. measuring: drawn invisibly, without input, to measure its content once.
 bool popup_window(ImGuiID gid, PopupState& st, ImVec2 pos, ImVec2 size, float pad, ImVec2 slide, bool measuring) {
     Context& c = ctx();
+    st.drawn_frame = ImGui::GetFrameCount();
     float e = measuring ? 0.f : ease_out(st.t);
     char name[32];
     snprintf(name, sizeof name, "##tspop%08X", gid);
@@ -409,6 +417,15 @@ void key_label(const Keybind& k, char* buf, size_t n) {
         {ImGuiKey_MouseX2, "M5"}, {ImGuiKey_LeftShift, "LShift"}, {ImGuiKey_RightShift, "RShift"}, {ImGuiKey_LeftCtrl, "LCtrl"},
         {ImGuiKey_RightCtrl, "RCtrl"}, {ImGuiKey_LeftAlt, "LAlt"}, {ImGuiKey_RightAlt, "RAlt"}, {ImGuiKey_LeftSuper, "LCmd"},
         {ImGuiKey_RightSuper, "RCmd"}, {ImGuiKey_Escape, "Esc"}, {ImGuiKey_GraveAccent, "`"}, {ImGuiKey_CapsLock, "Caps"},
+        // gamepad (named after the Xbox layout, as ImGui's backends map every pad to it)
+        {ImGuiKey_GamepadFaceDown, "Pad A"}, {ImGuiKey_GamepadFaceRight, "Pad B"}, {ImGuiKey_GamepadFaceLeft, "Pad X"},
+        {ImGuiKey_GamepadFaceUp, "Pad Y"}, {ImGuiKey_GamepadL1, "LB"}, {ImGuiKey_GamepadR1, "RB"}, {ImGuiKey_GamepadL2, "LT"},
+        {ImGuiKey_GamepadR2, "RT"}, {ImGuiKey_GamepadL3, "LS"}, {ImGuiKey_GamepadR3, "RS"}, {ImGuiKey_GamepadStart, "Start"},
+        {ImGuiKey_GamepadBack, "Back"}, {ImGuiKey_GamepadDpadUp, "D-pad Up"}, {ImGuiKey_GamepadDpadDown, "D-pad Down"},
+        {ImGuiKey_GamepadDpadLeft, "D-pad Left"}, {ImGuiKey_GamepadDpadRight, "D-pad Right"},
+        {ImGuiKey_GamepadLStickUp, "LS Up"}, {ImGuiKey_GamepadLStickDown, "LS Down"}, {ImGuiKey_GamepadLStickLeft, "LS Left"},
+        {ImGuiKey_GamepadLStickRight, "LS Right"}, {ImGuiKey_GamepadRStickUp, "RS Up"}, {ImGuiKey_GamepadRStickDown, "RS Down"},
+        {ImGuiKey_GamepadRStickLeft, "RS Left"}, {ImGuiKey_GamepadRStickRight, "RS Right"},
     };
     for (auto& p : pretty) if (p.key == k.key) name = p.label;
     // ImGui maps Cmd to ImGuiMod_Ctrl on macOS (and the Ctrl key to ImGuiMod_Super), so name them as pressed
@@ -1276,6 +1293,39 @@ bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<ui
 }
 
 // Key row: label, and a chip on the right (click to capture; right-click picks hold / toggle / always).
+// Every key bound in the menu (keybind rows, the menu key, value binds), collected once a frame:
+// two rows may share a key on purpose, so a shared key is only pointed out, never refused.
+struct BoundKey { const void* id; Keybind key; std::string label; };
+static const std::vector<BoundKey>& bound_keys() {
+    static std::vector<BoundKey> list;
+    static int frame = -1;
+    if (frame == ImGui::GetFrameCount()) return list;
+    frame = ImGui::GetFrameCount();
+    list.clear();
+    Context& c = ctx();
+    for (auto& tab : c.tabs)
+        for (auto& sub : tab->subs_)
+            for (auto& g : sub->groups_)
+                for (auto& it : g->items_) {
+                    if (!it->s) continue;
+                    if (it->s->kind == Kind::Key && ((Keybind*)it->s->ptr())->key != ImGuiKey_None)
+                        list.push_back({it->s, *(Keybind*)it->s->ptr(), it->label});
+                    if (it->s->vb)
+                        for (const ValueBind& b : it->s->vbinds)
+                            if (b.key.key != ImGuiKey_None) list.push_back({&b, b.key, it->label + "  " + format_value(*it, b.value)});
+                }
+    return list;
+}
+static bool same_key(const Keybind& a, const Keybind& b) { return a.key == b.key && a.mods == b.mods; }
+
+std::vector<std::string> key_conflicts(const Keybind& k, const void* id) {
+    std::vector<std::string> out;
+    if (k.key == ImGuiKey_None) return out;
+    for (const BoundKey& b : bound_keys())
+        if (b.id != id && same_key(b.key, k)) out.push_back(b.label);
+    return out;
+}
+
 bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1305,6 +1355,28 @@ bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w) {
         }
         if (clicked && show > 0.5f) { *k = Keybind(ImGuiKey_None, k->mode); changed = true; }
         kw += 26_dp;
+    }
+    // the same key on another row: a warning sign (both keep working; the user may want that)
+    std::vector<std::string> others = ctx().capture_id == id ? std::vector<std::string>() : key_conflicts(*k, id);
+    if (!others.empty()) {
+        std::string list;
+        for (const std::string& o : others) list += (list.empty() ? "" : ", ") + o;
+        if (changed && k->key != ImGuiKey_None) {   // just bound: say so once
+            char title[96];
+            key_label(*k, title, sizeof title);
+            shell::notify(std::string(title) + " - " + ui_text("ui.key_shared"), list, shell::Toast::Warning);
+        }
+        if (labelled) {
+            ImVec2 wa(p.x + w - kw - 22_dp, p.y + (K_FIELD - 20_dp) * 0.5f);
+            ImGui::SetCursorScreenPos(wa);
+            ImGui::InvisibleButton("##shared", ImVec2(20_dp, 20_dp));
+            icon_centered(dl, wa + ImVec2(10_dp, 10_dp), 13_dp, col(T().warning), TS_ICON_ALERT_TRIANGLE);
+            if (ImGui::IsItemHovered()) {
+                std::string tipt = std::string(ui_text("ui.key_also")) + " " + list;
+                tip(true, (const void*)(uintptr_t)ImGui::GetItemID(), tipt.c_str());
+            }
+            kw += 22_dp;
+        }
     }
     if (labelled) row_label(dl, r, p, K_FIELD, hov ? 1.f : 0.f, w - kw - 8_dp);
     ImGui::SetCursorScreenPos(p);

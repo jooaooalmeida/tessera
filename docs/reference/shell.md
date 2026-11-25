@@ -253,6 +253,12 @@ class RowView {
     // (case-insensitive).
     bool matches(std::string_view query) const;
     ImGuiID id() const;  // stable while it exists (animation keys)
+    // The keyboard and gamepad (the menu's own focus calls these): whether the row takes the focus
+    // (shown, not greyed out, a value or a button), Left / Right on it, and Enter / A on it. Changes
+    // go through like a click's (undo, on_change, configs). True when something changed.
+    bool focusable() const;
+    bool step(int dir, bool big = false) const;
+    bool press() const;
     Group& group() const;  // the group it's in
     bool operator==(const RowView& o) const;
     bool operator!=(const RowView& o) const;
@@ -290,6 +296,13 @@ struct Options {
     // false: only the text is shaped and ordered; the layout stays left to right.
     bool rtl_layout = true;
     ImGuiKey menu_key = ImGuiKey_Insert;  // shows and hides the menu (users rebind it in Settings)
+    // The keyboard and a gamepad move a focus ring through the open page: Up / Down (Tab) between
+    // rows, Left / Right change the value (Shift: more), Enter / Space press; Ctrl+Tab changes tab.
+    // Gamepad: the d-pad or left stick, A presses, B steps back (closes the menu last), LB / RB
+    // change tab, LT / RT change subtab. Most backends only feed the gamepad to ImGui with
+    // io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad (Tessera's windows opt out of ImGui's
+    // own navigation, so it doesn't fight this).
+    bool navigation = true;
     bool dark = true;  // start in dark mode (users switch in the top bar)
     ImVec4 accent = ImVec4(0.063f, 0.725f, 0.506f, 1.f);  // #10B981 emerald
     std::string config_dir = "configs";  // configs, themes and the per-machine values file

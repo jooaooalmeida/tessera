@@ -236,6 +236,7 @@ struct PopoverOpts {
     Box anchor = {};            // screen rect to attach to; all zero: the rect captured by open_popover
 };
 void open_popover(const char* id);       // anchored to the last item (call right after the button)
+bool any_popup_open();                   // a popover, context menu or modal is open (or fading out)
 void toggle_popover(const char* id);     // open, or close if open: the opener's click toggles
 void close_popover(const char* id = nullptr);   // nullptr: the popover being drawn
 bool popover_open(const char* id);

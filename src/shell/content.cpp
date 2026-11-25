@@ -175,6 +175,17 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
             dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), style::col(t.accent, 0.16f * k * pulse + 0.04f * k), 8_rd);
         }
         it.draw(inner);
+        // the keyboard / gamepad focus ring
+        float nav = animation::anim(it.id() ^ 0xF0C5u, st.nav_visible && it == st.nav_row ? 1.f : 0.f, 22.f);
+        if (nav > 0.01f) {
+            Box ring(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp));
+            draw::stroke(ring, t.focus, 8_rd, 2_dp, nav, dl);
+        }
+        if (st.nav_scroll && it == st.nav_row) {   // into view when it's (partly) outside
+            float top = ImGui::GetWindowPos().y, bottom = top + ImGui::GetWindowHeight();
+            if (ip.y < top + 8_dp || ip.y + h > bottom - 8_dp) { ImGui::SetCursorScreenPos(ip); ImGui::SetScrollHereY(0.4f); }
+            st.nav_scroll = false;
+        }
         y += h + 6_dp;
     }
     ImGui::PopClipRect();
@@ -213,6 +224,78 @@ static void draw_groups(std::vector<CardSpec>& cards, float w) {
     float total = std::max(colh[0], colh[1]);
     ImGui::SetCursorScreenPos(origin);
     ImGui::Dummy(ImVec2(w, std::max(1.f, total - gap)));
+}
+
+// The keyboard and the gamepad on the open page: a focus ring between rows, Left / Right and
+// Enter / A on the focused one, tabs and subtabs from the shoulders.
+static void navigate(const std::vector<CardSpec>& cards) {
+    State& st = state();
+    ImGuiIO& io = ImGui::GetIO();
+    if (!shell::options().navigation) return;
+    if (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f || ImGui::IsMouseClicked(ImGuiMouseButton_Left)) st.nav_visible = false;
+    if (io.WantTextInput || ui::any_popup_open() || input::wants_keyboard()) return;
+    auto pressed = [](ImGuiKey k, bool repeat = true) { return ImGui::IsKeyPressed(k, repeat); };
+    std::vector<shell::RowView> rows;
+    for (const CardSpec& card : cards)
+        for (const shell::RowView& it : card.items) if (it.focusable()) rows.push_back(it);
+    int n = (int)rows.size(), cur = -1;
+    for (int i = 0; i < n; i++) if (rows[(size_t)i] == st.nav_row) cur = i;
+
+    // tabs and subtabs
+    int tab_dir = 0, sub_dir = 0;
+    if (pressed(ImGuiKey_Tab) && io.KeyCtrl) tab_dir = io.KeyShift ? -1 : 1;
+    if (pressed(ImGuiKey_GamepadL1, false)) tab_dir = -1;
+    if (pressed(ImGuiKey_GamepadR1, false)) tab_dir = 1;
+    if (pressed(ImGuiKey_GamepadL2, false)) sub_dir = -1;
+    if (pressed(ImGuiKey_GamepadR2, false)) sub_dir = 1;
+    if (tab_dir) {
+        std::vector<shell::Tab*> tabs = shell::tabs();
+        shell::Tab* now = shell::current_tab();
+        int at = 0;
+        for (int i = 0; i < (int)tabs.size(); i++) if (tabs[(size_t)i] == now) at = i;
+        if (!tabs.empty()) shell::open(*tabs[(size_t)((at + tab_dir + (int)tabs.size()) % (int)tabs.size())]);
+        st.nav_row = shell::RowView();
+        return;
+    }
+    if (sub_dir) {
+        if (shell::Tab* tab = shell::current_tab()) {
+            int ns = (int)tab->subtabs().size();
+            if (ns > 1) tab->set_current((tab->current() + sub_dir + ns) % ns);
+        }
+        st.nav_row = shell::RowView();
+        return;
+    }
+    // B steps back: hide the ring first, then close the menu
+    if (pressed(ImGuiKey_GamepadFaceRight, false)) {
+        if (st.nav_visible) st.nav_visible = false;
+        else shell::set_open(false);
+        return;
+    }
+    if (n == 0) return;
+    int move = 0;
+    if (pressed(ImGuiKey_DownArrow) || pressed(ImGuiKey_GamepadDpadDown) || pressed(ImGuiKey_GamepadLStickDown) || (pressed(ImGuiKey_Tab) && !io.KeyShift && !io.KeyCtrl)) move = 1;
+    if (pressed(ImGuiKey_UpArrow) || pressed(ImGuiKey_GamepadDpadUp) || pressed(ImGuiKey_GamepadLStickUp) || (pressed(ImGuiKey_Tab) && io.KeyShift && !io.KeyCtrl)) move = -1;
+    int dir = 0;
+    if (pressed(ImGuiKey_RightArrow) || pressed(ImGuiKey_GamepadDpadRight) || pressed(ImGuiKey_GamepadLStickRight)) dir = 1;
+    if (pressed(ImGuiKey_LeftArrow) || pressed(ImGuiKey_GamepadDpadLeft) || pressed(ImGuiKey_GamepadLStickLeft)) dir = -1;
+    bool press = pressed(ImGuiKey_Enter, false) || pressed(ImGuiKey_KeypadEnter, false) || pressed(ImGuiKey_Space, false) || pressed(ImGuiKey_GamepadFaceDown, false);
+    if (!move && !dir && !press) return;
+    // the first key only shows where the focus is (the row it was on, or the first)
+    if (!st.nav_visible || cur < 0) {
+        st.nav_row = rows[(size_t)(cur >= 0 ? cur : move < 0 ? n - 1 : 0)];
+        st.nav_visible = true;
+        st.nav_scroll = true;
+        return;
+    }
+    if (move) {
+        cur = std::min(std::max(cur + move, 0), n - 1);
+        st.nav_row = rows[(size_t)cur];
+        st.nav_scroll = true;
+        return;
+    }
+    bool big = io.KeyShift || ImGui::IsKeyDown(ImGuiKey_GamepadL1) || ImGui::IsKeyDown(ImGuiKey_GamepadR1);
+    if (dir) st.nav_row.step(dir, big);
+    if (press) st.nav_row.press();
 }
 
 } // namespace shell_ui
@@ -281,6 +364,7 @@ void draw_content(float w) {
             }
         }
     }
+    if (!search[0]) navigate(cards);
     draw_groups(cards, w);
 }
 

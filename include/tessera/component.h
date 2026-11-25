@@ -122,6 +122,9 @@ public:
     virtual void on_paste() {}
 
     // Type-erased entry points, implemented by Component<T>.
+    virtual bool step_erased(void* value, int dir, bool big) { (void)value; (void)dir; (void)big; return false; }
+    virtual bool press_erased(void* value) { (void)value; return false; }
+    virtual bool pressable_erased() const { return false; }
     virtual bool menu_erased(void* value) { (void)value; return false; }
     virtual bool has_value() const = 0;                         // false for display-only rows
     virtual bool draw_erased(Ctx& c, void* value) = 0;          // value: a T*, or nullptr without one
@@ -176,6 +179,37 @@ public:
     // Ref::menu_item()s: draw ui::menu_item()s and return true when one changed the value (undo,
     // on_change and configs follow). Default: none.
     virtual bool menu(T& value) { (void)value; return false; }
+    // The keyboard and gamepad, while the row has the menu's focus: Left / Right (dir -1 / +1; big
+    // with Shift, or a shoulder button held) change the value; return true when it did (clamp()
+    // runs after). Default: a bool goes off / on, an int that picks one of options() moves to the
+    // option before / after.
+    virtual bool step(T& value, int dir, bool big) {
+        (void)big;
+        if constexpr (std::is_same_v<T, bool>) { bool nv = dir > 0; if (nv == value) return false; value = nv; return true; }
+        if constexpr (std::is_same_v<T, int>) {
+            int n = options();
+            if (n <= 0) return false;
+            int nv = std::min(std::max(value + (dir > 0 ? 1 : -1), 0), n - 1);
+            if (nv == value) return false;
+            value = nv;
+            return true;
+        }
+        (void)value; (void)dir;
+        return false;
+    }
+    // Enter / Space / the gamepad's A on the focused row; return true when the value changed.
+    // Default: a bool flips, an int choice moves to the next option (round to the first).
+    virtual bool press(T& value) {
+        if constexpr (std::is_same_v<T, bool>) { value = !value; return true; }
+        if constexpr (std::is_same_v<T, int>) {
+            int n = options();
+            if (n <= 1) return false;
+            value = (value + 1) % n;
+            return true;
+        }
+        (void)value;
+        return false;
+    }
 
     bool has_value() const final { return true; }                                                         // Base: a value row
 
@@ -189,6 +223,8 @@ public:
     bool bindable_erased() const final { return bindable(); }                                             // Base: calls bindable()
     std::string format_erased(const void* value) const final { return format(*static_cast<const T*>(value)); }   // Base: calls format()
     bool menu_erased(void* value) final { return menu(*static_cast<T*>(value)); }                          // Base: calls menu()
+    bool step_erased(void* value, int dir, bool big) final { return step(*static_cast<T*>(value), dir, big); }   // Base: calls step()
+    bool press_erased(void* value) final { return press(*static_cast<T*>(value)); }                        // Base: calls press()
 };
 
 // A display-only row: no setting, no right-click menu.
@@ -198,9 +234,15 @@ public:
     using Value = void;
     // Draw the row. The ImGui cursor starts at ctx.control's top-left.
     virtual void draw(Ctx& c) = 0;
+    // Enter / Space / the gamepad's A on the focused row (a button clicks). Return true when it did
+    // something; rows that never do (text, alerts) also return false from pressable().
+    virtual bool press() { return false; }
+    virtual bool pressable() const { return false; }
 
     bool has_value() const final { return false; }                                         // Base: no value
     bool draw_erased(Ctx& c, void* value) final { (void)value; draw(c); return false; }   // Base: calls draw()
+    bool press_erased(void* value) final { (void)value; return press(); }                 // Base: calls press()
+    bool pressable_erased() const final { return pressable(); }                           // Base: calls pressable()
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -242,6 +284,7 @@ public:
     std::string format(const float& value) const override;
     ui::SliderOpts* slider_opts() override { return &opts_; }
     void strings(Strings& s) override;           // the stops' labels
+    bool step(float& value, int dir, bool big) override;   // by the step, or 1% of the range (10% big)
 
 private:
     float min_, max_;                // the range
@@ -263,6 +306,7 @@ public:
     std::string format(const int& value) const override;
     ui::SliderOpts* slider_opts() override { return &opts_; }
     void strings(Strings& s) override;           // the stops' labels
+    bool step(int& value, int dir, bool big) override;   // by the step, or 1 (10 big)
 
 private:
     int min_, max_;                  // the range
@@ -501,6 +545,8 @@ public:
     float height(float width) const override;   // 34 design px
     Layout layout() const override { return Layout::Full; }
     void draw(Ctx& c) override;
+    bool press() override { if (on_click_) on_click_(); return true; }   // the keyboard / gamepad clicks it
+    bool pressable() const override { return true; }
 
 private:
     std::function<void()> on_click_;   // called when clicked
@@ -589,6 +635,7 @@ public:
     void clamp(int& value) const override;       // into [min, max]
     std::string format(const int& value) const override;
     ui::SliderOpts* slider_opts() override { return &opts_; }   // Ref::step changes the step
+    bool step(int& value, int dir, bool big) override;   // by the step (ten steps big)
 
 private:
     int min_, max_, step_;           // the range and the step

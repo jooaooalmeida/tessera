@@ -343,6 +343,62 @@ void expansion_test(const ts::shell::Options& base) {
         frame(2);
     }
 
+    // ---- keyboard / gamepad navigation and shared keys ------------------------------------------------
+    {
+        auto& nt = ts::shell::tab("Nav", TS_ICON_BLOCKS);
+        auto& ng = nt.group("Nav", 0);
+        auto on = ng.toggle("on", "On", false);
+        auto lvl = ng.slider("lvl", "Level", 0, 10, 5);
+        auto pick = ng.combo("pick", "Pick", {"A", "B", "C"}, 0);
+        int clicks = 0;
+        ng.button("Go", [&] { clicks++; });
+        ng.text("Just words");
+        auto k1 = ng.keybind("k1", "Zoom", ImGuiKey_Z);
+        auto k2 = ng.keybind("k2", "Fly", ImGuiKey_Z);
+        auto k3 = ng.keybind("k3", "Walk", ImGuiKey_W);
+        CHECK(ts::shell::select("Nav"));
+        frame(4);
+        std::vector<ts::shell::RowView> rows;
+        for (auto& r : ng.rows()) rows.push_back(r);
+        CHECK(rows.size() == 8);
+        if (rows.size() == 8) {
+            CHECK(rows[0].focusable() && rows[3].focusable() && !rows[4].focusable());
+            CHECK(rows[0].press() && on.value());
+            CHECK(rows[0].step(-1) && !on.value());
+            CHECK(!rows[0].step(-1));                            // already off
+            CHECK(rows[1].step(1) && lvl.value() == 6);
+            CHECK(rows[1].step(1, true) && lvl.value() == 10);   // big steps stop at the end
+            CHECK(rows[2].step(1) && pick.value() == 1);
+            CHECK(rows[2].press() && pick.value() == 2 && rows[2].press() && pick.value() == 0);   // round
+            CHECK(rows[3].press() && clicks == 1);
+            frame(2);
+            CHECK(ts::settings::can_undo());                     // went through like a click
+        }
+        // the keys: the first shows the ring, the next move and change
+        auto tap = [&](ImGuiKey k) { io.AddKeyEvent(k, true); frame(1); io.AddKeyEvent(k, false); frame(2); };
+        on.set(false);
+        frame(2);
+        tap(ImGuiKey_DownArrow);   // shows the focus on the first row
+        tap(ImGuiKey_Space);       // presses it
+        CHECK(on.value());
+        tap(ImGuiKey_DownArrow);
+        tap(ImGuiKey_LeftArrow);
+        CHECK(lvl.value() == 9);
+        // shared keys are allowed and reported
+        CHECK(ts::input::bound_to(k1.value()).size() == 2);
+        CHECK(ts::input::bound_to(k3.value()).size() == 1);
+        CHECK(ts::input::key_name(ts::Keybind(ImGuiKey_GamepadFaceDown)) == "Pad A");
+        (void)k2;
+        // Ctrl+Tab goes to the next tab
+        io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        tap(ImGuiKey_Tab);
+        io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        frame(2);
+        CHECK(ts::shell::current_tab() != &nt);
+        ts::shell::select("Expansion");
+        frame(2);
+    }
+
     // ---- theme shape and tokens ------------------------------------------------------------------
     CHECK(near(ts::style::contrast(ImVec4(1, 1, 1, 1), ImVec4(0, 0, 0, 1)), 21.f));
     CHECK(near(ts::style::contrast(ImVec4(0.5f, 0.5f, 0.5f, 1), ImVec4(0.5f, 0.5f, 0.5f, 1)), 1.f));

@@ -65,6 +65,13 @@ bool Stepper::draw(Ctx& c, int& value) {
 }
 
 void Stepper::clamp(int& value) const { value = std::max(min_, std::min(value, max_)); }
+bool Stepper::step(int& value, int dir, bool big) {
+    int s = opts_.step >= 1.f ? (int)std::lround(opts_.step) : step_;
+    int nv = std::max(min_, std::min(value + s * (big ? 10 : 1) * (dir > 0 ? 1 : -1), max_));
+    if (nv == value) return false;
+    value = nv;
+    return true;
+}
 std::string Stepper::format(const int& value) const {
     char b[64];
     snprintf(b, sizeof b, fmt_.c_str(), value);

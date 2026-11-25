@@ -375,6 +375,9 @@ void demo_build() {
         in.input("name", "Display name", "nova", "Your name");
         in.textarea("bio", "About you", "", "A few words about yourself...", 4).tooltip("Multi-line text: Enter starts a new line.");
         in.keybind("shortcut", "Shortcut", ImGuiMod_Ctrl | ImGuiKey_K, BindMode::Toggle);
+        in.keybind("quick_search", "Search", ImGuiMod_Ctrl | ImGuiKey_K, BindMode::Toggle)
+            .tooltip("Shares Ctrl+K with Shortcut on purpose: the warning sign lists the other row, and both keep working. "
+                     "Binding a key that's taken shows a toast. Gamepad buttons bind too (Pad A, LB, D-pad...).");
         in.list("watch", "Watch list", {"Dune", "Arrival", "Blade Runner"}, "Add a film")
             .validate([](const std::string& s) { return s.size() > 40 ? "Keep titles under 40 characters" : ""; })
             .tooltip("Double-click an entry to edit it. Paste several lines to add them all. Entries are unique.");
@@ -475,6 +478,8 @@ void demo_build() {
 
         // what every row gets for free
         auto& rf = lib.subtab("Row features").group("On any row", 0);
+        rf.text("Keyboard: Up / Down (or Tab) move a focus ring, Left / Right change the value (Shift: more), Enter or Space "
+                "presses, Ctrl+Tab changes tab. Gamepad: d-pad or left stick, A presses, B steps back, LB / RB tabs, LT / RT subtabs.");
         auto master = rf.toggle("master", "Master switch", true).tooltip("Rows below depend on this one.");
         rf.slider("strength", "Strength", 0.f, 1.f, 0.5f, "%.2f")
             .enabled_if([master] { return master.value(); }, "Turn on the master switch first")

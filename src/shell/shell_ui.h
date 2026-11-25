@@ -136,6 +136,10 @@ struct State {
     shell::RowView flash;           // a result opened from search pulses for a moment
     float flash_t = 0.f;
     bool flash_scroll = false;
+    // keyboard and gamepad focus on the open page (Options::navigation)
+    shell::RowView nav_row;         // the focused row
+    bool nav_visible = false;       // the ring shows (a key was pressed since the mouse last moved)
+    bool nav_scroll = false;        // bring the focused row into view
     // the Configs tab and Settings > Theme
     std::vector<config::Info> config_list, theme_list;
     int config_selected = -1, theme_selected = -1;

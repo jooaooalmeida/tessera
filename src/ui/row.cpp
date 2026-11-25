@@ -161,6 +161,7 @@ bool draw_hosted(Row& it, float w, void* value) {
 static void confirm_popover(Row& it, ImVec2 p, float w, float h) {
     Context& c = ctx();
     if (!it.confirm_pending) return;
+    if (it.confirm_request) { popup_open("##confirm", false); it.confirm_request = false; }
     if (!popup_is_open("##confirm")) { it.confirm_pending = false; return; }
     const float pw = std::min(w, 280_dp), pad = 10_dp;
     if (!begin_popup_anim("##confirm", ImVec2(p.x + w - pw, p.y + h + 4_dp), pw, pad, 96_dp)) return;

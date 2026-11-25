@@ -96,6 +96,9 @@ class Base {
 Type-erased entry points, implemented by Component<T>.
 
 ```cpp
+    virtual bool step_erased(void* value, int dir, bool big);
+    virtual bool press_erased(void* value);
+    virtual bool pressable_erased() const;
     virtual bool menu_erased(void* value);
     virtual bool has_value() const = 0;  // false for display-only rows
     virtual bool draw_erased(Ctx& c, void* value) = 0;  // value: a T*, or nullptr without one
@@ -125,6 +128,14 @@ class Component : public Base {
     // Ref::menu_item()s: draw ui::menu_item()s and return true when one changed the value (undo,
     // on_change and configs follow). Default: none.
     virtual bool menu(T& value);
+    // The keyboard and gamepad, while the row has the menu's focus: Left / Right (dir -1 / +1; big
+    // with Shift, or a shoulder button held) change the value; return true when it did (clamp()
+    // runs after). Default: a bool goes off / on, an int that picks one of options() moves to the
+    // option before / after.
+    virtual bool step(T& value, int dir, bool big);
+    // Enter / Space / the gamepad's A on the focused row; return true when the value changed.
+    // Default: a bool flips, an int choice moves to the next option (round to the first).
+    virtual bool press(T& value);
 ```
 
 ```cpp
@@ -137,6 +148,8 @@ class Component : public Base {
     bool bindable_erased() const final;  // Base: calls bindable()
     std::string format_erased(const void* value) const final;  // Base: calls format()
     bool menu_erased(void* value) final;  // Base: calls menu()
+    bool step_erased(void* value, int dir, bool big) final;  // Base: calls step()
+    bool press_erased(void* value) final;  // Base: calls press()
 };
 ```
 
@@ -148,11 +161,17 @@ class Component<void> : public Base {
     using Value = void;
     // Draw the row. The ImGui cursor starts at ctx.control's top-left.
     virtual void draw(Ctx& c) = 0;
+    // Enter / Space / the gamepad's A on the focused row (a button clicks). Return true when it did
+    // something; rows that never do (text, alerts) also return false from pressable().
+    virtual bool press();
+    virtual bool pressable() const;
 ```
 
 ```cpp
     bool has_value() const final;  // Base: no value
     bool draw_erased(Ctx& c, void* value) final;  // Base: calls draw()
+    bool press_erased(void* value) final;  // Base: calls press()
+    bool pressable_erased() const final;  // Base: calls pressable()
 };
 ```
 
@@ -191,6 +210,7 @@ class Slider : public Component<float> {
     std::string format(const float& value) const override;
     ui::SliderOpts* slider_opts() override;
     void strings(Strings& s) override;  // the stops' labels
+    bool step(float& value, int dir, bool big) override;  // by the step, or 1% of the range (10% big)
 ```
 
 The same for whole numbers (Group::slider with ints).
@@ -207,6 +227,7 @@ class IntSlider : public Component<int> {
     std::string format(const int& value) const override;
     ui::SliderOpts* slider_opts() override;
     void strings(Strings& s) override;  // the stops' labels
+    bool step(int& value, int dir, bool big) override;  // by the step, or 1 (10 big)
 ```
 
 A two-handle slider (Group::range); the value is (low, high).
@@ -409,6 +430,8 @@ class Button : public Component<void> {
     float height(float width) const override;  // 34 design px
     Layout layout() const override;
     void draw(Ctx& c) override;
+    bool press() override;  // the keyboard / gamepad clicks it
+    bool pressable() const override;
 ```
 
 An inset canvas the app draws into (Group::preview), e.g. a live preview of the settings around it.
@@ -479,6 +502,7 @@ class Stepper : public Component<int> {
     void clamp(int& value) const override;  // into [min, max]
     std::string format(const int& value) const override;
     ui::SliderOpts* slider_opts() override;  // Ref::step changes the step
+    bool step(int& value, int dir, bool big) override;  // by the step (ten steps big)
 ```
 
 A progress bar with the label and a percentage above it (Group::progress). Display-only: the app reports progress through a function, read every frame.

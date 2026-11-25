@@ -3170,6 +3170,9 @@ struct Bind {
 };
 // Every bound key, in menu order (the keybind list overlay shows them).
 std::vector<Bind> binds();
+// The binds on exactly this key and modifiers (the menu key included). Sharing a key is allowed -
+// the menu only marks it - so use this for your own warnings or to pick a free key.
+std::vector<Bind> bound_to(const Keybind& k);
 } // namespace input
 } // namespace ts
 // ts::ui: immediate-mode controls on plain values, tooltips, popovers and menus.
@@ -3409,6 +3412,7 @@ struct PopoverOpts {
     Box anchor = {};            // screen rect to attach to; all zero: the rect captured by open_popover
 };
 void open_popover(const char* id);       // anchored to the last item (call right after the button)
+bool any_popup_open();                   // a popover, context menu or modal is open (or fading out)
 void toggle_popover(const char* id);     // open, or close if open: the opener's click toggles
 void close_popover(const char* id = nullptr);   // nullptr: the popover being drawn
 bool popover_open(const char* id);
@@ -3656,6 +3660,9 @@ public:
     virtual void on_paste() {}
 
     // Type-erased entry points, implemented by Component<T>.
+    virtual bool step_erased(void* value, int dir, bool big) { (void)value; (void)dir; (void)big; return false; }
+    virtual bool press_erased(void* value) { (void)value; return false; }
+    virtual bool pressable_erased() const { return false; }
     virtual bool menu_erased(void* value) { (void)value; return false; }
     virtual bool has_value() const = 0;                         // false for display-only rows
     virtual bool draw_erased(Ctx& c, void* value) = 0;          // value: a T*, or nullptr without one
@@ -3710,6 +3717,37 @@ public:
     // Ref::menu_item()s: draw ui::menu_item()s and return true when one changed the value (undo,
     // on_change and configs follow). Default: none.
     virtual bool menu(T& value) { (void)value; return false; }
+    // The keyboard and gamepad, while the row has the menu's focus: Left / Right (dir -1 / +1; big
+    // with Shift, or a shoulder button held) change the value; return true when it did (clamp()
+    // runs after). Default: a bool goes off / on, an int that picks one of options() moves to the
+    // option before / after.
+    virtual bool step(T& value, int dir, bool big) {
+        (void)big;
+        if constexpr (std::is_same_v<T, bool>) { bool nv = dir > 0; if (nv == value) return false; value = nv; return true; }
+        if constexpr (std::is_same_v<T, int>) {
+            int n = options();
+            if (n <= 0) return false;
+            int nv = std::min(std::max(value + (dir > 0 ? 1 : -1), 0), n - 1);
+            if (nv == value) return false;
+            value = nv;
+            return true;
+        }
+        (void)value; (void)dir;
+        return false;
+    }
+    // Enter / Space / the gamepad's A on the focused row; return true when the value changed.
+    // Default: a bool flips, an int choice moves to the next option (round to the first).
+    virtual bool press(T& value) {
+        if constexpr (std::is_same_v<T, bool>) { value = !value; return true; }
+        if constexpr (std::is_same_v<T, int>) {
+            int n = options();
+            if (n <= 1) return false;
+            value = (value + 1) % n;
+            return true;
+        }
+        (void)value;
+        return false;
+    }
 
     bool has_value() const final { return true; }                                                         // Base: a value row
 
@@ -3723,6 +3761,8 @@ public:
     bool bindable_erased() const final { return bindable(); }                                             // Base: calls bindable()
     std::string format_erased(const void* value) const final { return format(*static_cast<const T*>(value)); }   // Base: calls format()
     bool menu_erased(void* value) final { return menu(*static_cast<T*>(value)); }                          // Base: calls menu()
+    bool step_erased(void* value, int dir, bool big) final { return step(*static_cast<T*>(value), dir, big); }   // Base: calls step()
+    bool press_erased(void* value) final { return press(*static_cast<T*>(value)); }                        // Base: calls press()
 };
 
 // A display-only row: no setting, no right-click menu.
@@ -3732,9 +3772,15 @@ public:
     using Value = void;
     // Draw the row. The ImGui cursor starts at ctx.control's top-left.
     virtual void draw(Ctx& c) = 0;
+    // Enter / Space / the gamepad's A on the focused row (a button clicks). Return true when it did
+    // something; rows that never do (text, alerts) also return false from pressable().
+    virtual bool press() { return false; }
+    virtual bool pressable() const { return false; }
 
     bool has_value() const final { return false; }                                         // Base: no value
     bool draw_erased(Ctx& c, void* value) final { (void)value; draw(c); return false; }   // Base: calls draw()
+    bool press_erased(void* value) final { (void)value; return press(); }                 // Base: calls press()
+    bool pressable_erased() const final { return pressable(); }                           // Base: calls pressable()
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -3776,6 +3822,7 @@ public:
     std::string format(const float& value) const override;
     ui::SliderOpts* slider_opts() override { return &opts_; }
     void strings(Strings& s) override;           // the stops' labels
+    bool step(float& value, int dir, bool big) override;   // by the step, or 1% of the range (10% big)
 
 private:
     float min_, max_;                // the range
@@ -3797,6 +3844,7 @@ public:
     std::string format(const int& value) const override;
     ui::SliderOpts* slider_opts() override { return &opts_; }
     void strings(Strings& s) override;           // the stops' labels
+    bool step(int& value, int dir, bool big) override;   // by the step, or 1 (10 big)
 
 private:
     int min_, max_;                  // the range
@@ -4035,6 +4083,8 @@ public:
     float height(float width) const override;   // 34 design px
     Layout layout() const override { return Layout::Full; }
     void draw(Ctx& c) override;
+    bool press() override { if (on_click_) on_click_(); return true; }   // the keyboard / gamepad clicks it
+    bool pressable() const override { return true; }
 
 private:
     std::function<void()> on_click_;   // called when clicked
@@ -4123,6 +4173,7 @@ public:
     void clamp(int& value) const override;       // into [min, max]
     std::string format(const int& value) const override;
     ui::SliderOpts* slider_opts() override { return &opts_; }   // Ref::step changes the step
+    bool step(int& value, int dir, bool big) override;   // by the step (ten steps big)
 
 private:
     int min_, max_, step_;           // the range and the step
@@ -5045,6 +5096,12 @@ public:
     // (case-insensitive).
     bool matches(std::string_view query) const;
     ImGuiID id() const;                  // stable while it exists (animation keys)
+    // The keyboard and gamepad (the menu's own focus calls these): whether the row takes the focus
+    // (shown, not greyed out, a value or a button), Left / Right on it, and Enter / A on it. Changes
+    // go through like a click's (undo, on_change, configs). True when something changed.
+    bool focusable() const;
+    bool step(int dir, bool big = false) const;
+    bool press() const;
     Group& group() const;                // the group it's in
     bool operator==(const RowView& o) const { return row_ == o.row_; }
     bool operator!=(const RowView& o) const { return row_ != o.row_; }
@@ -5081,6 +5138,13 @@ struct Options {
     // false: only the text is shaped and ordered; the layout stays left to right.
     bool rtl_layout = true;
     ImGuiKey menu_key = ImGuiKey_Insert;   // shows and hides the menu (users rebind it in Settings)
+    // The keyboard and a gamepad move a focus ring through the open page: Up / Down (Tab) between
+    // rows, Left / Right change the value (Shift: more), Enter / Space press; Ctrl+Tab changes tab.
+    // Gamepad: the d-pad or left stick, A presses, B steps back (closes the menu last), LB / RB
+    // change tab, LT / RT change subtab. Most backends only feed the gamepad to ImGui with
+    // io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad (Tessera's windows opt out of ImGui's
+    // own navigation, so it doesn't fight this).
+    bool navigation = true;
     bool dark = true;                  // start in dark mode (users switch in the top bar)
     ImVec4 accent = ImVec4(0.063f, 0.725f, 0.506f, 1.f);   // #10B981 emerald
     std::string config_dir = "configs";   // configs, themes and the per-machine values file
@@ -5472,6 +5536,7 @@ struct Row {
     Value confirm_scratch;      // what the control shows and edits
     bool confirm_gesture = false;   // an edit is in progress (mouse held, field focused)
     bool confirm_pending = false;   // asking: the popover is open
+    bool confirm_request = false;   // a keyboard change asks: open the popover when the row draws
 };
 
 // Tessera's side of component::Base: the private link from a component to its row.
@@ -5644,6 +5709,7 @@ struct PopupState {
     float mirror_axis2 = 0.f;        // the menu's axis then
     float t = 0.f;
     int opened_frame = -1;
+    int drawn_frame = -1;            // last frame its window was drawn (a popup whose opener went away is ignored)
     ImVec2 opener_min, opener_max;   // a press here doesn't close it (the opener toggles it itself)
     float h = 0.f;                   // content height measured last frame
     float scale = 0.f;
@@ -6056,6 +6122,7 @@ struct ComboState;
 bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<ui::Option>& options, float w, bool field_only, ComboState& st, bool* opened = nullptr);
 bool input_core(const RowSpec& r, std::string* s, const ui::InputOpts& o, float w);
 bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w);
+std::vector<std::string> key_conflicts(const Keybind& k, const void* id);   // other rows' labels on the same key
 bool segmented_core(const RowSpec& r, int* v, const std::vector<std::string>& options, float w);
 float segmented_core_height(const RowSpec& r, const std::vector<std::string>& options, float w);
 // what a colour control edits
@@ -7190,6 +7257,8 @@ static const UiString kUi[] = {
     {"ui.key_hint", "Click to bind (hold modifier keys for a combination). Right-click for hold / toggle / always. Esc cancels, Backspace clears."},
     {"ui.key_hint_short", "Click to bind. Esc cancels, Backspace clears."},
     {"ui.key_binds", "Key binds"},
+    {"ui.key_shared", "already in use"},
+    {"ui.key_also", "Also bound to:"},
     {"ui.vb_none", "No key binds yet"},
     {"ui.vb_add", "Add key bind"},
     {"ui.vb_hold", "Hold"},
@@ -22404,13 +22473,21 @@ void popup_toggle(const char* id) {
 }
 void popup_close_current() { Context& c = ctx(); if (c.current_popup) c.popups[c.current_popup].open = false; }
 void popups_close_all() { for (auto& kv : ctx().popups) kv.second.open = false; }
-bool popups_visible() { for (auto& kv : ctx().popups) if (kv.second.open || kv.second.t > 0.f) return true; return false; }
+bool popups_visible() {
+    int now = ImGui::GetFrameCount();
+    for (auto& kv : ctx().popups) {
+        const PopupState& p = kv.second;
+        if ((p.open || p.t > 0.f) && now - std::max(p.drawn_frame, p.opened_frame) <= 2) return true;
+    }
+    return false;
+}
 
 // The window shared by every popup: fades and slides in from `slide` (an offset, eased away),
 // stays on top, and closes on a press outside it (and outside its opener and the popups opened
 // from it) or Esc. measuring: drawn invisibly, without input, to measure its content once.
 bool popup_window(ImGuiID gid, PopupState& st, ImVec2 pos, ImVec2 size, float pad, ImVec2 slide, bool measuring) {
     Context& c = ctx();
+    st.drawn_frame = ImGui::GetFrameCount();
     float e = measuring ? 0.f : ease_out(st.t);
     char name[32];
     snprintf(name, sizeof name, "##tspop%08X", gid);
@@ -22632,6 +22709,15 @@ void key_label(const Keybind& k, char* buf, size_t n) {
         {ImGuiKey_MouseX2, "M5"}, {ImGuiKey_LeftShift, "LShift"}, {ImGuiKey_RightShift, "RShift"}, {ImGuiKey_LeftCtrl, "LCtrl"},
         {ImGuiKey_RightCtrl, "RCtrl"}, {ImGuiKey_LeftAlt, "LAlt"}, {ImGuiKey_RightAlt, "RAlt"}, {ImGuiKey_LeftSuper, "LCmd"},
         {ImGuiKey_RightSuper, "RCmd"}, {ImGuiKey_Escape, "Esc"}, {ImGuiKey_GraveAccent, "`"}, {ImGuiKey_CapsLock, "Caps"},
+        // gamepad (named after the Xbox layout, as ImGui's backends map every pad to it)
+        {ImGuiKey_GamepadFaceDown, "Pad A"}, {ImGuiKey_GamepadFaceRight, "Pad B"}, {ImGuiKey_GamepadFaceLeft, "Pad X"},
+        {ImGuiKey_GamepadFaceUp, "Pad Y"}, {ImGuiKey_GamepadL1, "LB"}, {ImGuiKey_GamepadR1, "RB"}, {ImGuiKey_GamepadL2, "LT"},
+        {ImGuiKey_GamepadR2, "RT"}, {ImGuiKey_GamepadL3, "LS"}, {ImGuiKey_GamepadR3, "RS"}, {ImGuiKey_GamepadStart, "Start"},
+        {ImGuiKey_GamepadBack, "Back"}, {ImGuiKey_GamepadDpadUp, "D-pad Up"}, {ImGuiKey_GamepadDpadDown, "D-pad Down"},
+        {ImGuiKey_GamepadDpadLeft, "D-pad Left"}, {ImGuiKey_GamepadDpadRight, "D-pad Right"},
+        {ImGuiKey_GamepadLStickUp, "LS Up"}, {ImGuiKey_GamepadLStickDown, "LS Down"}, {ImGuiKey_GamepadLStickLeft, "LS Left"},
+        {ImGuiKey_GamepadLStickRight, "LS Right"}, {ImGuiKey_GamepadRStickUp, "RS Up"}, {ImGuiKey_GamepadRStickDown, "RS Down"},
+        {ImGuiKey_GamepadRStickLeft, "RS Left"}, {ImGuiKey_GamepadRStickRight, "RS Right"},
     };
     for (auto& p : pretty) if (p.key == k.key) name = p.label;
     // ImGui maps Cmd to ImGuiMod_Ctrl on macOS (and the Ctrl key to ImGuiMod_Super), so name them as pressed
@@ -23499,6 +23585,39 @@ bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<ui
 }
 
 // Key row: label, and a chip on the right (click to capture; right-click picks hold / toggle / always).
+// Every key bound in the menu (keybind rows, the menu key, value binds), collected once a frame:
+// two rows may share a key on purpose, so a shared key is only pointed out, never refused.
+struct BoundKey { const void* id; Keybind key; std::string label; };
+static const std::vector<BoundKey>& bound_keys() {
+    static std::vector<BoundKey> list;
+    static int frame = -1;
+    if (frame == ImGui::GetFrameCount()) return list;
+    frame = ImGui::GetFrameCount();
+    list.clear();
+    Context& c = ctx();
+    for (auto& tab : c.tabs)
+        for (auto& sub : tab->subs_)
+            for (auto& g : sub->groups_)
+                for (auto& it : g->items_) {
+                    if (!it->s) continue;
+                    if (it->s->kind == Kind::Key && ((Keybind*)it->s->ptr())->key != ImGuiKey_None)
+                        list.push_back({it->s, *(Keybind*)it->s->ptr(), it->label});
+                    if (it->s->vb)
+                        for (const ValueBind& b : it->s->vbinds)
+                            if (b.key.key != ImGuiKey_None) list.push_back({&b, b.key, it->label + "  " + format_value(*it, b.value)});
+                }
+    return list;
+}
+static bool same_key(const Keybind& a, const Keybind& b) { return a.key == b.key && a.mods == b.mods; }
+
+std::vector<std::string> key_conflicts(const Keybind& k, const void* id) {
+    std::vector<std::string> out;
+    if (k.key == ImGuiKey_None) return out;
+    for (const BoundKey& b : bound_keys())
+        if (b.id != id && same_key(b.key, k)) out.push_back(b.label);
+    return out;
+}
+
 bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -23528,6 +23647,28 @@ bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w) {
         }
         if (clicked && show > 0.5f) { *k = Keybind(ImGuiKey_None, k->mode); changed = true; }
         kw += 26_dp;
+    }
+    // the same key on another row: a warning sign (both keep working; the user may want that)
+    std::vector<std::string> others = ctx().capture_id == id ? std::vector<std::string>() : key_conflicts(*k, id);
+    if (!others.empty()) {
+        std::string list;
+        for (const std::string& o : others) list += (list.empty() ? "" : ", ") + o;
+        if (changed && k->key != ImGuiKey_None) {   // just bound: say so once
+            char title[96];
+            key_label(*k, title, sizeof title);
+            shell::notify(std::string(title) + " - " + ui_text("ui.key_shared"), list, shell::Toast::Warning);
+        }
+        if (labelled) {
+            ImVec2 wa(p.x + w - kw - 22_dp, p.y + (K_FIELD - 20_dp) * 0.5f);
+            ImGui::SetCursorScreenPos(wa);
+            ImGui::InvisibleButton("##shared", ImVec2(20_dp, 20_dp));
+            icon_centered(dl, wa + ImVec2(10_dp, 10_dp), 13_dp, col(T().warning), TS_ICON_ALERT_TRIANGLE);
+            if (ImGui::IsItemHovered()) {
+                std::string tipt = std::string(ui_text("ui.key_also")) + " " + list;
+                tip(true, (const void*)(uintptr_t)ImGui::GetItemID(), tipt.c_str());
+            }
+            kw += 22_dp;
+        }
     }
     if (labelled) row_label(dl, r, p, K_FIELD, hov ? 1.f : 0.f, w - kw - 8_dp);
     ImGui::SetCursorScreenPos(p);
@@ -25001,6 +25142,7 @@ bool draw_hosted(Row& it, float w, void* value) {
 static void confirm_popover(Row& it, ImVec2 p, float w, float h) {
     Context& c = ctx();
     if (!it.confirm_pending) return;
+    if (it.confirm_request) { popup_open("##confirm", false); it.confirm_request = false; }
     if (!popup_is_open("##confirm")) { it.confirm_pending = false; return; }
     const float pw = std::min(w, 280_dp), pad = 10_dp;
     if (!begin_popup_anim("##confirm", ImVec2(p.x + w - pw, p.y + h + 4_dp), pw, pad, 96_dp)) return;
@@ -25690,6 +25832,7 @@ void close_popover(const char* id) {
     if (it != p.end()) it->second.open = false;
 }
 bool popover_open(const char* id) { return popup_is_open(id); }
+bool any_popup_open() { return popups_visible() || modals_visible(); }
 
 bool begin_popover(const char* id, const PopoverOpts& o) {
     Context& c = ctx();
@@ -27369,6 +27512,14 @@ void Slider::clamp(float& value) const {
     value = on_step(value, min_, opts_.step);
 }
 void Slider::strings(Strings& s) { stop_strings(s, opts_, stop_src_); }
+bool Slider::step(float& value, int dir, bool big) {
+    float d = opts_.step > 0.f ? opts_.step : std::fabs(max_ - min_) / 100.f;
+    float nv = value + d * (big ? 10.f : 1.f) * (dir > 0 ? 1.f : -1.f);
+    nv = std::clamp(nv, std::min(min_, max_), std::max(min_, max_));
+    if (nv == value) return false;
+    value = nv;
+    return true;
+}
 std::string Slider::format(const float& value) const { return slider_text(fmt_, value, false); }
 
 float IntSlider::height(float width) const { (void)width; return ui::slider_height(opts_); }
@@ -27382,6 +27533,13 @@ void IntSlider::clamp(int& value) const {
     value = (int)std::lround(on_step((float)value, (float)min_, opts_.step));
 }
 void IntSlider::strings(Strings& s) { stop_strings(s, opts_, stop_src_); }
+bool IntSlider::step(int& value, int dir, bool big) {
+    int d = opts_.step >= 1.f ? (int)std::lround(opts_.step) : 1;
+    int nv = std::max(std::min(min_, max_), std::min(value + d * (big ? 10 : 1) * (dir > 0 ? 1 : -1), std::max(min_, max_)));
+    if (nv == value) return false;
+    value = nv;
+    return true;
+}
 std::string IntSlider::format(const int& value) const { return slider_text(fmt_, value, true); }
 
 float Range::height(float width) const { (void)width; return ui::slider_height(opts_); }
@@ -27467,6 +27625,13 @@ bool Stepper::draw(Ctx& c, int& value) {
 }
 
 void Stepper::clamp(int& value) const { value = std::max(min_, std::min(value, max_)); }
+bool Stepper::step(int& value, int dir, bool big) {
+    int s = opts_.step >= 1.f ? (int)std::lround(opts_.step) : step_;
+    int nv = std::max(min_, std::min(value + s * (big ? 10 : 1) * (dir > 0 ? 1 : -1), max_));
+    if (nv == value) return false;
+    value = nv;
+    return true;
+}
 std::string Stepper::format(const int& value) const {
     char b[64];
     snprintf(b, sizeof b, fmt_.c_str(), value);
@@ -28030,6 +28195,25 @@ std::vector<input::Bind> input::binds() {
     return out;
 }
 
+std::vector<input::Bind> input::bound_to(const Keybind& k) {
+    std::vector<Bind> out;
+    if (k.key == ImGuiKey_None) return out;
+    Context& c = ctx();
+    char kb[48];
+    key_label(k, kb, sizeof kb);
+    for (Bind& b : binds()) if (b.key == kb) out.push_back(b);
+    if (Setting* m = c.menu_key.setting()) {
+        const Keybind& mk = *(Keybind*)m->ptr();
+        std::string label = "Menu key";
+        for (auto& tab : c.tabs)
+            for (auto& sub : tab->subs_)
+                for (auto& g : sub->groups_)
+                    for (auto& it : g->items_) if (it->s == m) label = it->label;
+        if (mk.key == k.key && mk.mods == k.mods) out.insert(out.begin(), Bind{m->path, label, kb, false});
+    }
+    return out;
+}
+
 std::string input::key_name(const Keybind& k) {
     char b[64];
     key_label(k, b, sizeof b);
@@ -28471,7 +28655,8 @@ static void draw_menu() {
     }
     push_panel_fade(a);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings;
+    // NoNav: the menu's own focus (Options::navigation) takes the keyboard and gamepad, not ImGui's
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
     // A click on the menu focuses it at the end of the frame, which would raise it above a popup
     // that already put itself on top this frame: the popup vanished for one frame (a flicker) when
     // closed by clicking elsewhere. Popups are separate windows, so keep the menu from rising.
@@ -28572,7 +28757,7 @@ static void draw_menu() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20_dp, 18_dp));
     push_fade(0.25f + 0.75f * ease_out(pt));   // the page fades in when it changes
     // the content stops short of the right and bottom edges, leaving them to the resize handles
-    ImGui::BeginChild("##content", ImVec2(cw - 8_dp, ws.y - 62_dp - 6_dp), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground);
+    ImGui::BeginChild("##content", ImVec2(cw - 8_dp, ws.y - 62_dp - 6_dp), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav);
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(motion_px((1.f - ease_out(pt)) * 6_dp)));
     draw_content(ImGui::GetContentRegionAvail().x);
     ImGui::Dummy(ImVec2(1, 4_dp));
@@ -29660,6 +29845,43 @@ bool RowView::has_value() const { return row_->s != nullptr; }
 float RowView::height(float width) const { return item_height(*row_, width); }
 void RowView::draw(float width) const { draw_item(*row_, width); }
 ImGuiID RowView::id() const { return row_->uid; }
+
+bool RowView::focusable() const {
+    Row& it = *row_;
+    if (it.header || !item_visible(it) || !is_enabled(it)) return false;
+    if (it.group && it.group->header_ && !*(bool*)it.group->header_->ptr()) return false;   // the card's switch is off
+    return it.s ? true : it.comp->pressable_erased();
+}
+
+// A change from the keyboard or gamepad: on a copy, kept inside what the row allows, and through
+// Ref::confirm's question when the row has one.
+template <class F> static bool nav_change(Row& it, F&& edit) {
+    if (!it.s) return false;
+    Value v = get_value(it.s);
+    if (!edit(v.ptr())) return false;
+    clamp_value(it.s, v);
+    if (same_value(v, get_value(it.s))) return false;
+    if (!it.confirm.empty() && (!it.confirm_when || it.confirm_when(v.ptr()))) {
+        it.confirm_scratch = v;
+        it.confirm_pending = true;
+        it.confirm_request = true;   // the row opens its question when it next draws
+        return false;
+    }
+    store_value(it.s, v);
+    fire_changed(it.s);
+    return true;
+}
+
+bool RowView::step(int dir, bool big) const {
+    Row& it = *row_;
+    return nav_change(it, [&](void* p) { return it.comp->step_erased(p, dir, big); });
+}
+
+bool RowView::press() const {
+    Row& it = *row_;
+    if (!it.s) return it.comp->press_erased(nullptr);
+    return nav_change(it, [&](void* p) { return it.comp->press_erased(p); });
+}
 Group& RowView::group() const { return *row_->group; }
 
 bool RowView::matches(std::string_view query) const {
@@ -30091,6 +30313,10 @@ struct State {
     shell::RowView flash;           // a result opened from search pulses for a moment
     float flash_t = 0.f;
     bool flash_scroll = false;
+    // keyboard and gamepad focus on the open page (Options::navigation)
+    shell::RowView nav_row;         // the focused row
+    bool nav_visible = false;       // the ring shows (a key was pressed since the mouse last moved)
+    bool nav_scroll = false;        // bring the focused row into view
     // the Configs tab and Settings > Theme
     std::vector<config::Info> config_list, theme_list;
     int config_selected = -1, theme_selected = -1;
@@ -30565,6 +30791,17 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
             dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), style::col(t.accent, 0.16f * k * pulse + 0.04f * k), 8_rd);
         }
         it.draw(inner);
+        // the keyboard / gamepad focus ring
+        float nav = animation::anim(it.id() ^ 0xF0C5u, st.nav_visible && it == st.nav_row ? 1.f : 0.f, 22.f);
+        if (nav > 0.01f) {
+            Box ring(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp));
+            draw::stroke(ring, t.focus, 8_rd, 2_dp, nav, dl);
+        }
+        if (st.nav_scroll && it == st.nav_row) {   // into view when it's (partly) outside
+            float top = ImGui::GetWindowPos().y, bottom = top + ImGui::GetWindowHeight();
+            if (ip.y < top + 8_dp || ip.y + h > bottom - 8_dp) { ImGui::SetCursorScreenPos(ip); ImGui::SetScrollHereY(0.4f); }
+            st.nav_scroll = false;
+        }
         y += h + 6_dp;
     }
     ImGui::PopClipRect();
@@ -30603,6 +30840,78 @@ static void draw_groups(std::vector<CardSpec>& cards, float w) {
     float total = std::max(colh[0], colh[1]);
     ImGui::SetCursorScreenPos(origin);
     ImGui::Dummy(ImVec2(w, std::max(1.f, total - gap)));
+}
+
+// The keyboard and the gamepad on the open page: a focus ring between rows, Left / Right and
+// Enter / A on the focused one, tabs and subtabs from the shoulders.
+static void navigate(const std::vector<CardSpec>& cards) {
+    State& st = state();
+    ImGuiIO& io = ImGui::GetIO();
+    if (!shell::options().navigation) return;
+    if (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f || ImGui::IsMouseClicked(ImGuiMouseButton_Left)) st.nav_visible = false;
+    if (io.WantTextInput || ui::any_popup_open() || input::wants_keyboard()) return;
+    auto pressed = [](ImGuiKey k, bool repeat = true) { return ImGui::IsKeyPressed(k, repeat); };
+    std::vector<shell::RowView> rows;
+    for (const CardSpec& card : cards)
+        for (const shell::RowView& it : card.items) if (it.focusable()) rows.push_back(it);
+    int n = (int)rows.size(), cur = -1;
+    for (int i = 0; i < n; i++) if (rows[(size_t)i] == st.nav_row) cur = i;
+
+    // tabs and subtabs
+    int tab_dir = 0, sub_dir = 0;
+    if (pressed(ImGuiKey_Tab) && io.KeyCtrl) tab_dir = io.KeyShift ? -1 : 1;
+    if (pressed(ImGuiKey_GamepadL1, false)) tab_dir = -1;
+    if (pressed(ImGuiKey_GamepadR1, false)) tab_dir = 1;
+    if (pressed(ImGuiKey_GamepadL2, false)) sub_dir = -1;
+    if (pressed(ImGuiKey_GamepadR2, false)) sub_dir = 1;
+    if (tab_dir) {
+        std::vector<shell::Tab*> tabs = shell::tabs();
+        shell::Tab* now = shell::current_tab();
+        int at = 0;
+        for (int i = 0; i < (int)tabs.size(); i++) if (tabs[(size_t)i] == now) at = i;
+        if (!tabs.empty()) shell::open(*tabs[(size_t)((at + tab_dir + (int)tabs.size()) % (int)tabs.size())]);
+        st.nav_row = shell::RowView();
+        return;
+    }
+    if (sub_dir) {
+        if (shell::Tab* tab = shell::current_tab()) {
+            int ns = (int)tab->subtabs().size();
+            if (ns > 1) tab->set_current((tab->current() + sub_dir + ns) % ns);
+        }
+        st.nav_row = shell::RowView();
+        return;
+    }
+    // B steps back: hide the ring first, then close the menu
+    if (pressed(ImGuiKey_GamepadFaceRight, false)) {
+        if (st.nav_visible) st.nav_visible = false;
+        else shell::set_open(false);
+        return;
+    }
+    if (n == 0) return;
+    int move = 0;
+    if (pressed(ImGuiKey_DownArrow) || pressed(ImGuiKey_GamepadDpadDown) || pressed(ImGuiKey_GamepadLStickDown) || (pressed(ImGuiKey_Tab) && !io.KeyShift && !io.KeyCtrl)) move = 1;
+    if (pressed(ImGuiKey_UpArrow) || pressed(ImGuiKey_GamepadDpadUp) || pressed(ImGuiKey_GamepadLStickUp) || (pressed(ImGuiKey_Tab) && io.KeyShift && !io.KeyCtrl)) move = -1;
+    int dir = 0;
+    if (pressed(ImGuiKey_RightArrow) || pressed(ImGuiKey_GamepadDpadRight) || pressed(ImGuiKey_GamepadLStickRight)) dir = 1;
+    if (pressed(ImGuiKey_LeftArrow) || pressed(ImGuiKey_GamepadDpadLeft) || pressed(ImGuiKey_GamepadLStickLeft)) dir = -1;
+    bool press = pressed(ImGuiKey_Enter, false) || pressed(ImGuiKey_KeypadEnter, false) || pressed(ImGuiKey_Space, false) || pressed(ImGuiKey_GamepadFaceDown, false);
+    if (!move && !dir && !press) return;
+    // the first key only shows where the focus is (the row it was on, or the first)
+    if (!st.nav_visible || cur < 0) {
+        st.nav_row = rows[(size_t)(cur >= 0 ? cur : move < 0 ? n - 1 : 0)];
+        st.nav_visible = true;
+        st.nav_scroll = true;
+        return;
+    }
+    if (move) {
+        cur = std::min(std::max(cur + move, 0), n - 1);
+        st.nav_row = rows[(size_t)cur];
+        st.nav_scroll = true;
+        return;
+    }
+    bool big = io.KeyShift || ImGui::IsKeyDown(ImGuiKey_GamepadL1) || ImGui::IsKeyDown(ImGuiKey_GamepadR1);
+    if (dir) st.nav_row.step(dir, big);
+    if (press) st.nav_row.press();
 }
 
 } // namespace shell_ui
@@ -30671,6 +30980,7 @@ void draw_content(float w) {
             }
         }
     }
+    if (!search[0]) navigate(cards);
     draw_groups(cards, w);
 }
 
