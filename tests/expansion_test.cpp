@@ -280,6 +280,69 @@ void expansion_test(const ts::shell::Options& base) {
         g_host_ui = nullptr;
     }
 
+    // ---- fuzzy matching, gradients, plain-value rows, combos with options -------------------------
+    {
+        CHECK(ts::ui::match("Crosshair colour", "cross") > 0);
+        CHECK(ts::ui::match("Résumé", "resume") > 0);                 // accents don't matter
+        CHECK(ts::ui::match("Crosshair", "crosshiar") > 0);           // nor a swapped pair
+        CHECK(ts::ui::match("Aim assist", "aim smooth") < 0);         // every word must match
+        CHECK(ts::ui::match("Field of view", "field") > ts::ui::match("Battlefield", "field"));   // a word start ranks higher
+        CHECK(ts::ui::match("anything", "") == 0);
+
+        ts::Gradient g{{0.f, ImVec4(1, 0, 0, 1)}, {1.f, ImVec4(0, 0, 1, 1)}};
+        ImVec4 mid = g.eval(0.5f);
+        CHECK(near(mid.x, 0.5f) && near(mid.z, 0.5f) && near(g.eval(-1.f).x, 1.f) && near(g.eval(2.f).z, 1.f));
+        ts::Gradient messy{{0.8f, ImVec4(0, 1, 0, 1)}, {0.2f, ImVec4(1, 1, 1, 1)}, {1.5f, ImVec4(0, 0, 0, 1)}};
+        messy.normalize();
+        CHECK(messy.stops.size() == 3 && messy.stops[0].pos == 0.2f && messy.stops[2].pos == 1.f);
+
+        // a gradient setting survives a config round trip
+        auto& page = ts::shell::tab("Expansion2", TS_ICON_STAR);
+        auto& gg = page.group("Gradients");
+        auto heat = gg.gradient("heat", "Heat", g);
+        auto pick = gg.combo("pick", "Pick", std::vector<ts::ui::Option>{ts::ui::Option::heading("Close"), {"Knife", TS_ICON_SWORD}, {"Pistol", nullptr, false}, ts::ui::Option::separator(), "Rifle"}, 1);
+        auto name = gg.input("name", "Name").max_length(4).allow_chars("abc");
+        auto tags = gg.list("tags", "Tags", {"one"}).validate([](const std::string& s) { return s.size() > 5 ? "too long" : ""; });
+        heat.set(messy);
+        CHECK(ts::config::save("grad"));
+        heat.set(g);
+        CHECK(ts::config::load("grad"));
+        CHECK(heat.value().stops.size() == 3 && near(heat.value().stops[1].color.y, 1.f));
+        CHECK(pick.value() == 1);
+        (void)name;
+        (void)tags;
+        ts::shell::select("Expansion2");
+        frame(4);
+
+        // the plain-value forms of the built-in rows edit the caller's value
+        int steps = 3, sel = 0;
+        uint64_t mask = 0;
+        std::vector<std::string> items = {"a"};
+        float xy[2] = {1.f, 2.f};
+        bool drew = false;
+        g_host_ui = [&] {
+            ImGui::SetNextWindowPos(ImVec2(20, 20));
+            ImGui::SetNextWindowSize(ImVec2(360, 600));
+            ImGui::Begin("plain rows");
+            ts::ui::stepper("Steps", &steps, 0, 10);
+            ts::ui::radio("Mode", &sel, {"One", "Two"});
+            ts::ui::chips("Tags", &mask, {"x", "y"});
+            ts::ui::list("Items", &items);
+            ts::ui::vec2("Offset", xy);
+            ts::ui::progress("Loading", 0.4f);
+            ts::ui::alert("Heads up", "Something to know", ts::ui::Tone::Warning);
+            if (ts::ui::begin_section("More")) { ts::ui::tabs("##t", &sel, {"A", "B"}); ts::ui::end_section(); }
+            if (ts::ui::begin_table("##tbl", {"Name", "Value"})) { ts::ui::table_row({"fov", "90"}); ts::ui::end_table(); }
+            if (ts::ui::tree_node("Root", {.default_open = true})) { ts::ui::tree_node("Leaf", {.leaf = true}); ts::ui::tree_pop(); }
+            drew = true;
+            ImGui::End();
+        };
+        frame(4);
+        CHECK(drew && steps == 3 && items.size() == 1);
+        g_host_ui = nullptr;
+        frame(2);
+    }
+
     // ---- theme shape and tokens ------------------------------------------------------------------
     CHECK(near(ts::style::contrast(ImVec4(1, 1, 1, 1), ImVec4(0, 0, 0, 1)), 21.f));
     CHECK(near(ts::style::contrast(ImVec4(0.5f, 0.5f, 0.5f, 1), ImVec4(0.5f, 0.5f, 0.5f, 1)), 1.f));

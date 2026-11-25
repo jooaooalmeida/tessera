@@ -82,6 +82,8 @@ float draw_badge(ImDrawList* dl, ImVec2 left_center, const char* text, float alp
 // search: does `text` contain any of the current search words; draw highlights behind matches
 bool search_words(std::vector<std::string>& out);
 void highlight_matches(ImDrawList* dl, ImFont* f, float size, const Box& text_box, const char* text);
+// the same for a query of your own (a combo's search)
+void highlight_spans(ImDrawList* dl, ImFont* f, float size, const Box& text_box, const char* text, const char* query);
 
 // widgets.cpp
 float item_height(Row& it, float width);
@@ -165,8 +167,9 @@ RowSpec item_row(Row& it);   // a group row's label, tooltip and decorations
 bool toggle_core(const RowSpec& r, bool* v, float w, bool checkbox, float reserved = 0.f);
 enum { SliderFloat = 0, SliderInt = 1, SliderRange = 2 };
 bool slider_core(const RowSpec& r, int kind, void* v, float mn, float mx, const char* fmt, const ui::SliderOpts& o, detail::SliderState& st, float w, bool compact);
-bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<std::string>& options, float w, bool field_only, bool* opened = nullptr);
-bool input_core(const RowSpec& r, std::string* s, const char* hint, float w, bool on_enter = false);
+struct ComboState;
+bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<ui::Option>& options, float w, bool field_only, ComboState& st, bool* opened = nullptr);
+bool input_core(const RowSpec& r, std::string* s, const ui::InputOpts& o, float w);
 bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w);
 bool segmented_core(const RowSpec& r, int* v, const std::vector<std::string>& options, float w);
 float segmented_core_height(const RowSpec& r, const std::vector<std::string>& options, float w);
@@ -181,6 +184,12 @@ struct ColorEdit {
     bool alpha = true;
 };
 int color_button_core(ColorEdit& e, detail::ColorState& cs, const void* id, ImVec2 a, ImVec2 size);
+// the picker in its popup (id), under anchor (flips above when there's no room)
+int color_popup(ColorEdit& e, detail::ColorState& cs, const char* id, Box anchor);
+void sync_picker_hsv(detail::ColorState& cs, const ImVec4& c);   // before opening a picker on c
+bool gradient_core(const RowSpec& r, Gradient* g, float w, UiControlState& st);
+bool draw_hosted(Row& it, float w, void* value);
+void dialogs_frame();   // file dialogs' answers, on the main thread   // a component drawn on a plain value (ts::ui::stepper...)
 // more widgets (widgets_more.cpp)
 int segment_control(const char* id, const char* const* labels, int n, int sel, ImVec2 pos, ImVec2 size, float font_size);
 
@@ -240,8 +249,16 @@ void accent_presets_ui(float w);
 void theme_files_ui(float w);
 void apply_language_setting();                // load the language picked in Settings > Interface
 std::string lower_utf8(std::string_view s);   // case folding that keeps byte offsets (search)
+// accent and case folding for fuzzy matching: at[i] is the source byte offset of text[i]
+// (at.size() == text.size() + 1)
+struct Folded { std::string text; std::vector<uint32_t> at; };
+Folded fold_text(std::string_view s);
+// how well every word of query matches text (accents, case and small typos don't matter): -1 when
+// a word doesn't match, higher is better. spans: the matched byte ranges of text.
+int fuzzy_score(std::string_view text, std::string_view query, std::vector<std::pair<int, int>>* spans = nullptr);
 // config files (foundation/config.cpp)
 bool read_file(const std::filesystem::path& p, std::vector<uint8_t>& out);
+bool write_file(const std::filesystem::path& p, const std::vector<uint8_t>& bytes);   // atomically (a temporary, then renamed)
 std::filesystem::path local_path();           // the per-machine values file
 namespace detail { Setting* color_companion(Setting* s); }
 

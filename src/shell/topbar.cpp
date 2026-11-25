@@ -194,7 +194,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
     if (topbar_button("##theme", tb, bs, dark ? TS_ICON_MOON : TS_ICON_SUN, dark ? i18n::builtin("ui.to_light") : i18n::builtin("ui.to_dark"))) theme::set_dark(!dark);
 
     // --- search: a field when there's room, otherwise an icon that expands while in use --------
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) { st.search_open = true; st.search_focus = true; }
+    if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) { st.search_open = true; st.search_focus = true; }   // a text field (the code editor's find) keeps its own
     if (!search_field && !searching) {
         char hint[64];
         snprintf(hint, sizeof hint, i18n::builtin("ui.search_hint"), topbar_mod());

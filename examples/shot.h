@@ -8,6 +8,7 @@
 //     --drag X,Y,X2,Y2  press, move and keep holding (to capture a drag in progress)
 //     --dragrel X,Y,X2,Y2  the same, then release
 //     --key NAME        press a key after the clicks (ImGui key name: Tab, DownArrow, Enter...)
+//     --wheel X,Y,N     scroll the wheel N notches at a point (negative: down)
 //     --move X,Y        final mouse position (hover states)
 //     --crop X,Y,W,H    save only this region (points), at full pixel density
 //     --zoom N          upscale the saved image N times (nearest neighbour)
@@ -42,7 +43,7 @@ struct Args {
     int sub = 0;
     bool light = false, closed = false, toasts = false, shift = false;
     const char* search = nullptr;
-    struct Action { int kind; ImVec2 a, b; ImGuiKey key = ImGuiKey_None; };   // 0 click, 1 right click, 2 drag and hold, 3 drag and release, 4 key
+    struct Action { int kind; ImVec2 a, b; ImGuiKey key = ImGuiKey_None; };   // 0 click, 1 right click, 2 drag and hold, 3 drag and release, 4 key, 5 wheel
     std::vector<Action> actions;
     float crop[4] = {0, 0, 0, 0};
     int zoom = 1;
@@ -78,6 +79,7 @@ inline Args parse(int argc, char** argv) {
         else if (is("--rclick")) a.actions.push_back({1, parse_xy(argv[++i]), ImVec2()});
         else if (is("--key")) { Args::Action ac{4, ImVec2(), ImVec2()}; ac.key = key_by_name(argv[++i]); a.actions.push_back(ac); }
         else if (is("--drag") || is("--dragrel")) { int kind = strcmp(argv[i], "--drag") ? 3 : 2; float v[4] = {}; sscanf(argv[++i], "%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3]); a.actions.push_back({kind, ImVec2(v[0], v[1]), ImVec2(v[2], v[3])}); }
+        else if (is("--wheel")) { float v[3] = {}; sscanf(argv[++i], "%f,%f,%f", &v[0], &v[1], &v[2]); a.actions.push_back({5, ImVec2(v[0], v[1]), ImVec2(v[2], 0.f)}); }
         else if (is("--zoom")) a.zoom = atoi(argv[++i]);
         else if (is("--crop")) sscanf(argv[++i], "%f,%f,%f,%f", &a.crop[0], &a.crop[1], &a.crop[2], &a.crop[3]);
         else if (is("--move")) a.move = parse_xy(argv[++i]);
@@ -160,6 +162,10 @@ inline void input(const Args& a, int frame) {
             continue;
         }
         if (k == at - 1) io.AddMousePosEvent(ac.a.x, ac.a.y);
+        if (ac.kind == 5) {
+            if (k == at) io.AddMouseWheelEvent(0.f, ac.b.x);
+            continue;
+        }
         if (ac.kind >= 2) {   // 2 = drag and keep holding, 3 = drag and release
             if (k == at) io.AddMouseButtonEvent(0, true);
             if (k > at && k <= at + 10) { float t = (k - at) / 10.f; io.AddMousePosEvent(ac.a.x + (ac.b.x - ac.a.x) * t, ac.a.y + (ac.b.y - ac.a.y) * t); }

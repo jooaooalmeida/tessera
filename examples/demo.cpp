@@ -26,6 +26,15 @@ float g_time = 0.f;
 float g_download = 0.f;
 bool g_downloading = true;
 
+// a muted, wrapping line under plain-value controls
+void demo_hint(const char* text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ts::style::colors().muted);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::CalcItemWidth());   // inside the card
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+}
+
 // the Toolkit tab's player bar overlay and what it controls
 struct Player { bool playing = true, muted = false; float pos = 0.35f; int track = 1; } g_player;
 
@@ -247,6 +256,22 @@ void demo_build() {
     using namespace ts;
     using namespace ts::shell;
 
+#if defined(_WIN32)
+    // the colour picker's eyedropper: only the app can read the screen. This reads the desktop
+    // under the point (GDI), which covers the app's own window and anything behind it.
+    ui::set_eyedropper([](ImVec2 at, ImVec4* out) {
+        HWND hwnd = GetForegroundWindow();
+        POINT pt{(LONG)at.x, (LONG)at.y};
+        if (!hwnd || !ClientToScreen(hwnd, &pt)) return false;
+        HDC dc = GetDC(nullptr);
+        COLORREF c = GetPixel(dc, pt.x, pt.y);
+        ReleaseDC(nullptr, dc);
+        if (c == CLR_INVALID) return false;
+        *out = ImVec4(GetRValue(c) / 255.f, GetGValue(c) / 255.f, GetBValue(c) / 255.f, 1.f);
+        return true;
+    });
+#endif
+
     // profile: the status is a translatable text, e.g. for a subscription that ends:
     //   set_user("nova", i18n::text("demo.expires", "Expires {0}", {i18n::date(expiry_unix_time)}));
     set_user("nova", i18n::text("demo.plan", "Lifetime access"));
@@ -350,7 +375,15 @@ void demo_build() {
         in.input("name", "Display name", "nova", "Your name");
         in.textarea("bio", "About you", "", "A few words about yourself...", 4).tooltip("Multi-line text: Enter starts a new line.");
         in.keybind("shortcut", "Shortcut", ImGuiMod_Ctrl | ImGuiKey_K, BindMode::Toggle);
-        in.list("watch", "Watch list", {"Dune", "Arrival", "Blade Runner"}, "Add a film");
+        in.list("watch", "Watch list", {"Dune", "Arrival", "Blade Runner"}, "Add a film")
+            .validate([](const std::string& s) { return s.size() > 40 ? "Keep titles under 40 characters" : ""; })
+            .tooltip("Double-click an entry to edit it. Paste several lines to add them all. Entries are unique.");
+        in.input("api_key", "API key", "", "sk-...").password().local().tooltip("password(): dots, with an eye to peek. local(): never in shared configs.");
+        in.input("tag", "Clan tag", "", "4 letters").max_length(4).allow_chars("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+            .validate([](const std::string& s) { return !s.empty() && s.size() < 2 ? "At least 2 characters" : ""; })
+            .tooltip("max_length(4), allow_chars(A-Z 0-9) and validate(): try typing one letter.");
+        in.file("skybox", "Skybox image", "", {.filters = {{"Pictures", "*.png;*.jpg"}}, .title = "Pick a skybox", .hint = "No file"})
+            .tooltip("The system's file dialog, on its own thread so the frame never waits.");
         auto& code = lib.subtab("Inputs").group("Code", 0);
         code.code("shader", "Fragment shader",
                   "#version 330 core\n// tint everything with the accent\nuniform vec4 accent;\nout vec4 color;\n\nvoid main() {\n    color = mix(vec4(1.0), accent, 0.35);\n}\n",
@@ -381,6 +414,13 @@ void demo_build() {
         one.toggle("wifi", "Wi-Fi", true);
         one.checkbox("remember", "Remember me", true);
         one.combo("region", "Region", {"Europe", "North America", "South America", "Asia", "Oceania"}, 0);
+        one.combo("weapon", "Weapon", std::vector<ui::Option>{ui::Option::heading("Close range"), {"Knife", TS_ICON_SWORD}, {"Shotgun", TS_ICON_TARGET},
+                                                              ui::Option::heading("Long range"), {"Rifle", TS_ICON_CROSSHAIR}, {"Sniper", TS_ICON_SCAN, false},
+                                                              ui::Option::separator(), {"Grenade", TS_ICON_BOMB}}, 1)
+            .tooltip("ui::Option: icons, headings, a separator and a greyed-out option. Open it and use the arrow keys, or type a letter.");
+        one.combo("country", "Country", {"Argentina", "Australia", "Brazil", "Canada", "Deutschland", "Espa\xc3\xb1" "a", "France", "India", "Italia", "Japan",
+                                         "M\xc3\xa9xico", "Nederland", "Norge", "Polska", "Portugal", "S\xc3\xa3o Tom\xc3\xa9", "Sverige", "T\xc3\xbcrkiye", "United Kingdom", "United States"}, 4)
+            .tooltip("More than 10 options: a search field. Accents and small typos don't matter (try \"mexco\" or \"sao\").");
         one.segmented("align", "Alignment", {"Left", "Centre", "Right"}, 1);
         one.radio("plan", "Plan", {"Free", "Pro", "Team"}, 1).tooltip("Radio buttons: every option visible at once.");
         one.select("server", "Server", {"Frankfurt", "London", "New York", "Sao Paulo", "Singapore", "Sydney"}, 1, 4);
@@ -390,8 +430,10 @@ void demo_build() {
         many.chips("genres", "Genres", {"Action", "Comedy", "Drama", "Horror", "Sci-fi", "Romance", "Thriller", "Documentary"}, 0b10010)
             .tooltip("Chips: a visible alternative to a multi-select combo. Right-click to bind keys to a set.");
         many.chips("weekdays", "Active days", {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}, 0b0011111);
-        auto& curve = lib.subtab("Choices").group("Curves", 1);
+        auto& curve = lib.subtab("Choices").group("Curves and gradients", 1);
         curve.curve("ease", "Fade-in curve", ImVec4(0.42f, 0.f, 0.58f, 1.f));
+        curve.gradient("health", "Health colours", Gradient{{0.f, ImVec4(0.94f, 0.27f, 0.27f, 1.f)}, {0.5f, ImVec4(0.98f, 0.75f, 0.14f, 1.f)}, {1.f, ImVec4(0.06f, 0.73f, 0.51f, 1.f)}})
+            .tooltip("Drag a stop, click the bar to add one, click a stop for its colour, drag it off to remove it. Read it with value().eval(t).");
 
         // telling the user things
         auto& fb = lib.subtab("Feedback").group("Alerts", 0);
@@ -405,9 +447,11 @@ void demo_build() {
                  component::Tone::Info, TS_ICON_LANGUAGES);
 
         auto& st = lib.subtab("Feedback").group("Status", 1);
-        st.progress("Downloading assets", [] { return g_download; });
+        st.progress("Downloading assets", [] { return g_download; }, "%.0f%%", [] { g_downloading = false; notify("Download cancelled", {}, Toast::Warning, 2.f); });
         st.progress("Checking for updates", [] { return -1.f; }, "");
         st.info("Version", [] { return std::string(TESSERA_VERSION); }, TS_ICON_TAG);
+        st.info("Server ping", [] { static int ping = 38; static double at = 0; if (ImGui::GetTime() - at > 2.0) { at = ImGui::GetTime(); ping = 30 + (int)(at * 7) % 25; } return std::to_string(ping) + " ms"; }, TS_ICON_ACTIVITY,
+                [] { notify("Pinging...", {}, Toast::Info, 1.5f); });
         st.info("Frame rate", [] {
             char b[32];
             snprintf(b, sizeof b, "%.0f fps", ImGui::GetIO().Framerate);
@@ -627,8 +671,13 @@ void demo_build() {
             if (ui::begin_popover("more", {.width = 210, .align = 1.f})) {
                 ui::menu_header("Document", "3 pages");
                 if (ui::menu_item("Pin to top", {.icon = TS_ICON_BOOKMARK, .checked = pinned, .keep_open = true})) pinned = !pinned;
-                if (ui::menu_item("Copy link", {.icon = TS_ICON_LINK, .hint = "Ctrl+L"})) ts::shell::notify("Link copied", {}, ts::shell::Toast::Success, 2.f);
+                if (ui::menu_item("Copy link", {.icon = TS_ICON_LINK, .shortcut = ImGuiMod_Ctrl | ImGuiKey_L})) ts::shell::notify("Link copied", {}, ts::shell::Toast::Success, 2.f);
                 ui::menu_item("Share", {.icon = TS_ICON_SHARE, .enabled = false});
+                if (ui::begin_submenu("Export as", TS_ICON_DOWNLOAD)) {
+                    for (const char* f : {"PDF", "Markdown", "Plain text"})
+                        if (ui::menu_item(f)) ts::shell::notify("Exported", f, ts::shell::Toast::Success, 2.f);
+                    ui::end_submenu();
+                }
                 ui::menu_separator();
                 const char* sorts[] = {"Newest first", "Oldest first", "By name"};
                 for (int i = 0; i < 3; i++) if (ui::menu_item(sorts[i], {.checked = sort == i})) sort = i;
@@ -680,16 +729,23 @@ void demo_build() {
                 ui::segmented("How is it going?", &mood, {"Bad", "Fine", "Great"});
                 ImGui::Dummy(ImVec2(1, style::dp(4)));
                 ui::code_editor("##fbtext", &feedback, {.height = 150, .line_numbers = false});
-                ImGui::Dummy(ImVec2(1, style::dp(4)));
-                float w = ImGui::GetContentRegionAvail().x, bw = style::dp(110);
-                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + w - bw);
-                if (ui::button("Send##send", {.icon = TS_ICON_SEND, .primary = true, .size_px = ImVec2(bw, style::metrics().field)})) {
+                int k = ui::modal_footer({{.label = "Cancel"}, {.label = "Send", .icon = TS_ICON_SEND, .primary = true, .enabled = !feedback.empty()}});
+                if (k == 1) {
                     ts::shell::notify("Thanks!", "Your feedback was sent to nowhere.", ts::shell::Toast::Success, 2.5f);
                     feedback.clear();
-                    ui::close_modal();
                 }
+                if (k >= 0) ui::close_modal();
                 ui::end_modal();
             }
+        }, {.height = 32, .full_width = true});
+        u.custom_row([](component::Ctx& c) {
+            // a ready-made question: open it, then ask every frame
+            Box b = c.row;
+            ImGui::SetCursorScreenPos(b.min);
+            if (ui::button("Wipe saved data...##wipe", {.icon = TS_ICON_TRASH_2, .danger = true, .size_px = b.size()})) ui::open_modal("wipe");
+            ui::Answer a = ui::confirm("wipe", {.title = "Wipe saved data?", .message = "Every config, script and saved colour on this machine goes. This can't be undone (it's a demo: nothing goes).",
+                                                .yes = "Wipe", .danger = true, .icon = TS_ICON_TRIANGLE_ALERT});
+            if (a == ui::Answer::Yes) ts::shell::notify("Wiped (not really)", {}, ts::shell::Toast::Warning, 2.f);
         }, {.height = 32, .full_width = true});
         u.custom_row([](component::Ctx& c) {
             // ui::calendar on a plain int, outside any setting
@@ -704,6 +760,71 @@ void demo_build() {
             }
         }, {.height = 32, .full_width = true});
         u.text("Toolbars, popover menus, context menus, modals and calendars are plain ts::ui calls: they work in any ImGui window, not just the menu.");
+
+        // every ts::ui control on plain values: what an app uses in windows of its own
+        auto& pv = kit.group("Plain-value controls", 1);
+        pv.custom([](float) {
+            static float pos[3] = {12.5f, 0.f, -4.f}, size[2] = {320.f, 180.f}, sens = 1.25f;
+            static int tab = 0, steps = 3, plan = 1, day = component::today_days(), from = component::today_days() - 6, to = component::today_days();
+            static uint64_t tags = 0b101;
+            static std::vector<std::string> items = {"alpha", "beta"};
+            static Gradient heat;
+            static Curve ease;
+            static std::string path, notes, lua = "local speed = 10\nfunction tick(dt)\n    pos = pos + speed * dt\n    return pos +\nend\n";
+            ui::tabs("##pvtabs", &tab, {"Numbers", "Rows", "Layout", "Code"});
+            if (tab == 0) {
+                ui::drag("Sensitivity", &sens, {.min = 0.f, .max = 10.f});
+                ui::vec3("Position", pos, {.speed = 0.1f});
+                ui::vec2("Size", size, {.speed = 1.f, .min = 0.f, .fmt = "%.0f"});
+                ui::gradient("Heat", &heat);
+                demo_hint("Drag a number sideways (Shift: finer, Ctrl: faster), or click it to type.");
+            } else if (tab == 1) {
+                ui::stepper("Steps", &steps, 0, 10);
+                ui::radio("Plan", &plan, {"Free", "Pro", "Team"});
+                ui::chips("Tags", &tags, {"red", "green", "blue", "gold"});
+                ui::date("Day", &day);
+                ui::date_range("Period", &from, &to);
+                ui::list("Items", &items, "Add an item");
+                ui::curve("Ease", &ease);
+                ui::textarea("Notes", &notes, "Anything...", 3);
+                ui::file_field("Export to", &path, {.save = true, .filters = {{"Text", "*.txt"}}});
+                ui::progress("Syncing", std::fmod((float)ImGui::GetTime() * 0.1f, 1.f));
+                ui::alert("Plain values", "Each of these edits a variable of the app's own: no setting, no config.", ui::Tone::Success);
+            } else if (tab == 2) {
+                if (ui::begin_section("Display", true, TS_ICON_MONITOR)) {
+                    if (ui::begin_table("##modes", {"Mode", "Size", "Hz"}, {.sortable = true})) {
+                        ui::table_row({"Fullscreen", "2560x1440", "165"});
+                        ui::table_row({"Borderless", "2560x1440", "144"});
+                        ui::table_row({"Windowed", "1920x1080", "60"});
+                        ui::end_table();
+                    }
+                    ui::end_section();
+                }
+                if (ui::begin_section("Files", false, TS_ICON_FOLDER)) {
+                    static int picked = 2;
+                    bool clicked = false;
+                    if (ui::tree_node("configs", {.icon = TS_ICON_FOLDER, .default_open = true})) {
+                        const char* files[] = {"default.cfg", "legit.cfg", "rage.cfg"};
+                        for (int i = 0; i < 3; i++) {
+                            ui::tree_node(files[i], {.icon = TS_ICON_FILE, .leaf = true, .selected = picked == i}, &clicked);
+                            if (clicked) picked = i;
+                        }
+                        ui::tree_pop();
+                    }
+                    ui::tree_node("scripts", {.icon = TS_ICON_FOLDER});
+                    ui::end_section();
+                }
+            } else {
+                static int go = 0;
+                ui::CodeEditorOpts o{.language = &ui::CodeLanguage::lua(), .height = 150};
+                o.marks.push_back({.line = 4, .column = 16, .length = 1, .message = "unexpected 'end' after '+'"});
+                o.marks.push_back({.line = 1, .column = 7, .message = "'speed' could be a constant", .warning = true});
+                o.go_to_line = &go;
+                ui::code_editor("##lua", &lua, o);
+                if (ui::button("Go to the error##goerr", {.icon = TS_ICON_CIRCLE_ALERT})) go = 4;
+                demo_hint("Ctrl+F find, Ctrl+H replace, Ctrl+G go to line, Ctrl+/ comment, brackets highlight their match.");
+            }
+        });
     }
 
     // ---- Scripts: the opt-in Scripts tab. Tessera keeps the files and switches; the app runs them

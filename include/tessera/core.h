@@ -4,6 +4,7 @@
 #include "imgui.h"
 #include "icons.h"
 
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -60,8 +61,33 @@ struct Curve {
     bool operator!=(const Curve& o) const { return !(*this == o); }
 };
 
+// A colour gradient: stops along 0..1, each a position and a colour, blended in between. Up to 8 stops.
+//   ImVec4 c = health.eval(hp / 100.f);   // red at 0, green at 1
+struct Gradient {
+    struct Stop {
+        float pos = 0.f;
+        ImVec4 color = ImVec4(1, 1, 1, 1);
+    };
+    static constexpr int kMaxStops = 8;
+    std::vector<Stop> stops;
+    Gradient() : stops{{0.f, ImVec4(0.937f, 0.267f, 0.267f, 1.f)}, {1.f, ImVec4(0.063f, 0.725f, 0.506f, 1.f)}} {}
+    Gradient(std::initializer_list<Stop> s) : stops(s) {}
+    ImVec4 eval(float t) const;
+    // Make it valid: positions in 0..1 and sorted, between 2 and kMaxStops stops.
+    void normalize();
+    bool operator==(const Gradient& o) const {
+        if (stops.size() != o.stops.size()) return false;
+        for (size_t i = 0; i < stops.size(); i++) {
+            const Stop &a = stops[i], &b = o.stops[i];
+            if (a.pos != b.pos || a.color.x != b.color.x || a.color.y != b.color.y || a.color.z != b.color.z || a.color.w != b.color.w) return false;
+        }
+        return true;
+    }
+    bool operator!=(const Gradient& o) const { return !(*this == o); }
+};
+
 // The value types Tessera stores (a setting's kind).
-enum class Kind : uint8_t { Bool, Int, Float, Color, Key, Mask, Text, Vec2, List, Curve };
+enum class Kind : uint8_t { Bool, Int, Float, Color, Key, Mask, Text, Vec2, List, Curve, Gradient };
 
 // kind_of<T>::value: the Kind of a C++ value type (bool, int, float, ImVec4, Keybind, uint64_t,
 // std::string, ImVec2, std::vector<std::string>, Curve).
@@ -76,6 +102,7 @@ template <> struct kind_of<std::string> { static constexpr Kind value = Kind::Te
 template <> struct kind_of<ImVec2>      { static constexpr Kind value = Kind::Vec2; };
 template <> struct kind_of<std::vector<std::string>> { static constexpr Kind value = Kind::List; };
 template <> struct kind_of<Curve>       { static constexpr Kind value = Kind::Curve; };
+template <> struct kind_of<Gradient>    { static constexpr Kind value = Kind::Gradient; };
 
 // Private types the handles point at.
 struct Setting;
@@ -112,6 +139,10 @@ void row_log_scale(Row* it, bool on);
 void row_ticks(Row* it, int n);
 void row_stop(Row* it, float value, std::string_view label);
 void row_soft_range(Row* it, bool on);
+void row_password(Row* it, bool on);
+void row_max_length(Row* it, int n);
+void row_allow_chars(Row* it, std::string_view chars);
+void row_validate(Row* it, std::function<std::string(const std::string&)> fn);
 // Ref::confirm: when() gets a pointer to the new value (nullptr: always ask)
 void row_confirm(Row* it, std::string_view reason, std::function<bool(const void*)> when);
 } // namespace detail
@@ -204,6 +235,18 @@ public:
     Ref& stop(float value, std::string_view label) { detail::row_stop(row_, value, label); return *this; }
     // A typed value may go past min / max (the track still spans min..max). Configs keep it too.
     Ref& soft_range(bool on = true) { detail::row_soft_range(row_, on); return *this; }
+
+    // --- text fields (inputs, and the add field of lists); ignored by other rows ---
+    // Dots instead of the text, with an eye to show it; copying out is off. Still saved in configs
+    // as typed: keep real secrets out of settings (local() at least keeps it out of shared configs).
+    Ref& password(bool on = true) { detail::row_password(row_, on); return *this; }
+    // At most n bytes can be typed or pasted.
+    Ref& max_length(int n) { detail::row_max_length(row_, n); return *this; }
+    // Only these characters can be typed ("0123456789abcdefABCDEF").
+    Ref& allow_chars(std::string_view chars) { detail::row_allow_chars(row_, chars); return *this; }
+    // "" when the text is fine, else why it isn't: the field turns red and says so. A list refuses
+    // entries that aren't fine (and ones it already has).
+    Ref& validate(std::function<std::string(const std::string&)> fn) { detail::row_validate(row_, std::move(fn)); return *this; }
 
     // Ask before the user's change applies: a popover under the row says reason and offers Cancel /
     // Confirm, and the value only changes on Confirm (during a drag the row shows the new value, the

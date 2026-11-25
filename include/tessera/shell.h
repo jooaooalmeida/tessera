@@ -39,8 +39,13 @@ public:
     // Two-handle slider, value is (low, high); lo > hi is swapped.
     Ref<ImVec2> range(std::string_view id, std::string_view label, float min, float max, float lo, float hi, const char* fmt = "%.0f");
     Ref<int> combo(std::string_view id, std::string_view label, std::vector<std::string> options, int def = 0);
+    // With icons, greyed-out options, headings and separators (ui::Option).
+    Ref<int> combo(std::string_view id, std::string_view label, std::vector<ui::Option> options, int def = 0);
+    Ref<int> combo(std::string_view id, std::string_view label, std::initializer_list<const char*> options, int def = 0);
     // Multi-select combo, value is a bitmask (bit i = option i, up to 60 options).
     Ref<uint64_t> multi(std::string_view id, std::string_view label, std::vector<std::string> options, uint64_t def = 0);
+    Ref<uint64_t> multi(std::string_view id, std::string_view label, std::vector<ui::Option> options, uint64_t def = 0);
+    Ref<uint64_t> multi(std::string_view id, std::string_view label, std::initializer_list<const char*> options, uint64_t def = 0);
     // Always-visible list ("select box").
     Ref<int> select(std::string_view id, std::string_view label, std::vector<std::string> options, int def = 0, int rows = 4);
     // Inline pill of 2-5 options with a sliding highlight. Wraps under the label when narrow.
@@ -73,6 +78,10 @@ public:
     Ref<std::string> code(std::string_view id, std::string_view label, std::string def = {}, const ui::CodeLanguage* language = nullptr, int lines = 8);
     // A multi-line text field (component::TextArea).
     Ref<std::string> textarea(std::string_view id, std::string_view label, std::string def = {}, std::string hint = {}, int lines = 4);
+    // A colour gradient (component::GradientEditor). Read it with gradient.value().eval(t).
+    Ref<Gradient> gradient(std::string_view id, std::string_view label, Gradient def = {});
+    // A path with a button that opens the system's file dialog (component::FilePath).
+    Ref<std::string> file(std::string_view id, std::string_view label, std::string def = {}, ui::FileOpts opts = {});
     // A switch in the card header that enables or disables the whole group.
     Ref<bool> header_toggle(std::string_view id, bool def = true);
 
@@ -86,9 +95,11 @@ public:
     // A tinted callout: icon, bold title, wrapping body (component::Alert).
     Group& alert(std::string_view title, std::string_view body, component::Tone tone = component::Tone::Info, const char* icon = nullptr);
     // A progress bar; value() returns 0..1, or < 0 while unknown (component::Progress).
-    Group& progress(std::string_view label, std::function<float()> value, const char* fmt = "%.0f%%");
+    // cancel: an x after the bar that calls it; nullptr: none.
+    Group& progress(std::string_view label, std::function<float()> value, const char* fmt = "%.0f%%", std::function<void()> cancel = nullptr);
     // A read-only value beside the label, read every frame (component::Info).
-    Group& info(std::string_view label, std::function<std::string()> value, const char* icon = nullptr);
+    // Clicking the value copies it; refresh: a button after it that calls it.
+    Group& info(std::string_view label, std::function<std::string()> value, const char* icon = nullptr, std::function<void()> refresh = nullptr);
     // A row of any component, built-in or yours, editing a setting at this group's path + id with
     // default `def`; args go to C's constructor. The row gets the label (search highlight, modified
     // dot, badge), tooltip, right-click reset / copy / paste (and value binds when C::bindable()),

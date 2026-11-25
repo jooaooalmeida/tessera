@@ -83,6 +83,9 @@ class Base {
     // The slider options Ref::step / log_scale / ticks / stop / soft_range write to, if the
     // component has any. Default: nullptr (those calls do nothing).
     virtual ui::SliderOpts* slider_opts();
+    // The text field options Ref::password / max_length / allow_chars / validate write to, if the
+    // component has a text field. Default: nullptr (those calls do nothing).
+    virtual ui::InputOpts* input_opts();
     // After the row went back to its default (right-click Reset, or a reset of its card, page or
     // tab) or took a pasted value (right-click Paste, or a paste of its card, page or tab): drop
     // per-row state that no longer fits (a selection, a scroll position). Default: nothing.
@@ -229,6 +232,8 @@ A field that opens a list of options (Group::combo); the value is the option's i
 class Combo : public Component<int> {
     // options: their names as written in code (translated through the language file).
     explicit Combo(std::vector<std::string> options);
+    // With icons, greyed-out options, headings and separators (ui::Option).
+    explicit Combo(std::vector<ui::Option> options);
     Layout layout() const override;
     bool draw(Ctx& c, int& value) override;
     void clamp(int& value) const override;  // a valid index
@@ -257,6 +262,7 @@ A combo with a check box per option (Group::multi); the value is a bitmask (bit 
 class Multi : public Component<uint64_t> {
     // options: their names as written in code.
     explicit Multi(std::vector<std::string> options);
+    explicit Multi(std::vector<ui::Option> options);  // with icons, greying, headings
     Layout layout() const override;
     bool draw(Ctx& c, uint64_t& value) override;
     void clamp(uint64_t& value) const override;  // only bits of existing options
@@ -327,9 +333,10 @@ class Input : public Component<std::string> {
     explicit Input(std::string hint = {});
     Layout layout() const override;
     bool draw(Ctx& c, std::string& value) override;
+    ui::InputOpts* input_opts() override;
 ```
 
-An editable list of strings (Group::list): add, remove, drag to reorder.
+An editable list of strings (Group::list): add, remove, drag to reorder, double-click an entry to edit it. Pasting several lines into the add field adds each line. Entries are unique.
 
 ```cpp
 class List : public Component<std::vector<std::string>> {
@@ -338,6 +345,27 @@ class List : public Component<std::vector<std::string>> {
     float height(float width) const override;  // grows and shrinks with its rows
     Layout layout() const override;
     bool draw(Ctx& c, std::vector<std::string>& value) override;
+    ui::InputOpts* input_opts() override;  // the add field's (and the entry editor's)
+```
+
+A path with a browse button that opens the system's file dialog (Group::file).
+
+```cpp
+class FilePath : public Component<std::string> {
+    explicit FilePath(ui::FileOpts opts = {});
+    Layout layout() const override;
+    bool draw(Ctx& c, std::string& value) override;
+```
+
+A colour gradient (Group::gradient): drag stops, click the bar to add one, click a stop to pick its colour, drag it off (or right-click it) to remove it.
+
+```cpp
+class GradientEditor : public Component<Gradient> {
+    bool draw(Ctx& c, Gradient& value) override;
+    Layout layout() const override;
+    void clamp(Gradient& value) const override;
+    std::string format(const Gradient& value) const override;  // "3 stops"
+};
 ```
 
 A smoothing curve editor (Group::curve): click to add a point, drag to move it, double-click a point to remove it.
@@ -459,21 +487,19 @@ A progress bar with the label and a percentage above it (Group::progress). Displ
 class Progress : public Component<void> {
     // value: progress in 0..1, or a negative number while it's unknown (the bar then sweeps back and
     // forth). fmt: printf format of the percentage (0..100), "" to hide it.
-    explicit Progress(std::function<float()> value, std::string fmt = "%.0f%%");
+    // cancel: an x after the bar that calls it (stop a download); nullptr: none. While the value
+    // moves, the time left is estimated from its pace and shown beside the percentage.
+    explicit Progress(std::function<float()> value, std::string fmt = "%.0f%%", std::function<void()> cancel = nullptr)
+        : value_(std::move(value)), fmt_(std::move(fmt)), cancel_(std::move(cancel));
     float height(float width) const override;  // 38 design px
     Layout layout() const override;
     void draw(Ctx& c) override;
 ```
 
-The tone of an Alert: its colour and default icon.
+The tone of an Alert: its colour and default icon (ui::Tone).
 
 ```cpp
-enum class Tone : uint8_t {
-    Info,  // neutral information (style::Colors::info)
-    Success,  // something went well (success)
-    Warning,  // needs attention (warning)
-    Danger,  // something is wrong or destructive (danger)
-};
+using Tone = ui::Tone;
 ```
 
 A callout (Group::alert): a tinted box with an icon, a bold title (the row's label) and a wrapping body. Display-only.
@@ -494,7 +520,10 @@ A read-only value beside the label (Group::info): a version, a status, a count. 
 ```cpp
 class Info : public Component<void> {
     // value: the text shown on the right. icon: TS_ICON_* before it, or nullptr.
-    explicit Info(std::function<std::string()> value, const char* icon = nullptr);
+    // refresh: a button after the value that calls it (re-read a status); nullptr: none.
+    // Clicking the value copies it.
+    explicit Info(std::function<std::string()> value, const char* icon = nullptr, std::function<void()> refresh = nullptr)
+        : value_(std::move(value)), icon_(icon ? icon : ""), refresh_(std::move(refresh));
     float height(float width) const override;  // style::metrics().row
     Layout layout() const override;
     float control_width(float width) const override;  // the value's width, at most 60% of the row

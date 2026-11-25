@@ -64,7 +64,7 @@ void sanitize(Setting* s) {
 // ---------------------------------------------------------------------------------------------
 // A component's row: Tessera carves it, draws the label column (Layout::Label) and hands the rest
 // to the component, then fires the change.
-static void draw_component(Row& it, float w) {
+static bool draw_component(Row& it, float w) {
     component::Base& comp = *it.comp;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -111,7 +111,7 @@ static void draw_component(Row& it, float w) {
     // Ref::confirm: the control edits a copy, and the setting only changes once the user confirms
     const bool confirming = it.s && !it.confirm.empty();
     if (confirming && !it.confirm_gesture && !it.confirm_pending) it.confirm_scratch = get_value(it.s);
-    void* target = it.s ? (confirming ? it.confirm_scratch.ptr() : it.s->ptr()) : nullptr;
+    void* target = it.s ? (confirming ? it.confirm_scratch.ptr() : it.s->ptr()) : it.hosted;
     bool changed = comp.draw_erased(cx, target);
     ImGui::EndGroup();
     ImGui::PopID();
@@ -141,6 +141,19 @@ static void draw_component(Row& it, float w) {
     if (changed && it.s) fire_changed(it.s);
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(w, h));
+    return changed;
+}
+
+// A row that isn't in a group: a ts::ui control drawn by a component, on the caller's value.
+bool draw_hosted(Row& it, float w, void* value) {
+    Context& c = ctx();
+    bool was = c.in_widget;
+    c.in_widget = true;
+    it.hosted = value;
+    bool changed = draw_component(it, w);
+    it.hosted = nullptr;
+    c.in_widget = was;
+    return changed;
 }
 
 // Ref::confirm's question: the reason, the new value, Cancel / Confirm. Closing it any other way

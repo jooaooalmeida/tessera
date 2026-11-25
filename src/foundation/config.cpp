@@ -121,6 +121,16 @@ static void put_entry(std::vector<uint8_t>& o, Setting& s, const Value& v) {
         head(7); put_bytes(o, std::string(b.begin(), b.end()));
         break;
     }
+    case Kind::Gradient: {   // bytes: varint(pos * 1000), then RGBA, per stop
+        std::vector<uint8_t> b;
+        for (const Gradient::Stop& s : v.gr.stops) {
+            put_varint(b, (uint64_t)std::lround(saturate(s.pos) * 1000.f));
+            ImU32 u = ImGui::ColorConvertFloat4ToU32(s.color);
+            for (int i = 0; i < 4; i++) b.push_back((uint8_t)(u >> (8 * i)));
+        }
+        head(7); put_bytes(o, std::string(b.begin(), b.end()));
+        break;
+    }
     }
 }
 
@@ -212,7 +222,7 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
         case Kind::Color: return t == 4;
         case Kind::Key: return t == 5;
         case Kind::Vec2: return t == 6;
-        case Kind::Text: case Kind::List: case Kind::Curve: return t == 7;
+        case Kind::Text: case Kind::List: case Kind::Curve: case Kind::Gradient: return t == 7;
         }
         return false;
     };
@@ -261,6 +271,21 @@ bool decode_filtered(const uint8_t* data, size_t size, std::string* error, const
                     if (cr.ok) c.points.push_back(ImVec2(x, y));
                 }
                 if (cr.ok && c.points.size() >= 2) nv.cv = c;   // sanitize() below normalises it
+            }
+            break;
+        case Kind::Gradient:
+            if (v.type == 7) {
+                Reader gr{(const uint8_t*)v.t.data(), (const uint8_t*)v.t.data() + v.t.size()};
+                Gradient g;
+                g.stops.clear();
+                while (gr.ok && gr.p < gr.e && (int)g.stops.size() < Gradient::kMaxStops * 2) {
+                    float pos = (float)gr.varint() / 1000.f;
+                    if (gr.e - gr.p < 4) { gr.ok = false; break; }
+                    ImU32 u = (ImU32)gr.p[0] | ((ImU32)gr.p[1] << 8) | ((ImU32)gr.p[2] << 16) | ((ImU32)gr.p[3] << 24);
+                    gr.p += 4;
+                    if (gr.ok) g.stops.push_back({pos, ImGui::ColorConvertU32ToFloat4(u)});
+                }
+                if (gr.ok && g.stops.size() >= 2) { g.normalize(); nv.gr = g; }
             }
             break;
         }
@@ -337,7 +362,7 @@ static std::string clean_name(std::string_view n) {
     return r.substr(0, 48);
 }
 
-static bool write_file(const fs::path& p, const std::vector<uint8_t>& b) {
+bool write_file(const fs::path& p, const std::vector<uint8_t>& b) {
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
     fs::path tmp = p; tmp += ".tmp";

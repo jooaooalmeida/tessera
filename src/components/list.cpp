@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <unordered_map>
 
 namespace ts {
@@ -94,6 +95,14 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
     bool changed = false;
     int remove = -1;
     const float x0 = la.x + 3_dp, y0 = la.y + 3_dp, rw = w - 6_dp;
+    // what may go in: not there yet, and fine by the app's check
+    auto problem = [&](const std::string& s, int except) -> std::string {
+        if (s.empty()) return {};
+        for (int i = 0; i < (int)v.size(); i++) if (i != except && v[(size_t)i] == s) return i18n::builtin("ui.list_duplicate");
+        return opts_.validate ? opts_.validate(s) : std::string();
+    };
+    if (st.edit_row >= (int)v.size()) st.edit_row = -1;
+    float edit_y = -1.f;       // where the edited entry is drawn
     float drag_y = 0.f;        // its free position (pixels from y0)
     int drawn_drag = -1;       // index into rows
     // a row: a = appear (it grows in from its centre), lift_t = raised card, h_t / x_t = hover
@@ -133,12 +142,20 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
         float lift = animation::anim(ImGui::GetID("lift"), lifted ? 1.f : 0.f, 20.f);
         r.lift = lift;
         bool rhov = false, xhov = false;
-        if (r.alive) {
+        bool editing = r.alive && st.edit_row == i;
+        if (editing) edit_y = ry;
+        if (r.alive && !editing) {
             // the row (minus its remove button) is the drag handle
             ImGui::SetCursorScreenPos(ImVec2(x0, ry));
             ImGui::InvisibleButton("##row", ImVec2(rw - 30_dp, rh));
             rhov = ImGui::IsItemHovered();
             bool ract = ImGui::IsItemActive();
+            if (rhov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {   // edit it in place
+                st.edit_row = i;
+                st.edit_buf = v[(size_t)i];
+                st.edit_focus = true;
+                st.edit_frames = 0;
+            }
             if (ImGui::IsItemActivated()) st.drag_grab = ImGui::GetIO().MousePos.y - ry;
             if (ract && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3_dp)) st.drag_row = i;
             if (st.drag_row == i) {
@@ -177,7 +194,29 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
         ImGui::PopID();
         ImGui::PopID();
         if ((int)ri == drawn_drag) continue;   // drawn last, above the others
+        if (editing) continue;                 // the editor takes its place
         draw_row(r.key, ry, r.t, lift, hv, xh);
+    }
+    // the entry being edited: a field in its place. Enter or leaving it keeps the text (when it may
+    // go in), Esc drops it
+    if (st.edit_row >= 0 && edit_y >= 0.f && st.drag_row < 0) {
+        ImGui::SetCursorScreenPos(ImVec2(x0, std::round(edit_y + (rh - 32_dp) * 0.5f)));
+        ui::InputOpts eo = opts_;
+        eo.hint.clear();
+        eo.on_enter = true;
+        int row = st.edit_row;
+        eo.validate = [&](const std::string& s) { return problem(s, row); };
+        if (st.edit_focus) { ImGui::SetKeyboardFocusHere(); st.edit_focus = false; }
+        ui::set_next_width(rw);
+        bool enter = ui::input("##edit", &st.edit_buf, eo);
+        st.edit_frames++;
+        bool left = st.edit_frames > 2 && !ImGui::IsItemActive();
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape)) st.edit_row = -1;
+        else if (enter || left) {
+            std::string s = st.edit_buf;
+            if (!s.empty() && problem(s, row).empty() && s != v[(size_t)row]) { v[(size_t)row] = s; changed = true; }
+            st.edit_row = -1;
+        }
     }
     dl->PopClipRect();
     // the lifted row, above the rest (and not clipped by the box, so it can float over its edge)
@@ -189,16 +228,40 @@ bool List::draw(Ctx& cx, std::vector<std::string>& v) {
     const float fh = 32_dp, bw = 32_dp;
     float fw = w - bw - 6_dp;
     (void)fh;
+    // several lines pasted at once: one entry per line (the field itself only takes one line)
+    if (st.add_active && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_V)) {
+        const char* clip = ImGui::GetClipboardText();
+        if (clip && strchr(clip, '\n')) {
+            std::string line;
+            for (const char* p = clip;; p++) {
+                if (*p == '\n' || !*p) {
+                    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+                    size_t a = line.find_first_not_of(" \t");
+                    line = a == std::string::npos ? std::string() : line.substr(a);
+                    if (opts_.max_length > 0 && (int)line.size() > opts_.max_length) line.resize((size_t)opts_.max_length);
+                    if (!line.empty() && problem(line, -1).empty()) { v.push_back(line); changed = true; }
+                    line.clear();
+                    if (!*p) break;
+                } else line += *p;
+            }
+            ui::release_focus();
+            st.add_buf.clear();
+        }
+    }
     ImGui::SetCursorScreenPos(fa);
     ui::set_next_width(fw);
-    bool enter = ui::input("##add", &st.add_buf, hint_.empty() ? i18n::builtin("ui.list_add_hint") : hint_.c_str(), true);
+    ui::InputOpts ao = opts_;
+    if (ao.hint.empty()) ao.hint = i18n::builtin("ui.list_add_hint");
+    ao.on_enter = true;
+    ao.validate = [&](const std::string& s) { return problem(s, -1); };
+    bool enter = ui::input("##add", &st.add_buf, ao);
+    st.add_active = ImGui::IsItemActive();
     ImGui::SetCursorScreenPos(ImVec2(fa.x + fw + 6_dp, fa.y));
     bool add = ui::button("##addb", {.icon = TS_ICON_PLUS, .primary = true, .size = ImVec2(32.f, 32.f)});
     ui::tooltip(ImGui::IsItemHovered(), &st.add_buf, i18n::builtin("ui.list_add"));
     if ((add || enter) && !st.add_buf.empty()) {
         std::string s = st.add_buf.c_str();
-        if (std::find(v.begin(), v.end(), s) == v.end()) { v.push_back(s); changed = true; }
-        st.add_buf.clear();
+        if (problem(s, -1).empty()) { v.push_back(s); changed = true; st.add_buf.clear(); }   // a refused entry stays to be fixed
         if (enter) ImGui::SetKeyboardFocusHere(-1);
     }
     return changed;

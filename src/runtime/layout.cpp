@@ -107,6 +107,7 @@ static void assign_value(Kind kind, void* dst, const void* src) {
     case Kind::Vec2: *(ImVec2*)dst = *(const ImVec2*)src; break;
     case Kind::List: *(std::vector<std::string>*)dst = *(const std::vector<std::string>*)src; break;
     case Kind::Curve: *(Curve*)dst = *(const Curve*)src; normalize_curve(*(Curve*)dst); break;
+    case Kind::Gradient: *(Gradient*)dst = *(const Gradient*)src; ((Gradient*)dst)->normalize(); break;
     }
 }
 
@@ -159,6 +160,26 @@ Ref<int> shell::Group::combo(std::string_view id, std::string_view label, std::v
 Ref<uint64_t> shell::Group::multi(std::string_view id, std::string_view label, std::vector<std::string> o, uint64_t def) {
     IM_ASSERT(o.size() <= 60);
     return add<component::Multi>(id, label, def, std::move(o));
+}
+Ref<int> shell::Group::combo(std::string_view id, std::string_view label, std::vector<ui::Option> o, int def) {
+    return add<component::Combo>(id, label, def, std::move(o));
+}
+Ref<int> shell::Group::combo(std::string_view id, std::string_view label, std::initializer_list<const char*> o, int def) {
+    return combo(id, label, std::vector<std::string>(o.begin(), o.end()), def);
+}
+Ref<uint64_t> shell::Group::multi(std::string_view id, std::string_view label, std::vector<ui::Option> o, uint64_t def) {
+    IM_ASSERT(o.size() <= 60);
+    return add<component::Multi>(id, label, def, std::move(o));
+}
+Ref<uint64_t> shell::Group::multi(std::string_view id, std::string_view label, std::initializer_list<const char*> o, uint64_t def) {
+    return multi(id, label, std::vector<std::string>(o.begin(), o.end()), def);
+}
+Ref<Gradient> shell::Group::gradient(std::string_view id, std::string_view label, Gradient def) {
+    def.normalize();
+    return add<component::GradientEditor>(id, label, std::move(def));
+}
+Ref<std::string> shell::Group::file(std::string_view id, std::string_view label, std::string def, ui::FileOpts opts) {
+    return add<component::FilePath>(id, label, std::move(def), std::move(opts));
 }
 Ref<int> shell::Group::select(std::string_view id, std::string_view label, std::vector<std::string> o, int def, int rows) {
     return add<component::Select>(id, label, def, std::move(o), rows);
@@ -242,11 +263,11 @@ shell::Group& shell::Group::buttons(std::vector<component::ButtonItem> items) {
 shell::Group& shell::Group::alert(std::string_view title, std::string_view body, component::Tone tone, const char* icon) {
     return add<component::Alert>(title, tone, std::string(body), icon);
 }
-shell::Group& shell::Group::progress(std::string_view label, std::function<float()> value, const char* fmt) {
-    return add<component::Progress>(label, std::move(value), fmt ? fmt : "");
+shell::Group& shell::Group::progress(std::string_view label, std::function<float()> value, const char* fmt, std::function<void()> cancel) {
+    return add<component::Progress>(label, std::move(value), fmt ? fmt : "", std::move(cancel));
 }
-shell::Group& shell::Group::info(std::string_view label, std::function<std::string()> value, const char* icon) {
-    return add<component::Info>(label, std::move(value), icon);
+shell::Group& shell::Group::info(std::string_view label, std::function<std::string()> value, const char* icon, std::function<void()> refresh) {
+    return add<component::Info>(label, std::move(value), icon, std::move(refresh));
 }
 
 } // namespace ts

@@ -56,10 +56,11 @@ static void apply(Setting& s, const Value& v) {
 // A value as its widget shows it: On / Off, an option's name, the slider's format, a key chord...
 static std::string describe(Setting* s, const Value& v) {
     std::string r;
-    if (s->owner && s->owner->s == s && s->kind != Kind::Curve && s->kind != Kind::List && s->kind != Kind::Key) r = format_value(*s->owner, v);
+    if (s->owner && s->owner->s == s && s->kind != Kind::Curve && s->kind != Kind::Gradient && s->kind != Kind::List && s->kind != Kind::Key) r = format_value(*s->owner, v);
     else switch (s->kind) {
     case Kind::Key: { char b[64]; key_label(v.k, b, sizeof b); r = b; break; }
     case Kind::Curve: r = std::to_string(v.cv.points.size()) + " pts"; break;
+    case Kind::Gradient: r = std::to_string(v.gr.stops.size()) + " stops"; break;
     case Kind::List:
         for (size_t i = 0; i < v.l.size(); i++) r += (i ? ", " : "") + v.l[i];
         if (v.l.empty()) r = ui_text("ui.none");

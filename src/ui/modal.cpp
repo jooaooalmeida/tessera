@@ -142,6 +142,78 @@ bool begin_modal(const char* id, const ModalOpts& o) {
     return true;
 }
 
+int modal_footer(std::initializer_list<FooterButton> buttons) {
+    Context& c = ctx();
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    ImVec2 cur = ImGui::GetCursorScreenPos();
+    const float bh = 32_dp, gap = 8_dp;
+    float y = std::round(cur.y + std::max(0.f, avail.y - bh));
+    std::vector<float> widths;
+    float total = 0.f;
+    int enter = -1, i = 0;
+    for (const FooterButton& b : buttons) {
+        const char* label = b.label ? b.label : "";
+        float w = std::ceil((b.icon && *b.icon ? 23_dp : 0.f) + text_w(c.body, c.fs - 0.5_dp, label) + 28_dp);
+        w = std::max(w, 84_dp);
+        widths.push_back(w);
+        total += w + (i ? gap : 0.f);
+        if (b.primary && b.enabled) enter = i;
+        i++;
+    }
+    float x = std::round(cur.x + avail.x - total);
+    int hit = -1;
+    i = 0;
+    for (const FooterButton& b : buttons) {
+        ImGui::SetCursorScreenPos(ImVec2(x, y));
+        ImGui::PushID(i);
+        if (!b.enabled) ImGui::BeginDisabled();
+        char id[96];
+        snprintf(id, sizeof id, "%s##footer", b.label ? b.label : "");
+        if (button(id, {.icon = b.icon, .primary = b.primary, .danger = b.danger, .size_px = ImVec2(widths[(size_t)i], bh)}) && b.enabled) hit = i;
+        if (!b.enabled) ImGui::EndDisabled();
+        ImGui::PopID();
+        x += widths[(size_t)i] + gap;
+        i++;
+    }
+    if (hit < 0 && enter >= 0 && !ImGui::IsAnyItemActive() && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))) hit = enter;
+    ImGui::SetCursorScreenPos(ImVec2(cur.x, y + bh));
+    ImGui::Dummy(ImVec2(0.f, 0.f));
+    return hit;
+}
+
+Answer confirm(const char* id, const ConfirmOpts& o) {
+    Context& c = ctx();
+    static std::unordered_map<ImGuiID, bool> was_open;   // a close without an answer (X, Esc, backdrop) is a No
+    ImGuiID key = ImHashStr(id);
+    bool open_now = modal_open(id);
+    Answer a = Answer::None;
+    const float w = 400.f, pad = 18.f;
+    float text_h = 0.f;
+    if (o.message && *o.message && c.body) text_h = c.body->CalcTextSizeA(c.fs, FLT_MAX, dp(w - pad * 2.f), o.message).y / dp(1.f);
+    float h = 52.f + pad * 2.f + text_h + 18.f + 32.f;
+    ModalOpts mo;
+    mo.title = o.title ? o.title : i18n::builtin("ui.confirm");
+    mo.icon = o.icon;
+    mo.size = ImVec2(w, h);
+    mo.padding = pad;
+    if (begin_modal(id, mo)) {
+        if (o.message && *o.message) {
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            float tw = ImGui::GetContentRegionAvail().x;
+            add_text(ImGui::GetWindowDrawList(), c.body, c.fs, p, col(T().muted), o.message, nullptr, tw);
+            ImGui::Dummy(ImVec2(tw, dp(text_h)));
+        }
+        int k = modal_footer({{.label = o.no ? o.no : i18n::builtin("ui.cancel")},
+                              {.label = o.yes ? o.yes : i18n::builtin("ui.confirm"), .icon = o.danger ? TS_ICON_TRASH_2 : nullptr, .primary = !o.danger, .danger = o.danger}});
+        if (k >= 0) { a = k == 1 ? Answer::Yes : Answer::No; close_modal(); }
+        end_modal();
+    }
+    bool& was = was_open[key];
+    if (was && !open_now && a == Answer::None) a = Answer::No;
+    was = modal_open(id);
+    return a;
+}
+
 void end_modal() {
     Context& c = ctx();
     ImGui::PopID();

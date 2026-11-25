@@ -21,11 +21,37 @@ struct ColorState {
 };
 } // namespace detail
 
+// An open combo list: the highlighted option, what was typed to jump, the search.
+struct ComboState {
+    int hl = -1;                 // the highlighted option (keyboard and mouse)
+    std::string typed;           // letters typed to jump (short lists)
+    double typed_at = -10.0;
+    std::string search;          // the search field (long lists)
+    bool focus_search = false, was_open = false, scroll_to_hl = false;
+};
+// A dragged number: typing into it, and the drag's start.
+struct DragState {
+    bool editing = false, focus = false;
+    char buf[32] = {};
+    float start = 0.f;           // the value when the drag began
+    float travel = 0.f;          // pixels dragged (a click without travel types instead)
+    int edit_frames = 0;         // frames since typing began
+};
+// ui::begin_section's frame, closed by end_section
+struct SectionFrame {
+    ImVec2 start;                // where the content starts
+    float w = 0.f, t = 1.f;      // width, open animation
+    ImGuiID height_id = 0;       // the content's height, measured each frame (state storage)
+    bool clipped = false, pushed_scope = false;
+};
 // What a ts::ui control keeps between frames (in the context, by id): the slider's inline
-// editor and dragged knob, the colour picker's hue and edited stop.
+// editor and dragged knob, the colour picker's hue and edited stop, the combo's list.
 struct UiControlState {
     detail::SliderState slider;
     detail::ColorState color;
+    ComboState combo;
+    DragState drag[4];
+    int stop = -1;               // gradient: the stop being dragged / picked
 };
 
 namespace detail {
@@ -42,6 +68,7 @@ struct Row {
     ImGuiID uid = 0;
     std::unique_ptr<component::Base> comp;   // what the row is
     bool header = false;        // owns its group's header switch: hidden, the card header draws it
+    void* hosted = nullptr;     // a ts::ui control's value while it draws (rows outside groups)
 
     // runtime
     detail::ColorState color_state;     // the attached swatch's picker (phase 4: attachments)

@@ -45,10 +45,30 @@ struct Curve {
 };
 ```
 
+A colour gradient: stops along 0..1, each a position and a colour, blended in between. Up to 8 stops. ImVec4 c = health.eval(hp / 100.f);   // red at 0, green at 1
+
+```cpp
+struct Gradient {
+    struct Stop {
+        float pos = 0.f;
+        ImVec4 color = ImVec4(1, 1, 1, 1);
+    };
+    static constexpr int kMaxStops = 8;
+    std::vector<Stop> stops;
+    Gradient() : stops{{0.f, ImVec4(0.937f, 0.267f, 0.267f, 1.f)}, {1.f, ImVec4(0.063f, 0.725f, 0.506f, 1.f)}} {}
+    Gradient(std::initializer_list<Stop> s);
+    ImVec4 eval(float t) const;
+    // Make it valid: positions in 0..1 and sorted, between 2 and kMaxStops stops.
+    void normalize();
+    bool operator==(const Gradient& o) const;
+    bool operator!=(const Gradient& o) const;
+};
+```
+
 The value types Tessera stores (a setting's kind).
 
 ```cpp
-enum class Kind : uint8_t { Bool, Int, Float, Color, Key, Mask, Text, Vec2, List, Curve };
+enum class Kind : uint8_t { Bool, Int, Float, Color, Key, Mask, Text, Vec2, List, Curve, Gradient };
 ```
 
 kind_of<T>::value: the Kind of a C++ value type (bool, int, float, ImVec4, Keybind, uint64_t, std::string, ImVec2, std::vector<std::string>, Curve).
@@ -65,6 +85,7 @@ template <> struct kind_of<std::string> { static constexpr Kind value = Kind::Te
 template <> struct kind_of<ImVec2>      { static constexpr Kind value = Kind::Vec2; };
 template <> struct kind_of<std::vector<std::string>> { static constexpr Kind value = Kind::List; };
 template <> struct kind_of<Curve>       { static constexpr Kind value = Kind::Curve; };
+template <> struct kind_of<Gradient>    { static constexpr Kind value = Kind::Gradient; };
 ```
 
 Private types the handles point at.

@@ -116,6 +116,17 @@ struct UiState {
     ImGuiKey capture_mod = ImGuiKey_None;   // a modifier pressed alone: bound on release
     bool capture_in_menu = false;           // the capturing chip is in the menu (not a host window)
     MirrorState mirror;                     // right-to-left layout of the menu
+    std::vector<SectionFrame> sections;     // ui::begin_section frames
+    std::vector<bool> tables;               // ui::begin_table: whether each pushed Tessera's style
+    int color_tab = 1;                      // the colour picker's tab: 0 palette, 1 custom
+    std::vector<ImVec4> recent_colors;      // picked lately (newest first)
+    std::vector<ImVec4> saved_colors;       // the user's swatches (saved per machine)
+    bool saved_colors_loaded = false;
+    ui::Eyedropper eyedropper;              // ui::set_eyedropper
+    bool eyedropping = false;               // the picker's eyedropper is waiting for a click
+    ImGuiID eyedrop_owner = 0;              // the picker that asked
+    ImVec4 eyedrop_color = ImVec4(0, 0, 0, 0);   // what it picked (taken by the owner)
+    bool eyedrop_done = false;
 };
 
 // overlays/*: overlays and toasts
