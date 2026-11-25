@@ -280,7 +280,19 @@ if (!io.WantCaptureMouse)    handle_game_mouse();
 if (!io.WantCaptureKeyboard) handle_game_keys();
 ```
 
-`ts::shell::is_open()` tells you whether the menu is showing, for example to free the cursor in a game.
+`ts::shell::is_open()` tells you whether the menu is showing, for example to free the cursor in a game;
+`opt.on_open` and `opt.on_close` call you when it changes.
+
+The menu also works from the keyboard and a gamepad (arrows / D-pad between rows, Enter / A,
+Esc / B; F1 lists everything). For the gamepad, turn on ImGui's gamepad navigation, which your
+platform backend feeds:
+
+```cpp
+ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+```
+
+Tessera only reads the pad; keeping those buttons from also reaching your game is up to the app
+(`ts::shell::is_open()`). `opt.navigation = false` turns the focus ring off.
 
 `ts::input::wants_mouse()` and `ts::input::wants_keyboard()` are the Tessera-aware versions of those flags:
 they also count toasts, open popovers, overlay drags, interactive overlays and key capture.
@@ -294,9 +306,10 @@ an idle stretch still animates instead of jumping to the end.
 | what | where | when |
 |---|---|---|
 | configs users save | `configs/*.tcfg` | the Configs tab |
+| the previous versions of a config (up to 10, at least 5 minutes apart) | `configs/.backups/<name>/*.tcfg` | before a save replaces a config |
 | per-machine settings: theme, scale, menu key, positions, the last config | `configs/.interface` | automatically, shortly after a change |
 | saved themes | `configs/themes/*.ttheme` | Settings > Theme |
-| scripts (with `ts::scripts::enable`) | `scripts/*.lua` (your `dir` and `extension`) | the Scripts tab |
+| scripts (with `ts::scripts::enable`) | `scripts/*.lua` and `scripts/<folder>/*.lua` (your `dir` and `extension`) | the Scripts tab |
 
 Paths are relative to the working directory. Set `opt.config_dir` to put them elsewhere, for
 example in the user's app-data folder. Translations are read from `opt.language_dir` (`lang/` by
@@ -619,9 +632,46 @@ ts::scripts::enable({
 });
 ```
 
-The callbacks run however a switch changes: a click, undo, or loading a config. The editor itself
-is `ts::ui::code_editor()` inside `ts::ui::begin_modal()`, and both work in your own windows too.
-`Group::code()` is the same editor as a row.
+The callbacks run however a switch changes: a click, undo, or loading a config. `on_save` also
+runs when a script that's on is changed by another editor (`.watch = false` turns that off). The
+editor itself is `ts::ui::code_editor()` inside `ts::ui::begin_modal()`, and both work in your own
+windows too. `Group::code()` is the same editor as a row.
+
+A script can describe itself in comments at its top, and the Scripts tab shows it:
+
+```lua
+-- @name Auto pistol
+-- @description Fires as fast as the game allows.
+-- @author nova
+-- @version 1.2
+```
+
+What your runtime hears from a script goes back to the user through two calls: its output and
+errors into the log the editor shows, and its settings into a card under the list while it's on
+(saved with configs under the script's name; declaring them again on a reload keeps the values):
+
+```cpp
+// from your Lua bindings
+ts::scripts::log(name, text, ts::scripts::Level::Warning);
+auto& g = ts::scripts::group(name);
+auto delay = g.slider("delay", "Delay", 0, 500, 50);
+```
+
+### Connecting a backend
+
+Tessera stays a UI library: anything that needs a server, an account or a file format of your
+own is a hook you fill in.
+
+- **Who made a config:** `ts::config::set_author(id)` stamps your user id into the configs this
+  user saves; `ts::config::set_author_resolver(fn)` turns an id into a name, a detail line
+  ("Verified") and a picture (`ts::image`) when the Configs tab needs one. Return false while you're
+  still fetching; Tessera asks again a few seconds later, or right away after
+  `ts::config::refresh_authors()`.
+- **Progress and actions in toasts:** `auto t = ts::shell::notify("Uploading", {.progress = 0.f});`
+  then `t.progress(p)` as your upload advances; `.actions = {{"Undo", [] { ... }}}` adds buttons.
+- **A blurred background behind the menu:** `ts::shell::set_blur_hook(fn)` receives the screen
+  rectangles to blur from inside ImGui's draw data; `examples/win32_dx11/blur_dx11.h`,
+  `examples/glfw_opengl3/blur_gl3.h` and `examples/glfw_metal/blur_metal.h` are ready-made hooks.
 
 ### Sharper text with FreeType
 

@@ -72,14 +72,35 @@ Tessera builds its own features from the same public layers you get:
   configs, and pasting only changes the settings the copy covers. Which cards offer this is set
   when a group is made (`group("Library", 2, false)` for a list of files or a status card); those
   cards stay out of their page's and tab's reset / copy / paste too.
-- **Search** (Ctrl+F) across every tab, by any words in any order. Matches are highlighted,
-  results show where they live (Aim > General), arrow keys pick one and Enter jumps to it.
-- **Notifications:** info / success / warning / error toasts that stack, pause on hover, close on click.
+- **Search** (Ctrl+F) across every tab, by any words in any order, ignoring case and accents and
+  forgiving a typo in longer words ("feild of veiw" finds Field of view). Matches are highlighted,
+  results show where they live (Aim > General), arrow keys pick one and Enter jumps to it. The
+  empty search field offers recent searches. Rows can carry extra `keywords` or stay out of search.
+- **Keyboard and gamepad:** arrows, Tab or the D-pad move a focus ring between rows,
+  Left / Right change the focused value, Enter / Space / A press it, Ctrl+Tab or the shoulder
+  buttons change tab, the triggers change subtab and Esc / B backs out. Key binds take gamepad
+  buttons, and binding a key that's already used warns (a triangle on both rows) without
+  stopping you: two features on one key is allowed.
+- **Shortcuts overlay** (F1, or the profile menu; `shell::show_help()`): the menu's keys, the
+  gamepad and every key bind the user has set.
+- **Notifications:** info / success / warning / error toasts that stack in the corner the user
+  picks, pause on hover and close on click. `notify()` returns a handle to update, keep or dismiss
+  a toast; toasts can carry up to three buttons ("Undo"), a progress bar that keeps them up until
+  the work is done, a sticky mode, and repeats merge into one toast with a count.
+- **See-through menu and overlays:** Settings > Appearance sets the menu's and the overlays'
+  opacity, and with a blur hook from the host (`shell::set_blur_hook`) what's behind them is
+  blurred. `examples/` has the hook for Direct3D 11, OpenGL 3 and Metal.
+- **Open / close callbacks:** `Options::on_open` and `Options::on_close` (pause the game, show the
+  cursor).
 - **Popups** animate in and out, close on an outside click or Esc, and the control that opened one
   closes it again.
 - **Overlays** drawn even when the menu is closed: watermark (user, fps, ping, clock), live graph,
   keybind list (only the binds in effect, or every bind while you learn them), spectator list, or
-  your own. Drag them while the menu is open; hold Shift to snap. Hosts choose which built-ins
+  your own. Drag them while the menu is open; they snap to each other's edges (Shift: to a grid,
+  Alt: free). Right-click one for its options, its own size and opacity, Lock position, Reset and
+  Hide; Settings > Overlays only switches them on. The graph takes several series, bars or a
+  line, a dashed threshold and a min / avg / max footer; the watermark's segments can be picked
+  and reordered. Hosts choose which built-ins
   they get: `opt.watermark = false` drops the watermark, and the keybind list only appears once
   the app has a key bind (`opt.keybind_list` forces it on or off). Settings > Overlays hides
   itself while there are no overlays. With `ts::overlay::Opts` an overlay can also be host UI:
@@ -100,11 +121,18 @@ Tessera builds its own features from the same public layers you get:
 - **Configs** (a tab of their own; `opt.configs = false` leaves it out): a library of saved
   configs with load / save in place, rename, delete with a confirming second click, copy and paste
   as text, reset, and an unsaved-changes dot on the tab. The last config loads again on start.
+  Search, sort (newest, name, author) and favourites; opt-in autosave; a backup of the previous
+  version on each save, restorable from a config's right-click menu. A config records only an
+  author id (`config::set_author`); names, details and pictures come from your backend through
+  `config::set_author_resolver`, so sharing, accounts and verification stay the app's.
   Theme, accent, scale, menu key and overlay positions are per-machine and save themselves.
 - **Scripts** (opt-in, `ts::scripts::enable`): script files in a folder, switched on and off
   (saved with configs, undoable), created, renamed and deleted in the Scripts tab and edited in a
   code editor over the menu. Tessera calls the app back when a script is switched on, off or
-  saved; running it is the app's job.
+  saved (also when it's edited in another editor); running it is the app's job. Scripts describe
+  themselves in comments at their top (`-- @name`, `@description`, `@author`, `@version`), can
+  sit in subfolders, keep a log the editor shows (`scripts::log`), and can declare settings of
+  their own (`scripts::group(name)`) that appear while they're on and save with configs.
 - **Themes:** six presets (Graphite, Midnight, Carbon, Paper, Sand, Mist), an editor for every
   neutral of both the dark and the light palette, a runtime accent (which can also be animated),
   and theme files you can save, load and share as text.
@@ -374,6 +402,20 @@ on stderr. When a setting's meaning changes, give it a new id.
 
 The clipboard text is the same bytes in base85 (Z85 alphabet: no quotes, backslashes or
 spaces). An untouched config is 3 characters; 13 changed values come to about 100.
+
+## Benchmarks
+
+`tessera_bench` (bench/bench.cpp) runs the menu headless and reports CPU time per frame and the
+size of the draw data, plus search, config save / load, undo and matching:
+
+```sh
+cmake --build build --config Release --target tessera_bench
+./build/Release/tessera_bench            # --quick for fewer frames, --csv out.csv to compare runs
+```
+
+On a Ryzen 5 5600X (Release, Windows), the menu closed with three overlays takes about 0.14 ms
+a frame, a page of 32 rows 0.25 ms, a page of 600 rows 0.28 ms (cards and rows out of view aren't
+drawn), and search results over 4,600 rows 0.5 ms (4 ms on the frame a letter is typed).
 
 ## Other backends
 

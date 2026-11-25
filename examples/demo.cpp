@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <string>
 #include <tessera/tessera.h>
@@ -724,6 +725,40 @@ void demo_build() {
             draw::text_in(Box(c.row.min, ImVec2(c.row.max.x, c.row.min.y + style::dp(14))), "hover: a spring follows the mouse",
                           {.color = t.faint, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = c.dl});
         }, {.height = 44, .full_width = true});
+        r.custom_row([](component::Ctx& c) {
+            // a click replays: a tween slides the bar, five dots pop in one after another (stagger),
+            // and the ring beats through keyframes; reduce motion finishes them at once
+            static animation::Tween intro;
+            const style::Colors& t = style::colors();
+            bool hov = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(c.row.min, c.row.max);
+            if (intro.start < 0.0 || (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left))) intro.play(1.2f);
+            Box b = c.row.inset(style::dp(10), style::dp(16));
+            b.max.y = b.min.y + style::dp(22);
+            float k = intro.t();
+            Box bar = b.take_left(b.w() * 0.4f, style::dp(14));
+            c.dl->AddRectFilled(bar.min, bar.max, style::col(t.raised), style::dp(6));
+            c.dl->AddRectFilled(bar.min, ImVec2(bar.min.x + bar.w() * k, bar.max.y), style::col(style::accent()), style::dp(6));
+            Box dots = b.take_left(b.w() * 0.55f, style::dp(14));
+            for (int i = 0; i < 5; i++) {
+                float e = animation::stagger(intro.linear(), i, 5, 0.6f);
+                ImVec2 p(dots.min.x + dots.w() * (i + 0.5f) / 5.f, dots.center().y);
+                c.dl->AddCircleFilled(p, style::dp(6) * animation::ease_out(e), style::col(style::accent(), 0.4f + 0.6f * e));
+            }
+            static const std::vector<animation::Keyframe> beat = {{0.f, 1.f}, {0.15f, 1.35f, ImVec4(0.3f, 0.f, 0.3f, 1.f)}, {0.3f, 1.f}, {0.45f, 1.2f}, {0.7f, 1.f}, {1.6f, 1.f}};
+            float s = animation::reduced() ? 1.f : animation::keyframes(beat, std::fmod((float)animation::time(), 1.6f));
+            if (!animation::reduced()) animation::moving();
+            c.dl->AddCircle(b.center(), style::dp(7) * s, style::col(t.danger), 0, style::dp(2));
+            draw::text_in(Box(c.row.min, ImVec2(c.row.max.x, c.row.min.y + style::dp(14))), "click: a tween, a stagger and keyframes",
+                          {.color = t.faint, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = c.dl});
+        }, {.height = 54, .full_width = true});
+        r.custom_row([](component::Ctx& c) {
+            // plural forms and relative time, both following the language file
+            static const int64_t started = (int64_t)std::time(nullptr);
+            int64_t now = (int64_t)std::time(nullptr);
+            std::string line = i18n::plural("demo.files", (int64_t)(now - started) % 7, "{0} file", "{0} files") +
+                               "  -  " + i18n::ago(started - 3 * 3600) + "  -  " + i18n::ago(started - 9 * 86400, true);
+            draw::text_in(c.row.inset(style::dp(10), 0.f), line.c_str(), {.color = style::colors().muted, .size = style::TextSize::Small, .dl = c.dl});
+        }, {.height = 26, .full_width = true});
 
         // a component of the app's own (Stars, above): a peer of the built-in components
         r.add<Stars>("rating", "Rating", 3).tooltip("A component class of the app's own: hover previews, click sets, right-click resets or binds keys.");
