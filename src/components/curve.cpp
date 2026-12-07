@@ -23,6 +23,25 @@ float CurveEditor::height(float width) const {
 
 void CurveEditor::clamp(Curve& value) const { value.normalize(); }
 
+// Presets in the right-click menu (CSS easing curves).
+bool CurveEditor::menu(Curve& value) {
+    struct Preset { const char* key; ImVec4 bezier; bool linear; };
+    static const Preset presets[] = {
+        {"ui.curve_linear", ImVec4(0.f, 0.f, 1.f, 1.f), true},
+        {"ui.curve_ease_in", ImVec4(0.42f, 0.f, 1.f, 1.f), false},
+        {"ui.curve_ease_out", ImVec4(0.f, 0.f, 0.58f, 1.f), false},
+        {"ui.curve_ease_in_out", ImVec4(0.42f, 0.f, 0.58f, 1.f), false},
+        {"ui.curve_s", ImVec4(0.8f, 0.f, 0.2f, 1.f), false},
+    };
+    bool changed = false;
+    ui::menu_header(i18n::builtin("ui.curve_presets"));
+    for (const Preset& p : presets) {
+        Curve c = p.linear ? Curve() : Curve::from_bezier(p.bezier);
+        if (ui::menu_item(i18n::builtin(p.key), {.icon = TS_ICON_SPLINE, .checked = c == value})) { value = c; changed = true; }
+    }
+    return changed;
+}
+
 bool CurveEditor::draw(Ctx& cx, Curve& cv) {
     const style::Colors& t = style::colors();
     ImDrawList* dl = cx.dl;
@@ -103,14 +122,14 @@ bool CurveEditor::draw(Ctx& cx, Curve& cv) {
         Box vb(ImVec2(p.x + w - vw - inset, p.y), ImVec2(p.x + w - inset, p.y + label_h));
         if (focus < 0) {   // a point count in a small pill
             Box pill = vb.inset(-6_dp, 1_dp);
-            draw::fill(pill, t.raised, 9_dp, 1.f, dl);
+            draw::fill(pill, t.raised, 9_rd, 1.f, dl);
         }
         draw::text_in(vb, val, {.color = focus >= 0 ? t.accent_text : t.muted, .size = style::TextSize::Hint, .align = draw::Align::Right, .dl = dl});
     }
 
     // canvas
-    dl->AddRectFilled(a, b, style::col(t.raised), 8_dp);
-    dl->AddRect(a, b, style::col(style::mix(t.border, t.faint, hov ? 0.4f : 0.f)), 8_dp);
+    dl->AddRectFilled(a, b, style::col(t.raised), 8_rd);
+    dl->AddRect(a, b, style::col(style::mix(t.border, t.faint, hov ? 0.4f : 0.f)), 8_rd);
     for (int i = 1; i < 4; i++) {   // quarter grid
         float gx = std::floor(ia.x + (ib.x - ia.x) * i / 4.f) + 0.5f, gy = std::floor(ia.y + (ib.y - ia.y) * i / 4.f) + 0.5f;
         dl->AddLine(ImVec2(gx, ia.y), ImVec2(gx, ib.y), style::col(t.border));

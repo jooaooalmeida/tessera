@@ -67,6 +67,9 @@ Theme make_theme(const Palette& p, bool dark, ImVec4 a, bool hc) {
     } else {
         t.edge = with_alpha(t.border, 0.f);
     }
+    t.selection = with_alpha(a, dark ? 0.22f : 0.18f);
+    t.focus = hc ? (dark ? hex(0xFFFFFF) : hex(0x000000)) : with_alpha(t.accent_text, 0.9f);
+    t.scrim = hex(0x000000, dark ? 0.55f : 0.32f);
     return t;
 }
 
@@ -89,21 +92,21 @@ void push_style() {
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, with_alpha(t.accent, 0.30f));
+    ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, t.selection);
     ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, t.hover);
     ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, t.faint);
     ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, t.muted);
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));   // our widgets draw their own focus states
     ImGui::PushStyleColor(ImGuiCol_InputTextCursor, t.accent);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12_dp);
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 10_dp);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12_rd);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 10_rd);
     ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8_dp);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8_rd);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10_dp, 7_dp));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8_dp, 6_dp));
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6_dp);
-    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 6_dp);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 6_rd);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.f);
 }

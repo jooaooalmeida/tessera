@@ -24,11 +24,34 @@ void Progress::draw(Ctx& c) {
     bool unknown = !(v >= 0.f);   // negative or NaN
     Box rest = c.row;
     Box line = rest.take_top(22_dp);
+    if (cancel_) {   // an x at the end of the bar's line
+        Box xb = rest.take_right(22_dp, 8_dp).right(22_dp, 22_dp);
+        ImGui::SetCursorScreenPos(xb.min);
+        if (ui::icon_button("##cancel", TS_ICON_X, {.flat = true, .size = 22.f, .tooltip = i18n::builtin("ui.cancel")})) cancel_();
+    }
+    // the pace, for the time left: progress per second, smoothed
+    double now = animation::time();
+    if (unknown || v < last_v_ - 0.0001f || last_v_ < 0.f) { rate_ = 0.f; last_v_ = unknown ? -1.f : v; last_t_ = now; }
+    else if (v > last_v_ + 0.0001f && now > last_t_) {
+        float inst = (float)((v - last_v_) / (now - last_t_));
+        rate_ = rate_ > 0.f ? rate_ * 0.8f + inst * 0.2f : inst;
+        last_v_ = v;
+        last_t_ = now;
+    } else if (now - last_t_ > 10.0) rate_ = 0.f;   // stalled: no guess
     if (!unknown && !fmt_.empty()) {
         char b[48];
         snprintf(b, sizeof b, fmt_.c_str(), std::min(v, 1.f) * 100.f);
         float tw = draw::text_size(b, {.size = style::TextSize::Small}).x;
         draw::text_in(line.take_right(tw, 8_dp), b, {.color = t.muted, .size = style::TextSize::Small, .align = draw::Align::Right, .dl = dl});
+    }
+    if (!unknown && rate_ > 0.f && v > 0.01f && v < 1.f) {
+        float secs = (1.f - v) / rate_;
+        char e[48];
+        if (secs < 60.f) snprintf(e, sizeof e, i18n::builtin("ui.eta_s"), (int)std::ceil(secs));
+        else if (secs < 3600.f) snprintf(e, sizeof e, i18n::builtin("ui.eta_m"), (int)std::ceil(secs / 60.f));
+        else snprintf(e, sizeof e, i18n::builtin("ui.eta_h"), (int)std::ceil(secs / 3600.f));
+        float ew = draw::text_size(e, {.size = style::TextSize::Small}).x;
+        draw::text_in(line.take_right(ew, 10_dp), e, {.color = t.faint, .size = style::TextSize::Small, .align = draw::Align::Right, .dl = dl});
     }
     bool hov = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(c.row.min, c.row.max);
     if (*label()) draw_label(c, line.min, line.h(), 0.f, line.w());

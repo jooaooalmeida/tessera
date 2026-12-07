@@ -51,12 +51,14 @@ bool TextArea::draw(Ctx& c, std::string& value) {
     ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
     style::push_text_colors(t.text, t.faint);
     ImGui::SetCursorScreenPos(field.min);
+    draw::begin_rigid(c.dl, &field);   // right-to-left layout: the field moves, its text reads the right way
     ImGuiInputTextFlags flags = ImGuiInputTextFlags_CallbackResize;
 #if IMGUI_VERSION_NUM >= 19300
     flags |= ImGuiInputTextFlags_WordWrap;
 #endif
     bool changed = ImGui::InputTextMultiline("##text", value.data(), value.capacity() + 1, field.size(), flags, textarea_resize, &value);
     active_ = ImGui::IsItemActive();
+    draw::end_rigid();
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar(2);
     if (value.empty() && !active_ && !hint_.empty())

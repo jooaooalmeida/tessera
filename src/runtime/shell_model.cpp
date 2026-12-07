@@ -16,24 +16,59 @@ bool RowView::has_value() const { return row_->s != nullptr; }
 float RowView::height(float width) const { return item_height(*row_, width); }
 void RowView::draw(float width) const { draw_item(*row_, width); }
 ImGuiID RowView::id() const { return row_->uid; }
+
+bool RowView::focusable() const {
+    Row& it = *row_;
+    if (it.header || !item_visible(it) || !is_enabled(it)) return false;
+    if (it.group && it.group->header_ && !*(bool*)it.group->header_->ptr()) return false;   // the card's switch is off
+    return it.s ? true : it.comp->pressable_erased();
+}
+
+// A change from the keyboard or gamepad: on a copy, kept inside what the row allows, and through
+// Ref::confirm's question when the row has one.
+template <class F> static bool nav_change(Row& it, F&& edit) {
+    if (!it.s) return false;
+    Value v = get_value(it.s);
+    if (!edit(v.ptr())) return false;
+    clamp_value(it.s, v);
+    if (same_value(v, get_value(it.s))) return false;
+    if (!it.confirm.empty() && (!it.confirm_when || it.confirm_when(v.ptr()))) {
+        it.confirm_scratch = v;
+        it.confirm_pending = true;
+        it.confirm_request = true;   // the row opens its question when it next draws
+        return false;
+    }
+    store_value(it.s, v);
+    fire_changed(it.s);
+    return true;
+}
+
+bool RowView::step(int dir, bool big) const {
+    Row& it = *row_;
+    return nav_change(it, [&](void* p) { return it.comp->step_erased(p, dir, big); });
+}
+
+bool RowView::press() const {
+    Row& it = *row_;
+    if (!it.s) return it.comp->press_erased(nullptr);
+    return nav_change(it, [&](void* p) { return it.comp->press_erased(p); });
+}
 Group& RowView::group() const { return *row_->group; }
 
+// Every word of the query somewhere in the row's text (its label, tooltip, keywords, options and
+// where it lives), ignoring case and accents and forgiving a typo in longer words (see ui::match).
 bool RowView::matches(std::string_view query) const {
-    std::vector<std::string> words;
-    std::string cur;
-    for (size_t i = 0; i <= query.size(); i++) {
-        if (i == query.size() || query[i] == ' ') { if (!cur.empty()) words.push_back(lower_utf8(cur)); cur.clear(); }
-        else cur += query[i];
-    }
-    if (words.empty()) return true;   // nothing to match: everything does
+    bool blank = true;
+    for (char ch : query) if (ch != ' ' && ch != '	') blank = false;
+    if (blank) return true;   // nothing to match: everything does
     const Row& it = *row_;
+    if (!it.searchable) return false;
     detail::GroupState& g = *it.group;
     detail::SubtabState& sub = *g.parent_;
     detail::TabState& tab = *sub.parent_;
-    std::string hay = lower_utf8(it.label + " " + it.label_src + " " + it.id + " " + it.tooltip + " " + g.label_ + " " + sub.label_ + " " + tab.label_);
-    hay += " " + lower_utf8(it.comp->search_text());
-    for (auto& w : words) if (hay.find(w) == std::string::npos) return false;
-    return true;
+    std::string hay = it.label + " " + it.label_src + " " + it.id + " " + it.tooltip + " " + g.label_ + " " + sub.label_ + " " + tab.label_;
+    hay += " " + it.comp->search_text() + " " + it.keywords;
+    return fuzzy_score(hay, query) >= 0;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -41,6 +76,7 @@ bool RowView::matches(std::string_view query) const {
 // ---------------------------------------------------------------------------------------------
 const std::string& Group::label() const { return detail::state(this)->label_; }
 int Group::column() const { return detail::state(this)->column_; }
+bool Group::hidden() const { return detail::state(this)->hidden_; }
 bool Group::actions() const {
     const detail::GroupState* g = detail::state(this);
     if (!g->actions_) return false;
@@ -143,6 +179,13 @@ std::string user_status() {
     return c.user_status_text.key.empty() ? c.user_status : c.user_status_text.str();
 }
 ImTextureID avatar() { return ctx().avatar; }
+image::Image avatar_image() {
+    Context& c = ctx();
+    if (c.avatar_image.valid()) return c.avatar_image;
+    if (c.opt.avatar_url.empty() || c.user_name.empty()) return image::Image();
+    return image::from_url(image::url_for(c.opt.avatar_url, c.user_name));   // cached by URL
+}
+void set_avatar(image::Image picture) { ctx().avatar_image = std::move(picture); }
 
 } // namespace shell
 
@@ -163,8 +206,11 @@ static int scope_modified(const std::vector<Setting*>& ss) {
     for (Setting* s : ss) if (!s->is_default()) n++;
     return n;
 }
+// The row a setting is the value of (not a colour or bind companion), or nullptr.
+static Row* value_row(Setting* s) { return s->owner && s->owner->s == s ? s->owner : nullptr; }
 static void scope_reset(const std::vector<Setting*>& ss) {
     for (Setting* s : ss) if (!s->is_default()) { s->reset(); fire_changed(s); }
+    for (Setting* s : ss) if (Row* r = value_row(s)) r->comp->on_reset();
 }
 static std::string scope_copy(const std::vector<Setting*>& ss) {
     // defaults included: the copy says exactly which settings it covers
@@ -186,6 +232,7 @@ static bool scope_paste(const std::vector<Setting*>& ss, std::string_view text, 
     if (!decode_filtered(blob.data(), blob.size(), &err, in_both, &matched, &entries)) return fail(err);
     if (entries > 0 && matched == 0) return fail(ui_text(other));
     decode_filtered(blob.data(), blob.size(), nullptr, [&hit](Setting& s) { return std::find(hit.begin(), hit.end(), &s) != hit.end(); });
+    for (Setting* s : hit) if (Row* r = value_row(s)) r->comp->on_paste();
     return true;
 }
 

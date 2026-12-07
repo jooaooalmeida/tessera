@@ -1,8 +1,9 @@
 #pragma once
 // ts::overlay: things drawn on screen every frame, menu open or not (a watermark, a keybind list,
 // a graph, a host's control bar). Tessera owns visibility and its toggle in Settings > Overlays,
-// placement (anchor, drag, snapping, saving), fades and the window of interactive overlays; an
-// overlay draws its content.
+// placement (anchor, drag, snapping to the screen and to other overlays, saving), fades, the window
+// of interactive overlays, and each overlay's right-click menu while the menu is open (its own
+// options, size, opacity, lock, reset, hide); an overlay draws its content.
 //   struct Compass : ts::overlay::Overlay {
 //       ImVec2 draw(ts::overlay::Ctx& c) override { ... return size; }
 //       ts::overlay::Opts defaults() const override { return {.anchor = ts::overlay::Anchor::Top}; }
@@ -58,6 +59,9 @@ struct OverlaySlot {
     const void* type = nullptr;         // overlay_type<O>() of the class it was added as
     int seq = 0;                        // registration order
     Row* row = nullptr;                 // its toggle in Settings > Overlays (listed ones)
+    shell::Group* options = nullptr;    // settings()' rows: shown in its right-click menu
+    Var<int> scale, opacity;            // percent, per machine (the right-click menu)
+    Var<bool> locked;                   // can't be dragged
 };
 struct OverlayAccess;
 // A tag per overlay class, for overlay::find<O>() without RTTI.
@@ -85,9 +89,10 @@ public:
     // Where it sits (top-left, pixels) when it has no anchor and wasn't moved, on a display of the
     // given size. Default: 16 px in from the top-left corner.
     virtual ImVec2 default_pos(ImVec2 display, ImVec2 size) const { (void)display; (void)size; return ImVec2(16, 16); }
-    // Its own options, as rows added to g: they're listed right under its toggle in Settings >
-    // Overlays and shown while it's on. Called once, when it's registered (listed overlays only).
-    // Default: none.
+    // Its own options, as rows added to g: users find them in the overlay's right-click menu (open
+    // the menu, right-click the overlay), above the size, opacity and lock every overlay has.
+    // Called once, when it's registered (listed overlays only). Every overlay's rows share one
+    // settings path ("settings.overlays.<row id>"), so start row ids with id(). Default: none.
     virtual void settings(shell::Group& g) { (void)g; }
     // Its translatable text besides its name (keys "settings.overlays.<id>.<suffix>"). Default: none.
     virtual void strings(component::Strings& s) { (void)s; }
@@ -157,6 +162,12 @@ public:
 
     std::function<std::vector<std::string>()> segments;   // text after the title; empty: user, fps, ping, clock
     std::function<float()> ping;                          // round-trip ms for the default segments (< 0 hides it)
+    // Its right-click menu: which default segments show, and in what order (per config).
+    void settings(shell::Group& g) override;
+
+private:
+    Var<uint64_t> shown_;                      // user, fps, ping, clock (bits in kSegments order)
+    Var<std::vector<std::string>> order_;      // the segments' names, in the order they're drawn
 };
 
 // The binds in effect (or all of them), with their keys. Registered by Tessera once the app has a
@@ -193,26 +204,50 @@ private:
     std::unordered_map<std::string, Spectator> last_;          // rows keep their text while fading out
 };
 
-// A line graph of the last n values (overlay::graph). Its title is its name.
+// A graph of the last n values (overlay::graph): one series or several, as a line or bars, with an
+// optional threshold line and min / average / max. Its title is its name. Users switch line / bars
+// and the statistics in its right-click menu.
 class Graph : public Overlay {
 public:
     // unit: shown after the value (translated by "settings.overlays.<id>.unit"). min / max: the
     // range (max <= min: automatic). samples: how many values it shows.
     Graph(std::string unit, float min = 0.f, float max = 0.f, int samples = 128);
-    void push(float v);                                        // add a value
+    void push(float v);                                        // add a value to the first series
+    void push(int series, float v);                            // to another one, 0..7 (made on first use)
+    // Name and colour a series (a legend appears with two or more). color: w == 0 picks one.
+    void series(int index, std::string name, ImVec4 color = ImVec4(0, 0, 0, 0));
     ImVec2 draw(Ctx& c) override;
     ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;   // bottom centre
+    void settings(shell::Group& g) override;                   // line / bars, min / avg / max
     void strings(component::Strings& s) override { s.text("unit", unit_src_, unit_); }
 
     const char* fmt = "%.1f";            // printf format of the current value
     float min = 0.f, max = 0.f;          // the range; max <= min: automatic
-    ImVec2 size = ImVec2(232, 92);       // design px
+    ImVec2 size = ImVec2(232, 92);       // design px (taller with a legend or the statistics)
+    bool bars = false;                   // the default style (users can switch it)
+    bool stats = false;                  // show min / avg / max by default
+    // A dashed line at this value; the current value turns to the warning colour past it (above
+    // it, or below with threshold_below). has_threshold = false: none.
+    bool has_threshold = false;
+    float threshold = 0.f;
+    bool threshold_below = false;
 
 private:
+    struct Series {                          // one line of values
+        std::string name;                    // in the legend
+        ImVec4 color = ImVec4(0, 0, 0, 0);   // w == 0: from the palette
+        std::vector<float> samples;          // ring buffer
+        int head = 0, count = 0;             // next write, values stored
+        float at(int i) const { int n = (int)samples.size(); return samples[(size_t)((head - count + i + n) % n)]; }   // i-th oldest
+    };
+    Series& series_at(int index);        // made on first use
     std::string unit_src_, unit_;        // as written / translated
-    std::vector<float> samples_;         // ring buffer
-    int head_ = 0, count_ = 0;           // next write, values stored
+    std::vector<Series> series_;         // series_[0] always exists
+    int capacity_ = 128;                 // samples per series
     float shown_max_ = 1.f;              // eased automatic range
+    Var<int> style_;                     // 0 line, 1 bars (its right-click menu)
+    Var<bool> show_stats_;               // min / avg / max
+    int applied_ = -1;                   // bars / stats as last made the options' defaults (bits)
 };
 
 // An overlay drawn by a function (overlay::custom).

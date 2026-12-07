@@ -18,7 +18,7 @@ int segment_control(const char* id, const char* const* labels, int n, int sel, I
     ImGui::PushID(id);
     const float pad = 3_dp;
     pos = ImVec2(std::round(pos.x), std::round(pos.y));
-    fill_rect(dl, pos, pos + size, col(T().raised), 8_dp);
+    fill_rect(dl, pos, pos + size, col(T().raised), 8_rd);
     float sw = (size.x - pad * 2.f) / std::max(1, n);
     // highlight first (under the labels), eased toward the selection
     // the highlight is kept as a fraction (selection index), so a width change never animates it;
@@ -30,8 +30,8 @@ int segment_control(const char* id, const char* const* labels, int n, int sel, I
     ease_toward(it->second, target, anim_k(18.f));
     ImVec2 ha(std::round(pos.x + pad + it->second * sw), pos.y + pad), hb(std::round(ha.x + sw), pos.y + size.y - pad);
     bool dark = raw(c.dark);
-    if (!dark) dl->AddRectFilled(ha + ImVec2(0, 1_dp), hb + ImVec2(0, 1.5_dp), col(T().shadow, 0.6f), 6_dp);
-    dl->AddRectFilled(ha, hb, col(dark ? T().hover : T().surface), 6_dp);
+    if (!dark) dl->AddRectFilled(ha + ImVec2(0, 1_dp), hb + ImVec2(0, 1.5_dp), col(T().shadow, 0.6f), 6_rd);
+    dl->AddRectFilled(ha, hb, col(dark ? T().hover : T().surface), 6_rd);
     int result = sel;
     for (int i = 0; i < n; i++) {
         ImVec2 a(pos.x + pad + sw * i, pos.y + pad);

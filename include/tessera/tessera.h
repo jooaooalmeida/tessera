@@ -14,7 +14,8 @@
 #include "core.h"        // ts::        values, Var / Ref handles, Box
 #include "style.h"       // ts::style   theme colours, design tokens, fades
 #include "animation.h"   // ts::animation
-#include "draw.h"        // ts::draw    text, icons, cards, fields
+#include "image.h"       // ts::image   pictures from files, memory or the web, animated GIFs
+#include "draw.h"        // ts::draw    text, icons, cards, fields, pictures
 #include "font.h"        // ts::font    fonts, icons by name
 #include "input.h"       // ts::input   mouse / keyboard ownership, key names
 #include "ui.h"          // ts::ui      controls on plain values, popovers, menus, tooltips

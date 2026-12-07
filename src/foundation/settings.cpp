@@ -24,6 +24,7 @@ void* Value::ptr() {
     case Kind::Vec2: return &v;
     case Kind::List: return &l;
     case Kind::Curve: return &cv;
+    case Kind::Gradient: return &gr;
     }
     return nullptr;
 }
@@ -43,6 +44,7 @@ static bool equal_at(Kind kind, const void* p, const Value& v) {
     case Kind::Vec2: { const ImVec2& q = *(const ImVec2*)p; return q.x == v.v.x && q.y == v.v.y; }
     case Kind::List: return *(const std::vector<std::string>*)p == v.l;
     case Kind::Curve: return *(const Curve*)p == v.cv;
+    case Kind::Gradient: return *(const Gradient*)p == v.gr;
     }
     return true;
 }
@@ -103,6 +105,7 @@ std::string value_to_text(const Value& v) {
         for (const ImVec2& p : v.cv.points) { snprintf(b, sizeof b, "%s%g,%g", r.empty() ? "" : "; ", p.x, p.y); r += b; }
         return r;
     }
+    case Kind::Gradient: return gradient_text(v.gr);
     }
     return {};
 }
@@ -149,6 +152,25 @@ bool value_from_text(Kind kind, const char* t, Value& out) {
         out.cv = c;
         return true;
     }
+    case Kind::Gradient: {   // "0:#FF0000FF; 1:#10B981FF"
+        Gradient g;
+        g.stops.clear();
+        for (const char* p = t; *p && (int)g.stops.size() < Gradient::kMaxStops * 2;) {
+            float pos;
+            char hex[10] = {};
+            int n = 0;
+            if (sscanf(p, " %f : #%9[0-9A-Fa-f]%n", &pos, hex, &n) != 2) return false;
+            Value c;
+            if (!value_from_text(Kind::Color, hex, c)) return false;
+            g.stops.push_back({pos, c.c});
+            p += n;
+            while (*p == ' ' || *p == ';' || *p == '\n') p++;
+        }
+        if (g.stops.size() < 2) return false;
+        g.normalize();
+        out.gr = g;
+        return true;
+    }
     case Kind::List: {
         out.l.clear();
         std::string cur;
@@ -173,6 +195,42 @@ uint32_t path_key(std::string_view p) {
 
 void Curve::normalize() { normalize_curve(*this); }
 
+std::string gradient_text(const Gradient& g) {
+    std::string r;
+    char b[48];
+    for (const Gradient::Stop& s : g.stops) {
+        ImU32 u = rgba8(s.color);
+        snprintf(b, sizeof b, "%s%g:#%02X%02X%02X%02X", r.empty() ? "" : "; ", s.pos, u & 0xFF, (u >> 8) & 0xFF, (u >> 16) & 0xFF, u >> 24);
+        r += b;
+    }
+    return r;
+}
+
+ImVec4 Gradient::eval(float t) const {
+    if (stops.empty()) return ImVec4(1, 1, 1, 1);
+    if (!(t > stops.front().pos)) return stops.front().color;   // NaN too
+    if (t >= stops.back().pos) return stops.back().color;
+    for (size_t i = 1; i < stops.size(); i++) {
+        const Stop &a = stops[i - 1], &b = stops[i];
+        if (t > b.pos) continue;
+        float k = b.pos > a.pos ? (t - a.pos) / (b.pos - a.pos) : 1.f;
+        return ImVec4(a.color.x + (b.color.x - a.color.x) * k, a.color.y + (b.color.y - a.color.y) * k, a.color.z + (b.color.z - a.color.z) * k, a.color.w + (b.color.w - a.color.w) * k);
+    }
+    return stops.back().color;
+}
+
+void Gradient::normalize() {
+    for (Stop& s : stops) {
+        s.pos = std::isfinite(s.pos) ? std::min(std::max(s.pos, 0.f), 1.f) : 0.f;
+        float* ch[4] = {&s.color.x, &s.color.y, &s.color.z, &s.color.w};
+        for (float* c : ch) *c = std::isfinite(*c) ? std::min(std::max(*c, 0.f), 1.f) : 1.f;
+    }
+    std::stable_sort(stops.begin(), stops.end(), [](const Stop& a, const Stop& b) { return a.pos < b.pos; });
+    if ((int)stops.size() > kMaxStops) stops.resize(kMaxStops);
+    if (stops.empty()) *this = Gradient();
+    else if (stops.size() == 1) stops.push_back({1.f, stops[0].color});
+}
+
 void* Setting::ptr() { return external ? external : cur.ptr(); }
 
 Value get_value(Setting* s) {
@@ -190,6 +248,7 @@ Value get_value(Setting* s) {
     case Kind::Vec2: v.v = *(ImVec2*)p; break;
     case Kind::List: v.l = *(std::vector<std::string>*)p; break;
     case Kind::Curve: v.cv = *(Curve*)p; break;
+    case Kind::Gradient: v.gr = *(Gradient*)p; break;
     }
     return v;
 }
@@ -208,6 +267,7 @@ void set_value(Setting* s, const Value& v) {
     case Kind::Vec2: *(ImVec2*)p = v.v; break;
     case Kind::List: *(std::vector<std::string>*)p = v.l; break;
     case Kind::Curve: *(Curve*)p = v.cv; break;
+    case Kind::Gradient: *(Gradient*)p = v.gr; break;
     }
 }
 
@@ -261,7 +321,7 @@ Setting* make_setting(const std::string& path, Kind kind) {
 }
 
 void fire_changed(Setting* s) {
-    if (has_ctx()) ctx().last_change = ctx().time;
+    if (has_ctx()) { ctx().last_change = ctx().time; s->changed_seq = ctx().render_seq; }
     // a widget wrote over the value a bind is holding: the user's edit wins (see value_binds_frame)
     if (s->overridden && !s->user_edit && ctx().in_widget && !same_value(get_value(s), s->applied)) {
         s->user_edit = true;
@@ -453,6 +513,23 @@ void set_local(Setting* s) {
     s->local = true;
     if (s->fx) s->fx->local = true;
     if (s->vb) s->vb->local = true;
+}
+bool changed_recently(Setting* s) { return s && has_ctx() && s->changed_seq == ctx().render_seq; }
+void row_keywords(Row* it, std::string_view words) { it->keywords = std::string(words); }
+void row_searchable(Row* it, bool on) { it->searchable = on; }
+void row_step(Row* it, float step) { if (auto* o = it->comp->slider_opts()) o->step = step > 0.f ? step : 0.f; }
+void row_log_scale(Row* it, bool on) { if (auto* o = it->comp->slider_opts()) o->log = on; }
+void row_ticks(Row* it, int n) { if (auto* o = it->comp->slider_opts()) o->ticks = n >= 2 ? n : 0; }
+void row_stop(Row* it, float value, std::string_view label) { if (auto* o = it->comp->slider_opts()) o->stops.push_back({value, std::string(label)}); }
+void row_soft_range(Row* it, bool on) { if (auto* o = it->comp->slider_opts()) o->soft = on; }
+void row_password(Row* it, bool on) { if (auto* o = it->comp->input_opts()) o->password = on; }
+void row_max_length(Row* it, int n) { if (auto* o = it->comp->input_opts()) o->max_length = n > 0 ? n : 0; }
+void row_allow_chars(Row* it, std::string_view chars) { if (auto* o = it->comp->input_opts()) o->allow = std::string(chars); }
+void row_validate(Row* it, std::function<std::string(const std::string&)> fn) { if (auto* o = it->comp->input_opts()) o->validate = std::move(fn); }
+void row_confirm(Row* it, std::string_view reason, std::function<bool(const void*)> when) {
+    if (!it->s) return;
+    it->confirm_src = it->confirm = std::string(reason);
+    it->confirm_when = std::move(when);
 }
 void row_tooltip(Row* it, std::string_view t) { it->tooltip = it->tooltip_src = std::string(t); }
 void row_badge(Row* it, std::string_view t) { it->badge = it->badge_src = std::string(t); }

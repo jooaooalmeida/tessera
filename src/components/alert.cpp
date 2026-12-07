@@ -37,7 +37,7 @@ float Alert::height(float width) const {
     float tw = alert_text_w(width), h = 0.f;
     const char* title = label();
     if (*title) h += draw::text_size(title, {.weight = style::Weight::Bold}, tw).y;
-    if (!body_.empty()) h += (*title ? 3_dp : 0.f) + draw::text_size(body_.c_str(), {.size = style::TextSize::Small}, tw).y;
+    if (!body_.empty()) h += (*title ? 3_dp : 0.f) + draw::rich_size(body_.c_str(), {.size = style::TextSize::Small}, tw).y;
     return std::round(std::max(h, 16_dp) + 11_dp * 2.f);
 }
 
@@ -59,7 +59,7 @@ void Alert::draw(Ctx& c) {
         draw::text(ImVec2(in.min.x, y), title, {.weight = style::Weight::Bold, .dl = dl}, in.w());
         y += draw::text_size(title, {.weight = style::Weight::Bold}, in.w()).y + 3_dp;
     }
-    if (!body_.empty()) draw::text(ImVec2(in.min.x, y), body_.c_str(), {.color = t.muted, .size = style::TextSize::Small, .dl = dl}, in.w());
+    if (!body_.empty()) draw::rich(ImVec2(in.min.x, y), body_.c_str(), {.color = t.muted, .size = style::TextSize::Small, .dl = dl}, in.w());
     tooltip(ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(c.row.min, c.row.max));
 }
 

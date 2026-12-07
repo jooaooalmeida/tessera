@@ -9,7 +9,7 @@ namespace component {
 
 bool Input::draw(Ctx& c, std::string& value) {
     next_control_is_row(c);
-    return ui::input(label(), &value, hint_.c_str());
+    return ui::input(label(), &value, opts_);
 }
 
 } // namespace component

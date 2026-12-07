@@ -22,4 +22,7 @@ struct Bind {
 };
 // Every bound key, in menu order (the keybind list overlay shows them).
 std::vector<Bind> binds();
+// The binds on exactly this key and modifiers (the menu key included). Sharing a key is allowed -
+// the menu only marks it - so use this for your own warnings or to pick a free key.
+std::vector<Bind> bound_to(const Keybind& k);
 ```

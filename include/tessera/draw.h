@@ -1,5 +1,6 @@
 #pragma once
 // ts::draw: text, icons, cards, fields and other shapes in Tessera's style.
+#include "image.h"
 #include "style.h"
 
 namespace ts {
@@ -8,6 +9,11 @@ namespace ts {
 // applies the current fade to the colours it's given.
 namespace draw {
 enum class Align { Left, Center, Right };
+// What text_in() does with text too long for its box.
+enum class Overflow {
+    Ellipsis,   // shortened with "..." at the end (the default)
+    Clip,       // cut at the box's edge
+};
 struct TextOpts {
     ImVec4 color = ImVec4(0, 0, 0, -1);   // alpha < 0: the theme's text colour
     float alpha = 1.f;
@@ -16,13 +22,25 @@ struct TextOpts {
     style::Weight weight = style::Weight::Regular;
     Align align = Align::Left;
     ImDrawList* dl = nullptr;
+    Overflow overflow = Overflow::Ellipsis;   // text_in(): too long for the box
+    int max_lines = 0;                    // wrapped text() / text_size(): at most this many lines, the last
+                                          // ending in "..." (0: no limit)
 };
-// Text centred vertically on its cap height (the optical centre), aligned horizontally, clipped
-// to the box only when it doesn't fit.
+// Text centred vertically on its cap height (the optical centre), aligned horizontally; too long for
+// the box, it follows o.overflow.
 void text_in(const Box& b, const char* s, const TextOpts& o = {});
 // Text with its top-left at p (wrapped at `wrap` pixels when > 0), snapped to physical pixels.
 void text(ImVec2 p, const char* s, const TextOpts& o = {}, float wrap = 0.f);
 ImVec2 text_size(const char* s, const TextOpts& o = {}, float wrap = 0.f);
+// s shortened with "..." so it fits max_w pixels in o's font and size (unchanged when it fits).
+std::string fit(const char* s, float max_w, const TextOpts& o = {});
+// Rich text: text with a little markup, at p (wrapped at `wrap` pixels when > 0), in o's size and colour.
+//   **bold**   `code`   [accent]coloured[/]   :icon-name:   \ escapes the next character
+// Colours: [accent] [muted] [faint] [danger] [warning] [success] [info] or [#RRGGBB], closed by [/]
+// (they nest). Icons are Lucide names (":crosshair:"); unknown tags and names stay as written.
+// Tooltips and alert bodies use it, so their text can carry markup too.
+void rich(ImVec2 p, const char* markup, const TextOpts& o = {}, float wrap = 0.f);
+ImVec2 rich_size(const char* markup, const TextOpts& o = {}, float wrap = 0.f);
 // Text starting at x with its baseline at y (pixels): mixed sizes on one line share a baseline.
 void text_on_baseline(float x, float baseline, const char* s, const TextOpts& o = {});
 float cap_height(style::TextSize s = style::TextSize::Body, style::Weight w = style::Weight::Regular);
@@ -66,6 +84,37 @@ void scale_vertices(int vtx0, ImVec2 center, float scale, ImDrawList* dl = nullp
 void initials(ImVec2 center, float radius, const std::string& name, ImVec4 bg, ImVec4 fg, float alpha = 1.f, ImDrawList* dl = nullptr);
 // A circular arc from angle a0 to a1 (radians, 0 = right, clockwise on screen).
 void arc(ImVec2 center, float r, float a0, float a1, ImVec4 color, float thickness, ImDrawList* dl = nullptr);
+// A loading spinner: an arc that turns and breathes. radius in pixels, thickness in design pixels;
+// color alpha < 0: the accent. Keeps shell::needs_frame() true.
+void spinner(ImVec2 center, float radius, ImVec4 color = ImVec4(0, 0, 0, -1), float thickness = 2.f, ImDrawList* dl = nullptr);
+// A placeholder for content that is still loading: a soft shape with a light sweeping across it.
+// rounding < 0: style::rounding(Shape::Small). Keeps shell::needs_frame() true.
+void skeleton(const Box& b, float rounding = -1.f, ImDrawList* dl = nullptr);
+// In a right-to-left layout, what's drawn between these moves to its mirrored place as one block
+// instead of being flipped: a chart, a picture, a text field, a run of text drawn piece by piece.
+// box: the block's extent (nullptr: what it drew); with a box, the mouse maps onto the block while it
+// draws, so controls in it (an ImGui text field) are hit where they're seen. Text and icons drawn with
+// ts::draw already move as blocks. No effect in a left-to-right layout.
+void begin_rigid(ImDrawList* dl = nullptr, const Box* box = nullptr);
+void end_rigid();
+// How a picture fills its box.
+enum class Fit {
+    Cover,     // fills the box, cropping what spills over (the default: avatars, thumbnails)
+    Contain,   // the whole picture, centred, with empty bands where the shapes differ
+    Stretch,   // fills the box, distorted when the shapes differ
+};
+struct ImageOpts {
+    float rounding = 0.f;                // pixels; < 0: style::rounding(Shape::Small); half the box: a circle
+    ImVec4 tint = ImVec4(1, 1, 1, 1);    // multiplies the picture (alpha fades it)
+    Fit fit = Fit::Cover;
+    bool placeholder = true;             // a skeleton while it loads, a faint icon when it failed
+    ImDrawList* dl = nullptr;
+};
+// A picture in a box (image::Image); animated GIFs play.
+void image(const Box& b, const image::Image& img, const ImageOpts& o = {});
+// A hairline across b, centred vertically; with a label, the line breaks around the label in the
+// middle (or at the left with label_left).
+void divider(const Box& b, const char* label = nullptr, bool label_left = false, ImDrawList* dl = nullptr);
 } // namespace draw
 
 } // namespace ts

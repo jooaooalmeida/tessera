@@ -14,10 +14,13 @@ namespace ts {
 // ---------------------------------------------------------------------------------------------
 // Drawing helpers
 // ---------------------------------------------------------------------------------------------
+// Right-to-left text is measured and drawn in display order (style/bidi.cpp)
 ImVec2 text_size(ImFont* f, float size, const char* s, const char* e) {
+    std::string tmp;
+    if (const char* d = display_text(s, e, tmp)) return f->CalcTextSizeA(size, FLT_MAX, 0.f, d);
     return f->CalcTextSizeA(size, FLT_MAX, 0.f, s, e);
 }
-float text_w(ImFont* f, float size, const char* s) { return f->CalcTextSizeA(size, FLT_MAX, 0.f, s).x; }
+float text_w(ImFont* f, float size, const char* s) { return text_size(f, size, s, nullptr).x; }
 
 // ImGui truncates text positions to whole *logical* pixels, which on a 2x screen moves glyphs by
 // up to a physical pixel. We snap to physical pixels ourselves and tell ImGui not to snap.
@@ -30,6 +33,23 @@ static ImVec2 snap_px(ImVec2 p) {
     return ImVec2(std::round(p.x * d) / d, std::round(p.y * d) / d);
 }
 void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const char* s, const char* e, float wrap) {
+    std::string tmp;
+    if (wrap > 0.f && has_rtl(s, e)) {   // wrap in reading order, then put each line in display order
+        const char* end = e ? e : s + strlen(s);
+        for (const char* at = s; at < end;) {
+            const char* brk = f->CalcWordWrapPosition(size, at, end, wrap);
+            const char* nl = (const char*)memchr(at, '\n', (size_t)(brk - at));
+            if (nl) brk = nl;
+            if (brk == at) brk = at + 1;
+            add_text(dl, f, size, p, c, at, brk, 0.f);
+            p.y += size;
+            at = brk;
+            while (at < end && (*at == ' ' || *at == '\n')) at++;
+        }
+        return;
+    }
+    if (const char* d = display_text(s, e, tmp)) { s = d; e = nullptr; }
+    rigid_begin(dl, nullptr);   // right-to-left layout: a run of text moves, it isn't flipped
 #if IMGUI_VERSION_NUM >= 19300
     dl->PushDrawFlag(ImDrawFlags_TextNoPixelSnap, true);
     dl->AddText(f, size, snap_px(p), c, s, e, wrap);
@@ -37,6 +57,7 @@ void add_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 c, const ch
 #else
     dl->AddText(f, size, ImVec2(std::floor(p.x), std::floor(p.y)), c, s, e, wrap);
 #endif
+    rigid_end();
 }
 
 void arc(ImDrawList* dl, ImVec2 center, float r, float a0, float a1, ImU32 c, float thickness) {
@@ -137,7 +158,23 @@ void text_in(ImDrawList* dl, ImFont* f, float size, const Box& b, ImU32 c, const
 }
 
 // Centres an icon on its real ink bounds (not its advance box), so every glyph sits dead centre.
+// Icons that point somewhere, and their mirror images (a right-to-left layout swaps them).
+static const char* mirrored_icon(const char* icon) {
+    static const char* pairs[][2] = {
+        {TS_ICON_ARROW_LEFT, TS_ICON_ARROW_RIGHT}, {TS_ICON_CHEVRON_LEFT, TS_ICON_CHEVRON_RIGHT},
+        {TS_ICON_CHEVRONS_LEFT, TS_ICON_CHEVRONS_RIGHT}, {TS_ICON_ARROW_BIG_LEFT, TS_ICON_ARROW_BIG_RIGHT},
+        {TS_ICON_PANEL_LEFT_CLOSE, TS_ICON_PANEL_RIGHT_CLOSE}, {TS_ICON_PANEL_LEFT_OPEN, TS_ICON_PANEL_RIGHT_OPEN},
+        {TS_ICON_PANEL_LEFT, TS_ICON_PANEL_RIGHT},
+    };
+    for (auto& p : pairs) {
+        if (!strcmp(icon, p[0])) return p[1];
+        if (!strcmp(icon, p[1])) return p[0];
+    }
+    return icon;
+}
+
 void icon_centered(ImDrawList* dl, ImVec2 center, float size, ImU32 c, const char* icon) {
+    if (mirroring()) icon = mirrored_icon(icon);
     ImFont* f = ctx().body;
     unsigned int cp = 0;
     ImTextCharFromUtf8(&cp, icon, nullptr);
@@ -171,10 +208,48 @@ void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha
     }
 }
 
+// The app's blur, run by the renderer between the draw commands before and after this point.
+std::function<void(const shell::BlurRegion&)>& blur_hook() {   // outside the context: set before init too
+    static std::function<void(const shell::BlurRegion&)> hook;
+    return hook;
+}
+static void blur_callback(const ImDrawList*, const ImDrawCmd* cmd) {
+    if (blur_hook() && cmd->UserCallbackData) blur_hook()(*(const shell::BlurRegion*)cmd->UserCallbackData);
+}
+
+void request_blur(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float opacity) {
+    Context& c = ctx();
+    if (!blur_hook() || opacity >= 0.995f || !c.blur.setting() || !c.blur.value()) return;
+    // the backend restores its render state after the hook (no reset callback: no blur, rather than
+    // a broken frame)
+    ImDrawCallback reset = ImGui::GetPlatformIO().DrawCallback_ResetRenderState;
+    if (!reset) return;
+    float fade = ImGui::GetStyle().Alpha;
+    if (fade < 0.01f) return;
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 origin = ImGui::GetMainViewport()->Pos, s = io.DisplayFramebufferScale;
+    shell::BlurRegion r;
+    r.min = ImVec2((a.x - origin.x) * s.x, (a.y - origin.y) * s.y);
+    r.max = ImVec2((b.x - origin.x) * s.x, (b.y - origin.y) * s.y);
+    r.rounding = rounding * s.x;
+    r.radius = 14_dp * s.x;
+    r.alpha = fade;
+    dl->AddCallback(blur_callback, &r, sizeof r);
+    dl->AddCallback(reset, nullptr);
+}
+
+float overlay_opacity() {
+    Context& c = ctx();
+    return (c.overlay_opacity.setting() ? (float)c.overlay_opacity.value() / 100.f : 1.f) * c.overlay_own_opacity;
+}
+
 void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding) {
     const Theme& t = ctx().theme;
-    draw_shadow(dl, a, b, rounding, alpha * 0.7f, 0.5f);
-    dl->AddRectFilled(a, b, panel_col(mix(t.surface, t.raised, raw(ctx().dark) ? 0.35f : 0.f), alpha), rounding);
+    float op = ctx().in_overlay ? overlay_opacity() : 1.f;   // overlays: the user's opacity, and the blur behind
+    float sh = saturate((op - 0.6f) / 0.4f);   // (filled under the card: it would show through)
+    draw_shadow(dl, a, b, rounding, alpha * 0.7f * sh * sh, 0.5f);
+    if (op < 0.995f) request_blur(dl, a, b, rounding, op);
+    dl->AddRectFilled(a, b, panel_col(mix(t.surface, t.raised, raw(ctx().dark) ? 0.35f : 0.f), alpha * op), rounding);
     dl->AddRect(a, b, panel_col(t.border, alpha), rounding);
 }
 
@@ -340,7 +415,7 @@ float draw_badge(ImDrawList* dl, ImVec2 lc, const char* text, float alpha) {
     float fs = c.fs - 4_dp;
     float w = std::round(text_w(c.bold, fs, text) + 10_dp), h = 16_dp;
     Box b = Box::at(ImVec2(std::round(lc.x), std::round(lc.y - h * 0.5f)), ImVec2(w, h));
-    dl->AddRectFilled(b.min, b.max, col(t.accent, 0.16f * alpha), 5_dp);
+    dl->AddRectFilled(b.min, b.max, col(t.accent, 0.16f * alpha), 5_rd);
     text_in(dl, c.bold, fs, b, col(t.accent_text, alpha), text, AlignCenter);
     return w;
 }

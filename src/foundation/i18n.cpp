@@ -24,7 +24,7 @@ static const UiString kUi[] = {
     {"ui.search_hint", "Search (%s+F)"},
     {"ui.key_ctrl", "Ctrl"},
     {"ui.key_cmd", "Cmd"},
-    {"ui.result", "%d result"},
+    {"ui.results.one", "%d result"},
     {"ui.results", "%d results"},
     {"ui.no_results", "Nothing matches \"%s\""},
     {"ui.no_results_hint", "Try a shorter word, or the name of a tab"},
@@ -32,6 +32,66 @@ static const UiString kUi[] = {
     {"ui.undone", "Undone"},
     {"ui.redone", "Redone"},
     {"ui.n_settings", "%d settings"},
+    {"ui.curve_presets", "Presets"},
+    {"ui.search", "Search"},
+    {"ui.no_matches", "No matches"},
+    {"ui.browse", "Browse"},
+    {"ui.palette", "Palette"},
+    {"ui.custom", "Custom"},
+    {"ui.theme_colors", "Theme"},
+    {"ui.recent_colors", "Recent"},
+    {"ui.saved_colors", "Saved"},
+    {"ui.save_color", "Save this colour"},
+    {"ui.remove_color", "Right-click to remove"},
+    {"ui.eyedropper", "Pick a colour from the screen"},
+    {"ui.find", "Find"},
+    {"ui.replace", "Replace"},
+    {"ui.replace_all", "All"},
+    {"ui.go_to_line", "Go to line"},
+    {"ui.n_of_m", "%d of %d"},
+    {"ui.clear", "Clear"},
+    {"ui.list_duplicate", "Already in the list"},
+    {"ui.copied", "Copied"},
+    {"ui.click_to_copy", "Click to copy"},
+    {"ui.refresh", "Refresh"},
+    {"ui.eta_s", "%ds left"},
+    {"ui.eta_m", "%dm left"},
+    {"ui.eta_h", "%dh left"},
+    {"ui.weeks_ago", "%lldw ago"},
+    {"ui.months_ago", "%lldmo ago"},
+    {"ui.years_ago", "%lldy ago"},
+    {"ui.ago_now_long", "just now"},
+    {"ui.ago_minutes_long", "%lld minutes ago"},
+    {"ui.ago_minutes_long.one", "a minute ago"},
+    {"ui.ago_hours_long", "%lld hours ago"},
+    {"ui.ago_hours_long.one", "an hour ago"},
+    {"ui.ago_days_long", "%lld days ago"},
+    {"ui.ago_days_long.one", "yesterday"},
+    {"ui.ago_weeks_long", "%lld weeks ago"},
+    {"ui.ago_weeks_long.one", "last week"},
+    {"ui.ago_months_long", "%lld months ago"},
+    {"ui.ago_months_long.one", "last month"},
+    {"ui.ago_years_long", "%lld years ago"},
+    {"ui.ago_years_long.one", "last year"},
+    {"ui.n_settings.one", "%d setting"},
+    {"ui.contrast_ok", "All text meets WCAG AA"},
+    {"ui.contrast_low", "Some text is hard to read"},
+    {"ui.contrast_pair", "%s: %.1f:1 (needs %.1f)"},
+    {"ui.contrast_text_bg", "Text on the background"},
+    {"ui.contrast_text_card", "Text on cards"},
+    {"ui.contrast_text_control", "Text on controls"},
+    {"ui.contrast_muted", "Secondary text on cards"},
+    {"ui.contrast_faint", "Faint text on cards"},
+    {"ui.contrast_accent", "Accent text on cards"},
+    {"ui.contrast_on_accent", "Text on the accent"},
+    {"ui.curve_linear", "Linear"},
+    {"ui.curve_ease_in", "Ease in"},
+    {"ui.curve_ease_out", "Ease out"},
+    {"ui.curve_ease_in_out", "Ease in-out"},
+    {"ui.curve_s", "S-curve"},
+    {"ui.confirm", "Confirm"},
+    {"ui.cancel", "Cancel"},
+    {"ui.confirm_change", "Change to %s?"},
     {"ui.to_light", "Switch to light theme"},
     {"ui.to_dark", "Switch to dark theme"},
     {"ui.expand_sidebar", "Expand sidebar"},
@@ -106,6 +166,52 @@ static const UiString kUi[] = {
     {"ui.key_hint", "Click to bind (hold modifier keys for a combination). Right-click for hold / toggle / always. Esc cancels, Backspace clears."},
     {"ui.key_hint_short", "Click to bind. Esc cancels, Backspace clears."},
     {"ui.key_binds", "Key binds"},
+    {"ui.key_shared", "already in use"},
+    {"ui.recent_searches", "Recent searches"},
+    {"ui.search_configs", "Search configs"},
+    {"ui.search_scripts", "Search scripts"},
+    {"ui.sort_on_first", "On first"},
+    {"ui.sort_changed", "Recently changed"},
+    {"ui.script_reloaded", "Changed on disk: reloaded"},
+    {"ui.log", "Log"},
+    {"ui.log_empty", "Nothing logged yet."},
+    {"ui.clear_log", "Clear"},
+    {"ui.show_log", "Show log"},
+    {"ui.log_count", "%d logged"},
+    {"ui.no_script_matches", "No script matches"},
+    {"ui.by_author", "by %s"},
+    {"ui.sort_newest", "Newest"},
+    {"ui.sort_name", "Name"},
+    {"ui.sort_author", "Author"},
+    {"ui.favourite", "Favourite"},
+    {"ui.unfavourite", "Remove from favourites"},
+    {"ui.backups", "Restore a backup"},
+    {"ui.no_backups", "No backups yet"},
+    {"ui.backup_loaded", "Backup loaded"},
+    {"ui.backup_loaded_body", "Save to keep it, or load the config again to go back."},
+    {"ui.no_config_matches", "No config matches"},
+    {"ui.clear_recent", "Clear recent searches"},
+    {"ui.help", "Keyboard shortcuts"},
+    {"ui.help_menu", "Menu"},
+    {"ui.help_navigation", "Keyboard navigation"},
+    {"ui.help_gamepad", "Gamepad"},
+    {"ui.help_app", "Your binds"},
+    {"ui.help.toggle_menu", "Show / hide the menu"},
+    {"ui.help.search", "Search settings"},
+    {"ui.help.undo", "Undo"},
+    {"ui.help.redo", "Redo"},
+    {"ui.help.save", "Save the config"},
+    {"ui.help.help", "This list"},
+    {"ui.help.move", "Move between rows"},
+    {"ui.help.change", "Change the value (Shift: more)"},
+    {"ui.help.press", "Press / toggle"},
+    {"ui.help.tabs", "Next / previous tab"},
+    {"ui.help.subtabs", "Next / previous subtab"},
+    {"ui.help.back", "Back / close the menu"},
+    {"ui.help.none", "Nothing bound yet."},
+    {"ui.help.action", "Action"},
+    {"ui.help.keys", "Keys"},
+    {"ui.key_also", "Also bound to:"},
     {"ui.vb_none", "No key binds yet"},
     {"ui.vb_add", "Add key bind"},
     {"ui.vb_hold", "Hold"},
@@ -129,7 +235,13 @@ static const UiString kUi[] = {
     {"ui.no_active_binds", "None active"},
     {"ui.spectators", "Spectators"},
     {"ui.nobody_watching", "Nobody is watching"},
-    {"ui.drag_to_move", "Drag to move"},
+    {"ui.drag_to_move", "Drag to move. Right-click for options"},
+    {"ui.overlay_locked", "Locked. Right-click for options"},
+    {"ui.overlay_size", "Size"},
+    {"ui.overlay_opacity", "Opacity"},
+    {"ui.overlay_lock", "Lock position"},
+    {"ui.overlay_reset", "Reset position and size"},
+    {"ui.overlay_hide", "Hide"},
     {"ui.hold_shift", "Hold Shift to snap to the grid"},
     {"ui.snapping", "Snapping to the grid"},
     // configs
@@ -362,6 +474,97 @@ void component::Strings::list(const char* suffix, const std::vector<std::string>
 
 const char* i18n::builtin(const char* key) { return ui_text(key); }
 
+// ---------------------------------------------------------------------------------------------
+// Plurals
+// ---------------------------------------------------------------------------------------------
+// The CLDR plural category of n under a language's rule ("_plural" in its file).
+static const char* plural_category(long long n) {
+    std::string rule = lookup("_plural", "one_other");
+    long long a = n < 0 ? -n : n, m10 = a % 10, m100 = a % 100;
+    if (rule == "none" || rule == "ja" || rule == "zh" || rule == "ko" || rule == "vi" || rule == "th" || rule == "id") return "other";
+    if (rule == "fr" || rule == "pt_BR") return a <= 1 ? "one" : "other";
+    if (rule == "slavic" || rule == "ru" || rule == "uk" || rule == "be" || rule == "sr" || rule == "hr" || rule == "bs") {
+        if (m10 == 1 && m100 != 11) return "one";
+        if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "few";
+        return "many";
+    }
+    if (rule == "pl") {
+        if (a == 1) return "one";
+        if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "few";
+        return "many";
+    }
+    if (rule == "cs" || rule == "sk") return a == 1 ? "one" : (a >= 2 && a <= 4) ? "few" : "other";
+    if (rule == "ar") {
+        if (a == 0) return "zero";
+        if (a == 1) return "one";
+        if (a == 2) return "two";
+        if (m100 >= 3 && m100 <= 10) return "few";
+        if (m100 >= 11) return "many";
+        return "other";
+    }
+    return a == 1 ? "one" : "other";
+}
+
+// n in place of the first {0}, %d or %lld.
+static std::string with_count(const std::string& pattern, long long n) {
+    std::string num = std::to_string(n);
+    for (const char* tok : {"{0}", "%lld", "%d"}) {
+        size_t at = pattern.find(tok);
+        if (at != std::string::npos) return pattern.substr(0, at) + num + pattern.substr(at + strlen(tok));
+    }
+    return pattern;
+}
+
+// A counted built-in string: the language's form for n's category ("ui.n_settings.few"), else the
+// key's own text (English has ".one" forms for some), with n filled in.
+std::string ui_count(const char* key, long long n) {
+    Context& c = ctx();
+    std::string cat = std::string(key) + "." + plural_category(n);
+    auto t = c.lang.find(cat);
+    if (t != c.lang.end()) return with_count(t->second, n);
+    if (c.lang.find(key) == c.lang.end() && n == 1)   // English: a ".one" form where it has one
+        if (const char* one = english((std::string(key) + ".one").c_str())) return with_count(one, n);
+    return with_count(ui_text(key), n);
+}
+
+std::string i18n::plural(const char* key, int64_t n, const char* one, const char* other) {
+    Context& c = ctx();
+    std::string k = key ? key : "";
+    if (!k.empty()) {
+        if (k.rfind("ui.", 0) != 0) {   // the app's own: listed by export_template (built-in ui.* keys are already)
+            c.app_strings.emplace(k + ".one", one ? one : "");
+            c.app_strings.emplace(k + ".other", other ? other : "");
+        }
+        auto t = c.lang.find(k + "." + plural_category(n));
+        if (t != c.lang.end()) return with_count(t->second, n);
+        t = c.lang.find(k + ".other");
+        if (t != c.lang.end() && n != 1) return with_count(t->second, n);
+        t = c.lang.find(k);
+        if (t != c.lang.end()) return with_count(t->second, n);
+    }
+    return with_count((n == 1 ? one : other) ? (n == 1 ? one : other) : "", n);
+}
+
+std::string i18n::ago(int64_t t, bool long_form) {
+    int64_t now = (int64_t)std::time(nullptr);
+    int64_t d = std::max<int64_t>(0, now - t);
+    if (d < 60) return ui_text(long_form ? "ui.ago_now_long" : "ui.just_now");
+    struct Unit { int64_t secs; const char* short_key; const char* long_key; };
+    static const Unit units[] = {
+        {31536000, "ui.years_ago", "ui.ago_years_long"}, {2592000, "ui.months_ago", "ui.ago_months_long"},
+        {604800, "ui.weeks_ago", "ui.ago_weeks_long"},   {86400, "ui.days_ago", "ui.ago_days_long"},
+        {3600, "ui.hours_ago", "ui.ago_hours_long"},     {60, "ui.minutes_ago", "ui.ago_minutes_long"},
+    };
+    for (const Unit& u : units)
+        if (d >= u.secs) return ui_count(long_form ? u.long_key : u.short_key, d / u.secs);
+    return ui_text("ui.just_now");
+}
+bool i18n::rtl() {
+    Context& c = ctx();
+    auto it = c.lang.find("_direction");
+    return it != c.lang.end() && (it->second == "rtl" || it->second == "RTL");
+}
+
 void apply_language() {
     Context& c = ctx();
     // overlays' own text (a graph's unit), keyed under their toggle in Settings > Overlays
@@ -388,6 +591,7 @@ void apply_language() {
                     it->label = lookup(key, it->label_src);
                     it->tooltip = lookup(key + ".tooltip", it->tooltip_src);
                     if (!it->badge_src.empty()) it->badge = lookup(key + ".badge", it->badge_src);
+                    if (!it->confirm_src.empty()) it->confirm = lookup(key + ".confirm", it->confirm_src);
                     {
                         component::Strings s = detail::StringsAccess::make(key,
                             [](const std::string& k, const std::string& src, std::string& shown) { shown = lookup(k, src); },
@@ -496,17 +700,15 @@ std::string language_display_name(const std::string& path) {
     return file.substr(0, file.find('.'));
 }
 
-bool i18n::export_template(const char* path) {
+// Every translatable key in use, with its English text, in template order: built-in strings, then
+// tabs, pages, groups and rows, overlays, and the app's own strings. section() marks the headings.
+static void for_each_key(const std::function<void(const std::string& key, const std::string& en)>& line,
+                         const std::function<void(const std::string& title)>& section) {
     Context& c = ctx();
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return false;
-    auto esc = [](const std::string& s) { std::string r; for (char ch : s) { if (ch == '\n') r += "\\n"; else r += ch; } return r; };
-    auto line = [&](const std::string& k, const std::string& v) { f << k << " = " << esc(v) << "\n"; };
-    f << "# Tessera language file. Translate the text after each '='. Keep %d / %s placeholders as they are.\n";
-    f << "_name = English\n\n# Built-in interface\n";
+    section("Built-in interface");
     for (auto& s : kUi) line(s.key, s.en);
     for (auto& tab : c.tabs) {
-        f << "\n# " << tab->name_ << "\n";
+        section(tab->name_);
         line(tab->slug_, tab->name_);
         if (!tab->badge_src_.empty()) line(tab->slug_ + ".badge", tab->badge_src_);
         if (!tab->indicator_tip_src_.empty() && !tab->builtin_) line(tab->slug_ + ".indicator", tab->indicator_tip_src_);
@@ -521,12 +723,11 @@ bool i18n::export_template(const char* path) {
                     line(key, it->label_src);
                     if (!it->tooltip_src.empty()) line(key + ".tooltip", it->tooltip_src);
                     if (!it->badge_src.empty()) line(key + ".badge", it->badge_src);
-                    {
-                        component::Strings s = detail::StringsAccess::make(key,
-                            [&](const std::string& k, const std::string& src, std::string&) { if (!src.empty()) line(k, src); },
-                            [&](const std::string& k, const std::vector<std::string>& src, std::vector<std::string>&) { if (!src.empty()) line(k, join_list(src)); });
-                        it->comp->strings(s);
-                    }
+                    if (!it->confirm_src.empty()) line(key + ".confirm", it->confirm_src);
+                    component::Strings s = detail::StringsAccess::make(key,
+                        [&](const std::string& k, const std::string& src, std::string&) { if (!src.empty()) line(k, src); },
+                        [&](const std::string& k, const std::vector<std::string>& src, std::vector<std::string>&) { if (!src.empty()) line(k, join_list(src)); });
+                    it->comp->strings(s);
                 }
             }
         }
@@ -538,12 +739,61 @@ bool i18n::export_template(const char* path) {
         o->strings(s);
     }
     if (!c.app_strings.empty()) {
-        f << "\n# App strings (ts::tr / ts::text)\n";
+        section("App strings (ts::tr / ts::text / ts::plural)");
         std::vector<std::pair<std::string, std::string>> app(c.app_strings.begin(), c.app_strings.end());
         std::sort(app.begin(), app.end());
         for (auto& kv : app) line(kv.first, kv.second);
     }
+}
+
+bool i18n::export_template(const char* path) {
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return false;
+    auto esc = [](const std::string& s) { std::string r; for (char ch : s) { if (ch == '\n') r += "\\n"; else r += ch; } return r; };
+    f << "# Tessera language file. Translate the text after each '='. Keep %d / %s placeholders as they are.\n";
+    f << "# Counted text can have one form per plural category: <key>.one, .few, .many, .other (see _plural).\n";
+    f << "_name = English\n_plural = one_other\n# _direction = rtl     (for Arabic, Hebrew, Persian, Urdu)\n";
+    bool first = true;
+    for_each_key([&](const std::string& k, const std::string& v) { f << k << " = " << esc(v) << "\n"; },
+                 [&](const std::string& title) { f << (first ? "\n# " : "\n# ") << title << "\n"; first = false; });
     return (bool)f;
+}
+
+bool i18n::check(const char* path, Coverage* out, std::string* error) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) { if (error) *error = std::string("can't open ") + path; return false; }
+    std::stringstream ss;
+    ss << f.rdbuf();
+    std::unordered_map<std::string, std::string> file;
+    if (!parse_lines(ss.str(), file, error)) return false;
+    Coverage cov;
+    std::unordered_map<std::string, bool> used;
+    for_each_key([&](const std::string& k, const std::string&) {
+        if (used.count(k)) return;
+        // plural forms count for the key they belong to ("x.one" in English, "x.few" in the file)
+        static const char* cats[] = {".zero", ".one", ".two", ".few", ".many", ".other"};
+        std::string base = k;
+        for (const char* cat : cats) { size_t n = strlen(cat); if (base.size() > n && base.compare(base.size() - n, n, cat) == 0) { base.resize(base.size() - n); break; } }
+        if (base != k) { used[k] = true; if (used.count(base)) return; }
+        used[base] = true;
+        cov.keys++;
+        bool has = file.count(base) > 0;
+        for (const char* cat : cats) has = has || file.count(base + cat) > 0;
+        if (has) cov.translated++;
+        else cov.missing.push_back(base);
+    }, [](const std::string&) {});
+    for (auto& kv : file) {
+        if (kv.first.empty() || kv.first[0] == '_') continue;   // _name, _plural, _direction
+        if (used.count(kv.first)) continue;
+        std::string base = kv.first;
+        size_t dot = base.rfind('.');
+        if (dot != std::string::npos && used.count(base.substr(0, dot))) continue;   // a plural form of a key in use
+        cov.unknown.push_back(kv.first);
+    }
+    std::sort(cov.missing.begin(), cov.missing.end());
+    std::sort(cov.unknown.begin(), cov.unknown.end());
+    if (out) *out = std::move(cov);
+    return true;
 }
 
 } // namespace ts

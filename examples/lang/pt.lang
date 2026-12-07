@@ -1,5 +1,6 @@
 # Tessera: Portuguese (Portugal). Generated from the template written by tessera_demo --export-lang.
 _name = Português
+_plural = one_other
 
 # Built-in interface
 ui.search_title = Pesquisa
@@ -7,7 +8,7 @@ ui.search_placeholder = Pesquisar definições
 ui.search_hint = Pesquisar (%s+F)
 ui.key_ctrl = Ctrl
 ui.key_cmd = Cmd
-ui.result = %d resultado
+ui.results.one = %d resultado
 ui.results = %d resultados
 ui.no_results = Nada corresponde a "%s"
 ui.no_results_hint = Experimente uma palavra mais curta ou o nome de um separador

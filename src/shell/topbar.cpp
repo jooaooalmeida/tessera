@@ -21,7 +21,7 @@ static bool topbar_button(const char* id, ImVec2 p, float s, const char* icon, c
     float pr = animation::anim(ImGui::GetID("p"), ImGui::IsItemActive() && enabled ? 1.f : 0.f, 30.f);
     float en = animation::anim(ImGui::GetID("en"), enabled ? 1.f : 0.f, 16.f);
     ImVec2 in(pr, pr);
-    draw::fill(Box(p + in, p + ImVec2(s, s) - in), style::mix(t.raised, t.hover, hv), 9_dp, 1.f, dl);
+    draw::fill(Box(p + in, p + ImVec2(s, s) - in), style::mix(t.raised, t.hover, hv), 9_rd, 1.f, dl);
     draw::icon_at(p + ImVec2(s * 0.5f, s * 0.5f), icon, {.color = style::mix(t.muted, t.text, hv), .alpha = 0.35f + 0.65f * en, .px = 16_dp, .dl = dl});
     ui::tooltip(ImGui::IsItemHovered(), id, hint);
     return clicked;
@@ -60,7 +60,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
     float title_w = draw::text_size(title, title_opts).x;
     char count[48] = "";
     int search_count = (int)st.search_items.size();
-    if (search[0]) snprintf(count, sizeof count, search_count == 1 ? i18n::builtin("ui.result") : i18n::builtin("ui.results"), search_count);
+    if (search[0]) snprintf(count, sizeof count, "%s", i18n::plural("ui.results", search_count, i18n::builtin("ui.results.one"), i18n::builtin("ui.results")).c_str());
     const draw::TextOpts count_opts{.color = t.faint, .size = style::TextSize::Small, .dl = dl};
     float count_w = count[0] ? draw::text_size(count, count_opts).x + 10_dp : 0.f;
     auto subs_width = [&](float tab_pad) {
@@ -113,7 +113,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         for (auto* s : subs) widths.push_back(std::round(draw::text_size(s->label().c_str(), control).x + tab_pad));
         float subs_w = subs_width(tab_pad);
         ImVec2 sa(std::round(x), std::round(a.y + (h - sh) * 0.5f));
-        draw::fill(Box(sa, sa + ImVec2(subs_w, sh)), t.raised, 9_dp, 1.f, dl);
+        draw::fill(Box(sa, sa + ImVec2(subs_w, sh)), t.raised, 9_rd, 1.f, dl);
         float sx = sa.x + pad;
         ImDrawListSplitter split;
         split.Split(dl, 2);
@@ -152,8 +152,8 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         float ind_w = widths[from] + (widths[to] - widths[from]) * slide;
         ImVec2 pa(sa.x + ind_x, sa.y + pad), pb(pa.x + ind_w, sa.y + sh - pad);
         bool dark = style::dark();
-        if (!dark) dl->AddRectFilled(pa + ImVec2(0, 1_dp), pb + ImVec2(0, 1.5_dp), style::col(t.shadow, 0.6f), 7_dp);
-        draw::fill(Box(pa, pb), dark ? t.hover : t.surface, 7_dp, 1.f, dl);
+        if (!dark) dl->AddRectFilled(pa + ImVec2(0, 1_dp), pb + ImVec2(0, 1.5_dp), style::col(t.shadow, 0.6f), 7_rd);
+        draw::fill(Box(pa, pb), dark ? t.hover : t.surface, 7_rd, 1.f, dl);
         split.Merge(dl);
         subs_end = sa.x + subs_w;
     } else if (show_subs) {
@@ -166,7 +166,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) shell_ui::request_scope_menu(tab, subs[(size_t)tab->current()]);
         bool open = ui::popover_open("##subs");
         float hv = animation::anim(ImGui::GetID("sdh"), hov ? 1.f : 0.f, 18.f);
-        draw::field(Box(da, da + ImVec2(dw, sh)), hv, open ? 1.f : 0.f, 9_dp, dl);
+        draw::field(Box(da, da + ImVec2(dw, sh)), hv, open ? 1.f : 0.f, 9_rd, dl);
         int cur = tab->current();
         draw::text_in(Box(da + ImVec2(12_dp, 0), da + ImVec2(dw - 26_dp, sh)), subs[(size_t)cur]->label().c_str(), {.color = t.text, .size = style::TextSize::Control, .dl = dl});
         draw::icon_at(ImVec2(da.x + dw - 15_dp, da.y + sh * 0.5f), open ? TS_ICON_CHEVRON_UP : TS_ICON_CHEVRON_DOWN, {.color = style::mix(t.muted, t.text, hv), .px = 13_dp, .dl = dl});
@@ -180,7 +180,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
                 ImDrawList* pdl = ImGui::GetWindowDrawList();
                 float rhv = animation::anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
                 bool sel = (int)i == cur;
-                if (rhv > 0.f) pdl->AddRectFilled(ra, ra + ImVec2(rw, rh), style::col(t.hover, rhv * 0.7f), 6_dp);
+                if (rhv > 0.f) pdl->AddRectFilled(ra, ra + ImVec2(rw, rh), style::col(t.hover, rhv * 0.7f), 6_rd);
                 draw::text_in(Box(ra + ImVec2(10_dp, 0), ra + ImVec2(rw - 28_dp, rh)), subs[i]->label().c_str(), {.color = sel ? t.accent_text : t.text, .size = style::TextSize::Control, .dl = pdl});
                 if (sel) draw::check_mark(ImVec2(ra.x + rw - 24_dp, ra.y + 6_dp), 16_dp, 1.f, t.accent_text, 1.75f, pdl);
                 ImGui::PopID();
@@ -194,7 +194,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
     if (topbar_button("##theme", tb, bs, dark ? TS_ICON_MOON : TS_ICON_SUN, dark ? i18n::builtin("ui.to_light") : i18n::builtin("ui.to_dark"))) theme::set_dark(!dark);
 
     // --- search: a field when there's room, otherwise an icon that expands while in use --------
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) { st.search_open = true; st.search_focus = true; }
+    if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) { st.search_open = true; st.search_focus = true; }   // a text field (the code editor's find) keeps its own
     if (!search_field && !searching) {
         char hint[64];
         snprintf(hint, sizeof hint, i18n::builtin("ui.search_hint"), topbar_mod());
@@ -206,23 +206,36 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
         ImVec2 sa(limit - sw, tb.y);
         bool focused = st.search_active;   // as of last frame: the frame is drawn before the field
         float fa = animation::anim(ImGui::GetID("search_focus"), focused ? 1.f : 0.f, 16.f);
-        dl->AddRectFilled(sa, sa + ImVec2(sw, bs), style::col(t.raised), 9_dp);
-        dl->AddRect(sa, sa + ImVec2(sw, bs), style::col(style::mix(t.border, t.accent, fa * 0.8f)), 9_dp);
+        Box search_box(sa, sa + ImVec2(sw, bs));
+        draw::begin_rigid(dl, &search_box);   // right-to-left layout: the whole field moves, it isn't flipped
+        dl->AddRectFilled(sa, sa + ImVec2(sw, bs), style::col(t.raised), 9_rd);
+        dl->AddRect(sa, sa + ImVec2(sw, bs), style::col(style::mix(t.border, t.accent, fa * 0.8f)), 9_rd);
         draw::icon_at(ImVec2(sa.x + 17_dp, sa.y + bs * 0.5f), TS_ICON_SEARCH, {.color = style::mix(t.faint, t.accent_text, fa), .px = 15_dp, .dl = dl});
         ImGui::SetCursorScreenPos(ImVec2(sa.x + 28_dp, draw::text_top(sa.y + bs * 0.5f) - 7_dp));   // cap-centred
         ImGui::SetNextItemWidth(std::max(10.f, sw - (search[0] ? 58_dp : 36_dp)));
         if (st.search_focus) { ImGui::SetKeyboardFocusHere(); st.search_focus = false; }
         style::push_text_colors(t.text, t.faint);
-        if (ImGui::InputTextWithHint("##search", i18n::builtin("ui.search_placeholder"), search, sizeof search)) shell::set_search(search);
+        // the placeholder is drawn here, so a right-to-left one is shaped and ordered like all text
+        if (!search[0]) {
+            ImVec2 tp = ImGui::GetCursorScreenPos() + ImGui::GetStyle().FramePadding;
+            tp.y = std::floor(tp.y);   // where ImGui puts a hint
+            draw::text(tp, i18n::builtin("ui.search_placeholder"), {.color = t.faint, .dl = dl});
+        }
+        if (ImGui::InputText("##search", search, sizeof search)) shell::set_search(search);
         ImGui::PopStyleColor(2);
         bool active = ImGui::IsItemActive();
+        // recent searches under the empty field
+        Var<std::vector<std::string>> recent = settings::get<std::vector<std::string>>("search.recent");
+        bool has_recent = recent.valid() && !recent.value().empty();
+        if (ImGui::IsItemActivated() && !search[0] && has_recent) ui::open_popover("##recent");
+        if (search[0] && ui::popover_open("##recent")) ui::close_popover("##recent");
         st.search_active = active;
         if (active && ImGui::IsKeyPressed(ImGuiKey_Escape)) { search[0] = 0; shell::set_search(""); }
         // keyboard: arrows pick a result, Enter opens its page
         if (search[0] && (active || !ImGui::GetIO().WantTextInput)) {
             if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) st.search_sel = std::min(st.search_sel + 1, std::max(0, search_count - 1));
             if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) st.search_sel = std::max(st.search_sel - 1, 0);
-            if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && st.search_sel < (int)st.search_items.size()) {
+            if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && st.search_sel < (int)st.search_items.size()) {   // (reveal remembers the query)
                 shell_ui::reveal(st.search_items[(size_t)st.search_sel]);
                 search[0] = 0;
                 ui::release_focus();
@@ -240,7 +253,7 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
             float kw = icon_w + draw::text_size(k, key_opts).x;
             ImVec2 ka(sa.x + sw - kw - 18_dp, sa.y + 8_dp), kb(sa.x + sw - 7_dp, sa.y + bs - 8_dp);
             if (ka.x > sa.x + 36_dp + draw::text_size(i18n::builtin("ui.search_placeholder"), body).x + 8_dp) {
-                dl->AddRectFilled(ka, kb, style::col(t.hover), 5_dp);
+                dl->AddRectFilled(ka, kb, style::col(t.hover), 5_rd);
                 Box kbox = Box(ka, kb);
                 Box inner = Box::at(ImVec2(std::round(kbox.center().x - kw * 0.5f), ka.y), ImVec2(kw, kb.y - ka.y));
                 if (topbar_mac()) draw::icon_in(inner.take_left(11_dp, 2_dp), TS_ICON_COMMAND, {.color = t.muted, .px = 11_dp, .dl = dl});
@@ -252,13 +265,35 @@ void draw_topbar(ImDrawList* dl, ImVec2 a, float w) {
             ImGui::SetCursorScreenPos(xb);
             if (ImGui::InvisibleButton("##clear", ImVec2(24_dp, 24_dp))) { search[0] = 0; shell::set_search(""); }
             bool xh = ImGui::IsItemHovered();
-            if (xh) dl->AddRectFilled(xb, xb + ImVec2(24_dp, 24_dp), style::col(t.hover), 6_dp);
+            if (xh) dl->AddRectFilled(xb, xb + ImVec2(24_dp, 24_dp), style::col(t.hover), 6_rd);
             draw::icon_at(xb + ImVec2(12_dp, 12_dp), TS_ICON_X, {.color = xh ? t.text : t.faint, .px = 14_dp, .dl = dl});
+        }
+        draw::end_rigid();
+        if (ui::begin_popover("##recent", {.width = sw / 1_dp, .anchor = search_box})) {
+            draw::text(ImGui::GetCursorScreenPos() + ImVec2(8_dp, 4_dp), i18n::builtin("ui.recent_searches"),
+                       {.color = t.faint, .size = style::TextSize::Small});
+            ImGui::Dummy(ImVec2(1.f, 22_dp));
+            std::vector<std::string> list = recent.valid() ? recent.value() : std::vector<std::string>();
+            for (size_t i = 0; i < list.size(); i++) {
+                ImGui::PushID((int)i);
+                if (ui::menu_item(list[i].c_str(), {.icon = TS_ICON_HISTORY})) {
+                    snprintf(search, sizeof search, "%s", list[i].c_str());
+                    shell::set_search(search);
+                    st.search_open = true;
+                    st.search_focus = true;
+                    ui::close_popover();
+                }
+                ImGui::PopID();
+            }
+            ui::menu_separator();
+            if (ui::menu_item(i18n::builtin("ui.clear_recent"), {.icon = TS_ICON_TRASH_2})) { recent.set({}); ui::close_popover(); }
+            ui::end_popover();
         }
     }
     if (st.last_search != shell::search()) { st.last_search = shell::search(); st.search_sel = 0; }
 
     dl->AddLine(ImVec2(a.x, a.y + h - 0.5f), ImVec2(a.x + w, a.y + h - 0.5f), style::col(t.border));
+    shell_ui::draw_help();
 }
 
 } // namespace ts

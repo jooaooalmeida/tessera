@@ -15,18 +15,36 @@ static std::string combo_words(const std::vector<std::string>& names) {
     return r;
 }
 
+// names for translation and search; the rest stays in opts_
+static std::vector<std::string> option_names(const std::vector<ui::Option>& o) {
+    std::vector<std::string> r;
+    for (auto& x : o) r.push_back(x.label);
+    return r;
+}
+// the options as shown: translated names on the options' icons and flags
+static std::vector<ui::Option> shown_options(const std::vector<ui::Option>& opts, const std::vector<std::string>& shown) {
+    std::vector<ui::Option> r = opts;
+    for (size_t i = 0; i < r.size() && i < shown.size(); i++) r[i].label = shown[i];
+    return r;
+}
+
+Combo::Combo(std::vector<ui::Option> options) : source_(option_names(options)), shown_(source_), opts_(std::move(options)) {}
+Multi::Multi(std::vector<ui::Option> options) : source_(option_names(options)), shown_(source_), opts_(std::move(options)) {}
+
 bool Combo::draw(Ctx& c, int& value) {
     next_control_is_row(c);
+    if (!opts_.empty()) return ui::combo(label(), &value, shown_options(opts_, shown_));
     return ui::combo(label(), &value, shown_);
 }
 void Combo::clamp(int& value) const {
     if (!source_.empty()) value = std::max(0, std::min(value, (int)source_.size() - 1));
 }
-std::string Combo::format(const int& value) const { return value >= 0 && value < (int)shown_.size() ? shown_[(size_t)value] : "-"; }
+std::string Combo::format(const int& value) const { return value >= 0 && value < (int)shown_.size() && (opts_.empty() || !opts_[(size_t)value].header) ? shown_[(size_t)value] : "-"; }
 std::string Combo::search_text() const { return combo_words(shown_); }
 
 bool Multi::draw(Ctx& c, uint64_t& value) {
     next_control_is_row(c);
+    if (!opts_.empty()) return ui::multi(label(), &value, shown_options(opts_, shown_));
     return ui::multi(label(), &value, shown_);
 }
 void Multi::clamp(uint64_t& value) const {

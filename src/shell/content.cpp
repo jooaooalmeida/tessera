@@ -24,7 +24,21 @@ struct CardSpec {
     int jump_sub = 0;
 };
 
+void remember_search(const char* query) {
+    std::string q = query ? query : "";
+    while (!q.empty() && q.back() == ' ') q.pop_back();
+    while (!q.empty() && q.front() == ' ') q.erase(q.begin());
+    Var<std::vector<std::string>> recent = settings::get<std::vector<std::string>>("search.recent");
+    if (q.empty() || !recent.valid()) return;
+    std::vector<std::string> list = recent.value();
+    list.erase(std::remove(list.begin(), list.end(), q), list.end());
+    list.insert(list.begin(), q);
+    if (list.size() > 6) list.resize(6);
+    recent.set(list);
+}
+
 void reveal(shell::RowView row) {
+    remember_search(shell::search());
     shell::Subtab& sub = row.group().subtab();
     shell::Tab& tab = sub.tab();
     std::vector<shell::Subtab*> subs = tab.subtabs();
@@ -125,7 +139,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
                     ui::open_context_menu("##gmenu");
                 float vis = animation::anim(ImGui::GetID("gmv"), (card_hov || menu_open) ? 1.f : 0.f, 16.f);
                 float mh = animation::anim(ImGui::GetID("gmh"), (mhov || menu_open) ? 1.f : 0.f, 18.f);
-                if (mh > 0.01f) dl->AddRectFilled(mb.min, mb.max, style::col(t.hover, mh * 0.8f * vis), 6_dp);
+                if (mh > 0.01f) dl->AddRectFilled(mb.min, mb.max, style::col(t.hover, mh * 0.8f * vis), 6_rd);
                 if (vis > 0.01f) draw::icon_in(mb, TS_ICON_ELLIPSIS, {.color = style::mix(t.faint, t.text, mh), .alpha = vis, .px = 15_dp, .dl = dl});
                 group_menu(*g);
             }
@@ -137,6 +151,7 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
         y += th + 8_dp;
     }
     const float inner = w - pad * 2.f;
+    const float view_top = ImGui::GetWindowPos().y - 200_dp, view_bottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() + 200_dp;
     if (!group_on) ImGui::BeginDisabled();
     ImGui::PushClipRect(ImVec2(pos.x + 1_dp, pos.y), ImVec2(pos.x + w - 1_dp, FLT_MAX), true);   // rows stay inside the card
     for (const shell::RowView& it : card.items) {
@@ -163,18 +178,34 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
         }
         // search: the keyboard-selected result gets a ring; a jumped-to setting pulses
         bool selected = search[0] && st.search_sel >= 0 && st.search_sel < (int)st.search_items.size() && st.search_items[(size_t)st.search_sel] == it;
+        // well out of view: only its space (a search lists thousands of rows in one card)
+        if ((ip.y > view_bottom || ip.y + h < view_top) && !selected && !st.nav_scroll && !(it == st.flash && st.flash_scroll)) {
+            y += h + 6_dp;
+            continue;
+        }
         float sel = animation::anim(it.id() ^ 0x5E1u, selected ? 1.f : 0.f, 20.f);
         if (sel > 0.01f) {
-            dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), style::col(t.accent, 0.07f * sel), 8_dp);
-            draw::stroke(Box(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp)), t.accent, 8_dp, 1.5_dp, 0.7f * sel, dl);
+            dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), style::col(t.accent, 0.07f * sel), 8_rd);
+            draw::stroke(Box(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp)), t.accent, 8_rd, 1.5_dp, 0.7f * sel, dl);
         }
         if (it == st.flash && st.flash_t > 0.f) {
             if (st.flash_scroll) { ImGui::SetScrollHereY(0.35f); st.flash_scroll = false; }
             float k = std::clamp(st.flash_t / 1.6f, 0.f, 1.f);
             float pulse = 0.5f + 0.5f * std::cos((1.f - k) * 3.14159265358979323846f * 4.f);
-            dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), style::col(t.accent, 0.16f * k * pulse + 0.04f * k), 8_dp);
+            dl->AddRectFilled(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp), style::col(t.accent, 0.16f * k * pulse + 0.04f * k), 8_rd);
         }
         it.draw(inner);
+        // the keyboard / gamepad focus ring
+        float nav = animation::anim(it.id() ^ 0xF0C5u, st.nav_visible && it == st.nav_row ? 1.f : 0.f, 22.f);
+        if (nav > 0.01f) {
+            Box ring(ip - ImVec2(7_dp, 3_dp), ip + ImVec2(inner + 7_dp, h + 3_dp));
+            draw::stroke(ring, t.focus, 8_rd, 2_dp, nav, dl);
+        }
+        if (st.nav_scroll && it == st.nav_row) {   // into view when it's (partly) outside
+            float top = ImGui::GetWindowPos().y, bottom = top + ImGui::GetWindowHeight();
+            if (ip.y < top + 8_dp || ip.y + h > bottom - 8_dp) { ImGui::SetCursorScreenPos(ip); ImGui::SetScrollHereY(0.4f); }
+            st.nav_scroll = false;
+        }
         y += h + 6_dp;
     }
     ImGui::PopClipRect();
@@ -182,8 +213,8 @@ static float draw_group(ImDrawList* dl, const CardSpec& card, ImVec2 pos, float 
     y += pad - 6_dp;
     float h = std::round(y - pos.y);
     split.SetCurrentChannel(dl, 0);
-    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), style::col(t.surface), 10_dp);
-    dl->AddRect(pos, ImVec2(pos.x + w, pos.y + h), style::col(t.border), 10_dp);
+    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), style::col(t.surface), 10_rd);
+    dl->AddRect(pos, ImVec2(pos.x + w, pos.y + h), style::col(t.border), 10_rd);
     split.Merge(dl);
     return h;
 }
@@ -195,10 +226,20 @@ static void draw_groups(std::vector<CardSpec>& cards, float w) {
     float colw = one_column ? w : std::floor((w - gap) * 0.5f);
     ImVec2 origin = ImGui::GetCursorScreenPos();
     float colh[2] = {0.f, 0.f};
+    // cards scrolled well out of view keep last frame's height and aren't drawn (a search over a
+    // big app lists thousands of rows); not while a row is being scrolled to
+    State& st = state();
+    const float view_top = ImGui::GetWindowPos().y - 200_dp, view_bottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() + 200_dp;
+    const bool may_skip = !st.nav_scroll && !st.flash_scroll;
+    auto draw_or_skip = [&](const CardSpec& card, ImVec2 p, float cw) {
+        float known = *card.height;
+        if (may_skip && known > 0.f && (p.y > view_bottom || p.y + known < view_top)) return known;
+        return draw_group(dl, card, p, cw);
+    };
     for (auto& card : cards) {
         if (card.column == 2 || one_column) {   // full width: under everything so far
             float y = std::max(colh[0], colh[1]);
-            float h = draw_group(dl, card, ImVec2(origin.x, origin.y + y), w);
+            float h = draw_or_skip(card, ImVec2(origin.x, origin.y + y), w);
             *card.height = h;
             colh[0] = colh[1] = y + h + gap;
             continue;
@@ -206,13 +247,85 @@ static void draw_groups(std::vector<CardSpec>& cards, float w) {
         int ci = card.column;
         if (ci < 0 || ci > 1) ci = colh[1] < colh[0] - 1.f ? 1 : 0;
         ImVec2 p(origin.x + ci * (colw + gap), origin.y + colh[ci]);
-        float h = draw_group(dl, card, p, colw);
+        float h = draw_or_skip(card, p, colw);
         *card.height = h;
         colh[ci] += h + gap;
     }
     float total = std::max(colh[0], colh[1]);
     ImGui::SetCursorScreenPos(origin);
     ImGui::Dummy(ImVec2(w, std::max(1.f, total - gap)));
+}
+
+// The keyboard and the gamepad on the open page: a focus ring between rows, Left / Right and
+// Enter / A on the focused one, tabs and subtabs from the shoulders.
+static void navigate(const std::vector<CardSpec>& cards) {
+    State& st = state();
+    ImGuiIO& io = ImGui::GetIO();
+    if (!shell::options().navigation) return;
+    if (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f || ImGui::IsMouseClicked(ImGuiMouseButton_Left)) st.nav_visible = false;
+    if (io.WantTextInput || ui::any_popup_open() || input::wants_keyboard()) return;
+    auto pressed = [](ImGuiKey k, bool repeat = true) { return ImGui::IsKeyPressed(k, repeat); };
+    std::vector<shell::RowView> rows;
+    for (const CardSpec& card : cards)
+        for (const shell::RowView& it : card.items) if (it.focusable()) rows.push_back(it);
+    int n = (int)rows.size(), cur = -1;
+    for (int i = 0; i < n; i++) if (rows[(size_t)i] == st.nav_row) cur = i;
+
+    // tabs and subtabs
+    int tab_dir = 0, sub_dir = 0;
+    if (pressed(ImGuiKey_Tab) && io.KeyCtrl) tab_dir = io.KeyShift ? -1 : 1;
+    if (pressed(ImGuiKey_GamepadL1, false)) tab_dir = -1;
+    if (pressed(ImGuiKey_GamepadR1, false)) tab_dir = 1;
+    if (pressed(ImGuiKey_GamepadL2, false)) sub_dir = -1;
+    if (pressed(ImGuiKey_GamepadR2, false)) sub_dir = 1;
+    if (tab_dir) {
+        std::vector<shell::Tab*> tabs = shell::tabs();
+        shell::Tab* now = shell::current_tab();
+        int at = 0;
+        for (int i = 0; i < (int)tabs.size(); i++) if (tabs[(size_t)i] == now) at = i;
+        if (!tabs.empty()) shell::open(*tabs[(size_t)((at + tab_dir + (int)tabs.size()) % (int)tabs.size())]);
+        st.nav_row = shell::RowView();
+        return;
+    }
+    if (sub_dir) {
+        if (shell::Tab* tab = shell::current_tab()) {
+            int ns = (int)tab->subtabs().size();
+            if (ns > 1) tab->set_current((tab->current() + sub_dir + ns) % ns);
+        }
+        st.nav_row = shell::RowView();
+        return;
+    }
+    // B steps back: hide the ring first, then close the menu
+    if (pressed(ImGuiKey_GamepadFaceRight, false)) {
+        if (st.nav_visible) st.nav_visible = false;
+        else shell::set_open(false);
+        return;
+    }
+    if (n == 0) return;
+    int move = 0;
+    if (pressed(ImGuiKey_DownArrow) || pressed(ImGuiKey_GamepadDpadDown) || pressed(ImGuiKey_GamepadLStickDown) || (pressed(ImGuiKey_Tab) && !io.KeyShift && !io.KeyCtrl)) move = 1;
+    if (pressed(ImGuiKey_UpArrow) || pressed(ImGuiKey_GamepadDpadUp) || pressed(ImGuiKey_GamepadLStickUp) || (pressed(ImGuiKey_Tab) && io.KeyShift && !io.KeyCtrl)) move = -1;
+    int dir = 0;
+    if (pressed(ImGuiKey_RightArrow) || pressed(ImGuiKey_GamepadDpadRight) || pressed(ImGuiKey_GamepadLStickRight)) dir = 1;
+    if (pressed(ImGuiKey_LeftArrow) || pressed(ImGuiKey_GamepadDpadLeft) || pressed(ImGuiKey_GamepadLStickLeft)) dir = -1;
+    bool press = pressed(ImGuiKey_Enter, false) || pressed(ImGuiKey_KeypadEnter, false) || pressed(ImGuiKey_Space, false) || pressed(ImGuiKey_GamepadFaceDown, false);
+    if (!move && !dir && !press) return;
+    // the first key only shows where the focus is (the row it was on, or the first)
+    if (!st.nav_visible || cur < 0) {
+        st.nav_row = rows[(size_t)(cur >= 0 ? cur : move < 0 ? n - 1 : 0)];
+        st.nav_visible = true;
+        st.nav_scroll = true;
+        return;
+    }
+    if (move) {
+        cur = std::min(std::max(cur + move, 0), n - 1);
+        st.nav_row = rows[(size_t)cur];
+        st.nav_scroll = true;
+        return;
+    }
+    bool big = io.KeyShift || ImGui::IsKeyDown(ImGuiKey_GamepadL1) || ImGui::IsKeyDown(ImGuiKey_GamepadR1);
+    if (dir) st.nav_row.step(dir, big);
+    if (press) st.nav_row.press();
 }
 
 } // namespace shell_ui
@@ -226,6 +339,8 @@ void draw_content(float w) {
     st.search_items.clear();
     const char* search = shell::search();
     if (search[0]) {
+        std::string key = std::string(search) + '\x1f' + i18n::builtin("ui.no_results");
+        if (key != st.search_key) { st.search_key = std::move(key); st.search_hits.clear(); }
         std::vector<shell::Tab*> all = shell::tabs();
         if (shell::Tab* st_tab = shell::settings_tab(); st_tab && shell::options().settings) all.push_back(st_tab);   // the Settings screen is searchable too
         for (shell::Tab* tab : all) {
@@ -237,10 +352,12 @@ void draw_content(float w) {
                 card.crumb = sub.label();
                 card.icon = tab->icon().c_str();
                 for (shell::Group* g : sub.groups())
-                    for (const shell::RowView& it : g->rows()) {
+                    for (const shell::RowView& it : g->hidden() ? std::vector<shell::RowView>() : g->rows()) {
                         if (!it.has_value()) continue;   // display-only rows
                         if (!it.visible()) continue;
-                        if (it.matches(search)) card.items.push_back(it);
+                        auto hit = st.search_hits.try_emplace(it.id(), false);
+                        if (hit.second) hit.first->second = it.matches(search);   // a row not seen with this search yet
+                        if (hit.first->second) card.items.push_back(it);
                     }
                 if (card.items.empty()) continue;
                 card.height = &st.search_heights[card.title + "/" + card.crumb];
@@ -271,6 +388,7 @@ void draw_content(float w) {
         if (!subs.empty()) {
             tab->set_current(tab->current());
             for (shell::Group* g : subs[(size_t)tab->current()]->groups()) {
+                if (g->hidden()) continue;   // (an overlay's options: in its right-click menu)
                 CardSpec card;
                 card.group = g;
                 card.title = g->label();
@@ -281,6 +399,7 @@ void draw_content(float w) {
             }
         }
     }
+    if (!search[0]) navigate(cards);
     draw_groups(cards, w);
 }
 

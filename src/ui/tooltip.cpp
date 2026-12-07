@@ -40,7 +40,7 @@ void tips_frame() {
     const Theme& t = c.theme;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const float fs = c.fs - 1_dp, wrap = 240_dp;
-    ImVec2 ts = c.body->CalcTextSizeA(fs, FLT_MAX, wrap, c.tip_text.c_str());
+    ImVec2 ts = draw::rich_size(c.tip_text.c_str(), {.px = fs}, wrap);
     ImVec2 size(std::ceil(ts.x) + 20_dp, std::ceil(ts.y) + 14_dp);
     ImVec2 m = ImGui::GetIO().MousePos, disp = ImGui::GetIO().DisplaySize;
     ImVec2 p(m.x + 12_dp, m.y + 20_dp + motion_px((1.f - a) * 4_dp));
@@ -48,8 +48,8 @@ void tips_frame() {
     if (p.y + size.y > disp.y - 8_dp) p.y = m.y - 10_dp - size.y;
     p = ImVec2(std::floor(p.x), std::floor(p.y));
     push_panel_fade(a);
-    draw_card(dl, p, p + size, 1.f, 8_dp);
-    add_text(dl, c.body, fs, p + ImVec2(10_dp, 7_dp), col(t.text), c.tip_text.c_str(), nullptr, wrap);
+    draw_card(dl, p, p + size, 1.f, 8_rd);
+    draw::rich(p + ImVec2(10_dp, 7_dp), c.tip_text.c_str(), {.color = t.text, .px = fs, .dl = dl}, wrap);
     pop_fade();
 }
 

@@ -18,6 +18,7 @@
 #else
 #include <GL/gl.h>
 #endif
+#include "blur_gl3.h"   // optional: background blur behind see-through panels
 
 int main() {
     if (!glfwInit()) return 1;
@@ -43,11 +44,14 @@ int main() {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;            // no imgui.ini: Tessera keeps its settings in configs/
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;   // feed the gamepad (the menu's navigation uses it)
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl);
+    blur_gl3_install(glsl, [](const char* name) { return (void*)glfwGetProcAddress(name); });
 
     ts::shell::Options opt;                                   // 1. after the ImGui context and backends
     opt.language_dir = demo_asset("lang");
+    demo_options(opt);
     ts::shell::init(opt);
     demo_build();
 

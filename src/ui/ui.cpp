@@ -14,73 +14,6 @@ namespace ts {
 // ---------------------------------------------------------------------------------------------
 namespace ui {
 
-// "Label##id": the part shown
-static std::string shown_label(const char* label) {
-    const char* end = strstr(label, "##");
-    return end ? std::string(label, end) : std::string(label);
-}
-
-// A control drawn outside ts::render() (in a host window) gets Tessera's font and ImGui style
-// while it draws, so ImGui's own parts (text fields, popups) look the same as in the menu.
-struct Scope {
-    bool pushed = false;
-    Scope() {
-        Context& c = ctx();
-        if (c.in_render) return;
-        if (c.body) ImGui::PushFont(c.body, c.fs);
-        push_style();
-        c.in_render = pushed = true;
-    }
-    ~Scope() {
-        if (!pushed) return;
-        Context& c = ctx();
-        pop_style();
-        if (c.body) ImGui::PopFont();
-        c.in_render = false;
-    }
-    Scope(const Scope&) = delete;
-    Scope& operator=(const Scope&) = delete;
-};
-
-static UiControlState& state(ImGuiID id) { return ctx().control_states[id]; }
-
-// A labelled control spans the content region; a bare one has its natural width (or ImGui's item
-// width). SetNextItemWidth() wins over both.
-static float row_width(bool labelled, float natural) {
-    ImGuiContext& g = *GImGui;
-    if (ctx().row_width_now > 0.f) return ctx().row_width_now;   // a component's row: its exact width
-    if (g.NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) return std::max(1.f, ImGui::CalcItemWidth());
-    if (labelled) return std::max(1.f, ImGui::GetContentRegionAvail().x);
-    return natural > 0.f ? natural : std::max(1.f, ImGui::CalcItemWidth());
-}
-
-// Runs a control's body inside its id scope and one item group.
-template <class F> static bool control(const char* label, F&& body) {
-    Scope scope;
-    std::string shown = shown_label(label);
-    RowSpec r;
-    r.label = shown.c_str();
-    bool labelled = !shown.empty();
-    Context& c = ctx();
-    float prev_width = c.row_width_now;
-    c.row_width_now = 0.f;   // nested controls (a popover's) size themselves
-    if (c.next_width > 0.f) { c.row_width_now = c.next_width; c.next_width = 0.f; }   // set_next_width()
-    if (c.next_row) {   // the control of a component's row: the row's label, tooltip, decorations and width
-        r = item_row(*c.next_row);
-        r.label_reserve = c.next_row_reserve;
-        labelled = true;
-        c.row_width_now = c.next_row_width;
-        c.next_row = nullptr;
-    }
-    ImGui::PushID(label);
-    ImGui::BeginGroup();
-    bool changed = body(r, labelled);
-    c.row_width_now = prev_width;
-    ImGui::EndGroup();
-    ImGui::PopID();
-    return changed;
-}
-
 bool button(const char* label, const ButtonOpts& o) {
     Scope scope;
     Context& c = ctx();
@@ -93,6 +26,8 @@ bool button(const char* label, const ButtonOpts& o) {
     float w = o.size_px.x > 0.f ? o.size_px.x : o.size.x > 0.f ? dp(o.size.x) : o.size.x < 0.f ? (row_w > 0.f ? row_w : ImGui::GetContentRegionAvail().x) : std::ceil(natural);
     return small_button(label, o.icon, shown.c_str(), ImVec2(std::max(1.f, w), h), o.primary, o.danger);
 }
+
+void set_eyedropper(Eyedropper fn) { ctx().eyedropper = std::move(fn); }
 
 bool icon_button(const char* id, const char* icon, const IconButtonOpts& o) {
     Scope scope;
@@ -122,19 +57,19 @@ bool toggle(const char* label, bool* v, float reserve) {
 bool checkbox(const char* label, bool* v, float reserve) {
     return control(label, [&](RowSpec& r, bool labelled) { return toggle_core(r, v, row_width(labelled, 18_dp), true, reserve); });
 }
-bool slider(const char* label, float* v, float min, float max, const char* fmt) {
+bool slider(const char* label, float* v, float min, float max, const char* fmt, const SliderOpts& o) {
     return control(label, [&](RowSpec& r, bool labelled) {
-        return slider_core(r, SliderFloat, v, min, max, fmt, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
+        return slider_core(r, SliderFloat, v, min, max, fmt, o, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
     });
 }
-bool slider(const char* label, int* v, int min, int max, const char* fmt) {
+bool slider(const char* label, int* v, int min, int max, const char* fmt, const SliderOpts& o) {
     return control(label, [&](RowSpec& r, bool labelled) {
-        return slider_core(r, SliderInt, v, (float)min, (float)max, fmt, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
+        return slider_core(r, SliderInt, v, (float)min, (float)max, fmt, o, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
     });
 }
-bool range(const char* label, ImVec2* lo_hi, float min, float max, const char* fmt) {
+bool range(const char* label, ImVec2* lo_hi, float min, float max, const char* fmt, const SliderOpts& o) {
     return control(label, [&](RowSpec& r, bool labelled) {
-        return slider_core(r, SliderRange, lo_hi, min, max, fmt, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
+        return slider_core(r, SliderRange, lo_hi, min, max, fmt, o, state(ImGui::GetID("##st")).slider, row_width(labelled, 0.f), !labelled);
     });
 }
 bool segmented(const char* label, int* sel, const std::vector<std::string>& options) {
@@ -144,14 +79,26 @@ bool segmented(const char* label, int* sel, std::initializer_list<const char*> o
     std::vector<std::string> o(options.begin(), options.end());
     return segmented(label, sel, o);
 }
-bool combo(const char* label, int* sel, const std::vector<std::string>& options) {
-    return control(label, [&](RowSpec& r, bool labelled) { return combo_core(r, sel, nullptr, options, row_width(labelled, 0.f), !labelled); });
+static std::vector<Option> as_options(const std::vector<std::string>& names) { return std::vector<Option>(names.begin(), names.end()); }
+static std::vector<Option> as_options(std::initializer_list<const char*> names) { return std::vector<Option>(names.begin(), names.end()); }
+bool combo(const char* label, int* sel, const std::vector<Option>& options) {
+    return control(label, [&](RowSpec& r, bool labelled) { return combo_core(r, sel, nullptr, options, row_width(labelled, 0.f), !labelled, state(ImGui::GetID("##st")).combo); });
 }
-bool multi(const char* label, uint64_t* mask, const std::vector<std::string>& options) {
-    return control(label, [&](RowSpec& r, bool labelled) { return combo_core(r, nullptr, mask, options, row_width(labelled, 0.f), !labelled); });
+bool combo(const char* label, int* sel, const std::vector<std::string>& options) { return combo(label, sel, as_options(options)); }
+bool combo(const char* label, int* sel, std::initializer_list<const char*> options) { return combo(label, sel, as_options(options)); }
+bool multi(const char* label, uint64_t* mask, const std::vector<Option>& options) {
+    return control(label, [&](RowSpec& r, bool labelled) { return combo_core(r, nullptr, mask, options, row_width(labelled, 0.f), !labelled, state(ImGui::GetID("##st")).combo); });
+}
+bool multi(const char* label, uint64_t* mask, const std::vector<std::string>& options) { return multi(label, mask, as_options(options)); }
+bool multi(const char* label, uint64_t* mask, std::initializer_list<const char*> options) { return multi(label, mask, as_options(options)); }
+bool input(const char* label, std::string* text, const InputOpts& o) {
+    return control(label, [&](RowSpec& r, bool labelled) { return input_core(r, text, o, row_width(labelled, 0.f)); });
 }
 bool input(const char* label, std::string* text, const char* hint, bool on_enter) {
-    return control(label, [&](RowSpec& r, bool labelled) { return input_core(r, text, hint, row_width(labelled, 0.f), on_enter); });
+    InputOpts o;
+    if (hint) o.hint = hint;
+    o.on_enter = on_enter;
+    return input(label, text, o);
 }
 bool color(const char* label, ImVec4* c, bool alpha) {
     return control(label, [&](RowSpec& r, bool labelled) {
@@ -238,6 +185,7 @@ void close_popover(const char* id) {
     if (it != p.end()) it->second.open = false;
 }
 bool popover_open(const char* id) { return popup_is_open(id); }
+bool any_popup_open() { return popups_visible() || modals_visible(); }
 
 bool begin_popover(const char* id, const PopoverOpts& o) {
     Context& c = ctx();
@@ -258,6 +206,7 @@ bool begin_popover(const char* id, const PopoverOpts& o) {
     float w = std::round(o.width > 0.f ? dp(o.width) : (measuring ? 480_dp : std::max(st.fit_w, 1.f)));
     float h = measuring ? 120_dp : std::max(st.h, 1.f);
     Box a = unset(o.anchor) ? st.anchor : o.anchor;
+    if (!unset(o.anchor) && st.mirrored) a = Box(ImVec2(st.mirror_axis2 - a.max.x, a.min.y), ImVec2(st.mirror_axis2 - a.min.x, a.max.y));
     ImVec2 disp = ImGui::GetIO().DisplaySize;
 
     // the side: the one asked for, or the opposite one when it has no room there and more room
@@ -350,9 +299,61 @@ bool menu_item(const char* label, const MenuItemOpts& o) {
         reserve = reserve || st.checks;
     }
     std::string shown = shown_label(label);
-    bool clicked = menu_item_ex(label, o.icon, shown.c_str(), o.hint, o.enabled, ImGui::GetContentRegionAvail().x, o.checked, o.danger, reserve);
+    const char* hint = o.hint;
+    if (o.shortcut && (!hint || !*hint)) hint = ImGui::GetKeyChordName(o.shortcut);
+    bool clicked = menu_item_ex(label, o.icon, shown.c_str(), hint, o.enabled, ImGui::GetContentRegionAvail().x, o.checked, o.danger, reserve);
+    // the shortcut clicks it while its menu is open
+    if (!clicked && o.shortcut && o.enabled && c.current_popup && c.popups[c.current_popup].open && ImGui::IsKeyChordPressed(o.shortcut)) clicked = true;
     if (clicked && !o.keep_open) popup_close_current();
     return clicked;
+}
+
+bool begin_submenu(const char* label, const char* icon, float width) {
+    Context& c = ctx();
+    std::string shown = shown_label(label);
+    ImGui::PushID(label);
+    bool open = popup_is_open("##sub");
+    float rw = ImGui::GetContentRegionAvail().x;
+    bool reserve = c.current_popup && c.popups[c.current_popup].checks;
+    bool clicked = menu_item_ex("##row", icon, shown.c_str(), nullptr, true, rw, false, false, reserve);
+    bool hov = ImGui::IsItemHovered();
+    Box row(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 cc(row.max.x - 16_dp, row.center().y);
+    ImVec2 pts[3] = {cc + ImVec2(-1.75_dp, -3.5_dp), cc + ImVec2(1.75_dp, 0.f), cc + ImVec2(-1.75_dp, 3.5_dp)};
+    polyline(dl, pts, 3, col(open || hov ? T().text : T().faint), 1.5_dp);
+    if (c.current_popup) {   // room for the chevron
+        PopupState& ps = c.popups[c.current_popup];
+        ps.report_w = std::max(ps.report_w, std::ceil((icon && *icon ? 32_dp : 12_dp) + text_w(c.body, c.fs - 0.5_dp, shown.c_str()) + 16_dp + 30_dp));
+    }
+    // opens after a short hover, a click or Right arrow; another row hovered for a moment closes it
+    ImGuiStorage* store = ImGui::GetStateStorage();
+    float* hover_t = store->GetFloatRef(ImGui::GetID("##ht"), 0.f);
+    float* away_t = store->GetFloatRef(ImGui::GetID("##at"), 0.f);
+    float dt = ImGui::GetIO().DeltaTime;
+    *hover_t = hov ? *hover_t + dt : 0.f;
+    if (!open && (clicked || *hover_t > 0.12f || (hov && ImGui::IsKeyPressed(ImGuiKey_RightArrow)))) {
+        popup_open("##sub", true);
+        open = true;
+    }
+    if (open) {
+        auto sub = c.popups.find(ImGui::GetID("##sub"));
+        bool in_sub = sub != c.popups.end() && sub->second.rect.contains(ImGui::GetIO().MousePos);
+        bool elsewhere = !hov && !in_sub && ImGui::IsWindowHovered();
+        *away_t = elsewhere ? *away_t + dt : 0.f;
+        if (*away_t > 0.3f || (in_sub && ImGui::IsKeyPressed(ImGuiKey_LeftArrow))) { close_popover("##sub"); *away_t = 0.f; }
+    }
+    PopoverOpts po;
+    po.side = Side::Right;
+    po.gap = 4.f;
+    po.width = width;
+    if (!begin_popover("##sub", po)) { ImGui::PopID(); return false; }
+    return true;
+}
+
+void end_submenu() {
+    end_popover();
+    ImGui::PopID();
 }
 
 void menu_separator() {

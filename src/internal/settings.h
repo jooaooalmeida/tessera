@@ -11,6 +11,7 @@ struct Value {
     bool b = false; int i = 0; float f = 0.f; ImVec4 c; Keybind k; uint64_t m = 0; std::string s; ImVec2 v;
     std::vector<std::string> l;
     Curve cv = Curve(std::initializer_list<ImVec2>{});   // empty: only curve values fill it (no allocation for the rest)
+    Gradient gr = Gradient(std::initializer_list<Gradient::Stop>{});   // the same for gradients
     void* ptr();
 };
 bool same_value(const Value& a, const Value& b);
@@ -18,6 +19,7 @@ std::string value_to_text(const Value& v);
 bool value_from_text(Kind kind, const char* text, Value& out);
 // sorted, inside the unit square, ends at x = 0 and 1, points at least 0.01 apart, at most kMaxPoints
 void normalize_curve(Curve& c);
+std::string gradient_text(const Gradient& g);   // "0:#FF0000FF; 1:#10B981FF"
 
 // A user-defined "key -> value" bind on a setting (hold Alt: FOV = 10, press K: next option).
 enum VbAction : uint8_t { VB_Hold = 0, VB_Toggle = 1, VB_Cycle = 2 };
@@ -62,6 +64,7 @@ struct Setting {
     Value saved;               // the real value while overridden
     Value applied;             // the value of the bind that is holding it
     bool user_edit = false;    // edited on its widget while overridden: kept when the key is released
+    int changed_seq = -1;      // render_seq when it last changed (Var::changed)
 
     void* ptr();
     bool is_default();

@@ -63,12 +63,14 @@ static void draw_menu() {
     }
     push_panel_fade(a);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings;
+    // NoNav: the menu's own focus (Options::navigation) takes the keyboard and gamepad, not ImGui's
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
     // A click on the menu focuses it at the end of the frame, which would raise it above a popup
     // that already put itself on top this frame: the popup vanished for one frame (a flicker) when
     // closed by clicking elsewhere. Popups are separate windows, so keep the menu from rising.
     if (popups_visible() || modals_visible()) flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
     if (!c.open || c.dragging) flags |= ImGuiWindowFlags_NoInputs;
+    mirror_begin(c.menu_rect);   // right-to-left languages: the mouse as the mirrored menu sees it
     ImGui::Begin("##tessera", nullptr, flags);
     c.in_menu = true;
     ImGui::PopStyleVar();
@@ -85,9 +87,14 @@ static void draw_menu() {
     int dl_vtx0 = dl->VtxBuffer.Size, bg_vtx0 = bg->VtxBuffer.Size;
 
     // the base: shadow, page and sidebar side by side (never stacked, so it fades evenly) and the edges
-    draw_shadow(bg, wp, wp + ws, 12_dp, 1.f);
-    dl->AddRectFilled(ImVec2(wp.x + sw, wp.y), wp + ws, panel_col(t.bg), 12_dp, TS_ROUND_RIGHT);
-    dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), panel_col(t.sidebar), 12_dp, TS_ROUND_LEFT);
+    // (see-through: Settings > Interface > Menu opacity, with the app's blur behind)
+    float op = c.menu_opacity.setting() ? (float)c.menu_opacity.value() / 100.f : 1.f;
+    // the shadow is filled under the whole panel, so it would show through: it goes as the panel clears
+    float sh = saturate((op - 0.6f) / 0.4f);
+    draw_shadow(bg, wp, wp + ws, 12_rd, sh * sh);
+    request_blur(dl, wp, wp + ws, 12_rd, op);
+    dl->AddRectFilled(ImVec2(wp.x + sw, wp.y), wp + ws, panel_col(t.bg, op), 12_rd, TS_ROUND_RIGHT);
+    dl->AddRectFilled(wp, ImVec2(wp.x + sw, wp.y + ws.y), panel_col(t.sidebar, op), 12_rd, TS_ROUND_LEFT);
     dl->AddLine(ImVec2(wp.x + sw - 0.5f, wp.y), ImVec2(wp.x + sw - 0.5f, wp.y + ws.y), panel_col(t.border));
 
     draw_sidebar(dl, wp, ws, sw, c.sidebar_t);
@@ -163,7 +170,7 @@ static void draw_menu() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20_dp, 18_dp));
     push_fade(0.25f + 0.75f * ease_out(pt));   // the page fades in when it changes
     // the content stops short of the right and bottom edges, leaving them to the resize handles
-    ImGui::BeginChild("##content", ImVec2(cw - 8_dp, ws.y - 62_dp - 6_dp), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground);
+    ImGui::BeginChild("##content", ImVec2(cw - 8_dp, ws.y - 62_dp - 6_dp), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav);
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(motion_px((1.f - ease_out(pt)) * 6_dp)));
     draw_content(ImGui::GetContentRegionAvail().x);
     ImGui::Dummy(ImVec2(1, 4_dp));
@@ -179,7 +186,8 @@ static void draw_menu() {
     if (top_a > 0.f) dl->AddRectFilledMultiColor(c0, ImVec2(c1.x, c0.y + 18_dp), col(t.bg, top_a), col(t.bg, top_a), clear, clear);
     if (bot_a > 0.f) dl->AddRectFilledMultiColor(ImVec2(c0.x, c1.y - 22_dp), c1, clear, clear, col(t.bg, bot_a), col(t.bg, bot_a));
 
-    dl->AddRect(wp, wp + ws, panel_col(t.border), 12_dp);
+    dl->AddRect(wp, wp + ws, panel_col(t.border), 12_rd);
+    mirror_apply(ImGui::GetCurrentWindow());
 
     // open / close: the whole window scales up slightly from its centre as it fades in
     float sc = reduced_motion() ? 1.f : 0.965f + 0.035f * e;
@@ -191,6 +199,7 @@ static void draw_menu() {
     }
     c.in_menu = false;
     ImGui::End();
+    mirror_end();
     pop_fade();
 }
 
@@ -204,6 +213,9 @@ void shell::render() {
     c.dt = std::min(std::max(io.DeltaTime, 1e-5f), woke ? kIdleDt : kMaxDt);
     c.time += std::max(io.DeltaTime, 0.f);
     c.render_frame = ImGui::GetFrameCount();
+    c.render_seq++;
+    images_frame();
+    dialogs_frame();
     c.fade = c.panel = 1.f;
     c.fade_stack.clear();
     // scale changes apply once the mouse is released, so a slider doesn't move under the cursor
@@ -217,6 +229,9 @@ void shell::render() {
         popups_close_all();
     }
     g_dp = c.scale;
+    g_round = c.scale * style::roundness();
+    static const float kDensity[3] = {0.86f, 1.f, 1.14f};   // Compact, Normal, Comfortable
+    g_dense = kDensity[(int)style::density()];
     c.fs = std::round(c.opt.font_size * c.scale * 2.f) * 0.5f;
     if (c.first_frame) {
         c.first_frame = false;
@@ -229,9 +244,14 @@ void shell::render() {
     }
     if (!c.active_tab) c.active_tab = c.settings_tab;
 
-    bool was_open = c.open;
     if (!c.capture_id && detail::key_pressed(c.menu_key.setting())) c.open = !c.open;
-    if (was_open && !c.open) { popups_close_all(); modals_close_all(); }
+    // shown / hidden since last frame, by any means (the key, set_open, toggle, a gamepad's B)
+    if (c.open_seen >= 0 && c.open != (c.open_seen == 1)) {
+        if (!c.open) { popups_close_all(); modals_close_all(); }
+        const std::function<void()>& cb = c.open ? c.opt.on_open : c.opt.on_close;
+        if (cb) cb();
+    }
+    c.open_seen = c.open ? 1 : 0;
     process_keybinds();
     value_binds_frame();
     bool typing = io.WantTextInput;
@@ -242,6 +262,7 @@ void shell::render() {
         }
         // Esc leaves the Settings screen (when nothing else wants it: a popover closes first)
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && c.active_tab == c.settings_tab && !popups_visible() && !c.capture_id && !c.search[0]) shell::close_settings();
+        if (c.opt.help && !c.capture_id && ImGui::IsKeyPressed(ImGuiKey_F1, false)) shell::show_help();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_Repeat)) undo();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_Repeat) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_Repeat)) redo();
     }

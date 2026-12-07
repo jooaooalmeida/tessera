@@ -17,16 +17,7 @@ static bool page_button(const char* id, const char* icon, const char* label, ImV
     return ui::button(full.c_str(), {.icon = icon, .primary = primary, .danger = danger, .size_px = size});
 }
 
-static std::string ago(int64_t t) {
-    int64_t now = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now().time_since_epoch()).count();
-    int64_t d = std::max<int64_t>(0, now - t);
-    char b[48];
-    if (d < 60) return i18n::builtin("ui.just_now");
-    if (d < 3600) snprintf(b, sizeof b, i18n::builtin("ui.minutes_ago"), (long long)(d / 60));
-    else if (d < 86400) snprintf(b, sizeof b, i18n::builtin("ui.hours_ago"), (long long)(d / 3600));
-    else snprintf(b, sizeof b, i18n::builtin("ui.days_ago"), (long long)(d / 86400));
-    return b;
-}
+static std::string ago(int64_t t) { return i18n::ago(t); }
 
 // A list of saved files; returns the index double-clicked (or -1).
 static int file_list(const char* id, std::vector<config::Info>& list, int& selected, const std::string& loaded, bool dirty, float w, int max_rows, const char* empty_msg, const char* icon) {
@@ -37,8 +28,8 @@ static int file_list(const char* id, std::vector<config::Info>& list, int& selec
     int n = (int)list.size();
     float h = std::max(1, std::min(n, max_rows)) * (row + 2_dp) + 6_dp;
     ImVec2 p = ImGui::GetCursorScreenPos();
-    dl->AddRectFilled(p, p + ImVec2(w, h), style::col(t.raised), 8_dp);
-    dl->AddRect(p, p + ImVec2(w, h), style::col(t.border), 8_dp);
+    dl->AddRectFilled(p, p + ImVec2(w, h), style::col(t.raised), 8_rd);
+    dl->AddRect(p, p + ImVec2(w, h), style::col(t.border), 8_rd);
     int dbl_index = -1;
     if (n == 0) {
         draw::text_in(Box::at(p, ImVec2(w, h)), empty_msg, {.color = t.faint, .size = style::TextSize::Small, .align = draw::Align::Center, .dl = dl});
@@ -60,8 +51,8 @@ static int file_list(const char* id, std::vector<config::Info>& list, int& selec
         bool is_loaded = info.name == loaded;
         float rh = animation::anim(ImGui::GetID("h"), ImGui::IsItemHovered() ? 1.f : 0.f, 22.f);
         float rs = animation::anim(ImGui::GetID("s"), sel ? 1.f : 0.f, 18.f);
-        if (rs > 0.f) cdl->AddRectFilled(ra, ra + ImVec2(rw, row), style::col(t.accent, 0.13f * rs), 6_dp);
-        if (rh > 0.f) cdl->AddRectFilled(ra, ra + ImVec2(rw, row), style::col(t.hover, 0.5f * rh * (1.f - rs)), 6_dp);
+        if (rs > 0.f) cdl->AddRectFilled(ra, ra + ImVec2(rw, row), style::col(t.accent, 0.13f * rs), 6_rd);
+        if (rh > 0.f) cdl->AddRectFilled(ra, ra + ImVec2(rw, row), style::col(t.hover, 0.5f * rh * (1.f - rs)), 6_rd);
         draw::icon_at(ra + ImVec2(18_dp, row * 0.5f), is_loaded ? TS_ICON_FILE_CHECK : icon, {.color = is_loaded ? t.accent_text : t.muted, .px = 16_dp, .dl = cdl});
         Box lines = Box::at(ra + ImVec2(36_dp, 5_dp), ImVec2(rw - 60_dp, 30_dp));
         draw::text_in(lines.take_top(16_dp, 1_dp), info.name.c_str(), {.color = style::mix(t.text, t.accent_text, rs), .size = style::TextSize::Control, .dl = cdl});
@@ -178,14 +169,14 @@ void presets_ui(float w) {
         // miniature: sidebar strip, page, a card with a line of text and an accent pill
         const ImVec4* pp = pr.c;
         ImVec2 b = a + ImVec2(cw, ph);
-        dl->AddRectFilled(a, b, style::col(pp[PageBg]), 8_dp);
-        dl->AddRectFilled(a, ImVec2(a.x + cw * 0.24f, b.y), style::col(pp[PageSidebar]), 8_dp, kPagesRoundLeft);
+        dl->AddRectFilled(a, b, style::col(pp[PageBg]), 8_rd);
+        dl->AddRectFilled(a, ImVec2(a.x + cw * 0.24f, b.y), style::col(pp[PageSidebar]), 8_rd, kPagesRoundLeft);
         ImVec2 ca(a.x + cw * 0.24f + 7_dp, a.y + 9_dp), cb(b.x - 7_dp, b.y - 9_dp);
-        dl->AddRectFilled(ca, cb, style::col(pp[PageSurface]), 5_dp);
-        dl->AddRect(ca, cb, style::col(pp[PageBorder]), 5_dp);
-        dl->AddRectFilled(ca + ImVec2(6_dp, 7_dp), ImVec2(ca.x + (cb.x - ca.x) * 0.55f, ca.y + 11_dp), style::col(pp[PageText], 0.85f), 2_dp);
-        dl->AddRectFilled(ca + ImVec2(6_dp, 15_dp), ImVec2(ca.x + (cb.x - ca.x) * 0.4f, ca.y + 19_dp), style::col(pp[PageMuted], 0.8f), 2_dp);
-        dl->AddRectFilled(ImVec2(cb.x - 22_dp, ca.y + 7_dp), ImVec2(cb.x - 6_dp, ca.y + 15_dp), style::col(acc), 4_dp);
+        dl->AddRectFilled(ca, cb, style::col(pp[PageSurface]), 5_rd);
+        dl->AddRect(ca, cb, style::col(pp[PageBorder]), 5_rd);
+        dl->AddRectFilled(ca + ImVec2(6_dp, 7_dp), ImVec2(ca.x + (cb.x - ca.x) * 0.55f, ca.y + 11_dp), style::col(pp[PageText], 0.85f), 2_rd);
+        dl->AddRectFilled(ca + ImVec2(6_dp, 15_dp), ImVec2(ca.x + (cb.x - ca.x) * 0.4f, ca.y + 19_dp), style::col(pp[PageMuted], 0.8f), 2_rd);
+        dl->AddRectFilled(ImVec2(cb.x - 22_dp, ca.y + 7_dp), ImVec2(cb.x - 6_dp, ca.y + 15_dp), style::col(acc), 4_rd);
         dl->AddCircleFilled(ImVec2(a.x + cw * 0.12f, a.y + 12_dp), 4_dp, style::col(acc));
         draw::stroke(Box(a - ImVec2(st * 2_dp, st * 2_dp), b + ImVec2(st * 2_dp, st * 2_dp)), style::mix(style::mix(th.border, th.faint, hv), th.accent, st), 8_dp + st * 2_dp, 1_dp + st * 0.5_dp, 1.f, dl);
         Box lb = Box::at(ImVec2(a.x, b.y + 4_dp), ImVec2(cw, lh - 4_dp));

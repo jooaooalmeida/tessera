@@ -22,3 +22,4 @@
 #include "internal/overlays.h"
 #include "internal/context.h"
 #include "internal/api.h"
+#include "internal/ui_control.h"

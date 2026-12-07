@@ -9,6 +9,10 @@ Themes: both palettes (dark and light neutrals), the accent and the mode, in the
 ```cpp
 void set_dark(bool dark);
 void set_accent(ImVec4 accent);
+// The shape of the interface, saved in theme files with the colours: how tightly rows are packed and
+// how round corners are (0 = square, 1 = default, 2 = twice as round).
+void set_density(style::Density d);
+void set_roundness(float r);
 ```
 
 The theme as clipboard-safe text, and back (false: unchanged; error says why).

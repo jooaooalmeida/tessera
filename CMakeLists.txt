@@ -17,6 +17,7 @@ option(TESSERA_FREETYPE       "Rasterize fonts with FreeType (sharper, recommend
 option(TESSERA_BUILD_EXAMPLES "Build the demo hosts (GLFW + Metal on macOS, Win32 + DX11 on Windows, GLFW + OpenGL 3 everywhere)" ${_top})
 option(TESSERA_EXAMPLE_SDL3   "Also build the SDL3 + OpenGL 3 demo (downloads SDL3)" OFF)
 option(TESSERA_BUILD_TESTS    "Build the config codec and smoke tests" ${_top})
+option(TESSERA_BUILD_BENCH    "Build the benchmarks (tessera_bench; build it in Release)" ${_top})
 
 set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui)
 
@@ -62,6 +63,9 @@ target_include_directories(tessera
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/third_party ${IMGUI_DIR})
 target_link_libraries(tessera PUBLIC imgui)
+if(WIN32)
+    target_link_libraries(tessera PUBLIC winhttp)   # ts::image fetches pictures with WinHTTP
+endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(tessera PRIVATE -Wall -Wextra -Wno-unused-parameter)
     target_compile_options(tessera_public_only PRIVATE -Wall -Wextra -Wno-unused-parameter)
@@ -86,8 +90,11 @@ if(TESSERA_BUILD_TESTS)
             COMMENT "Amalgamating single_include/tessera.h")
         add_custom_target(tessera_single_header DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/single_include/tessera.h)
     endif()
-    add_executable(tessera_smoke tests/smoke_test.cpp tests/toolkit_host.cpp tests/component_test.cpp tests/overlay_test.cpp tests/library_test.cpp tests/shell_test.cpp)
+    add_executable(tessera_smoke tests/smoke_test.cpp tests/toolkit_host.cpp tests/component_test.cpp tests/overlay_test.cpp tests/library_test.cpp tests/shell_test.cpp tests/expansion_test.cpp)
     target_link_libraries(tessera_smoke PRIVATE imgui)
+    if(WIN32)
+        target_link_libraries(tessera_smoke PRIVATE winhttp)
+    endif()
     target_include_directories(tessera_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/single_include)
     if(TARGET tessera_single_header)
         add_dependencies(tessera_smoke tessera_single_header)
@@ -99,6 +106,13 @@ if(TESSERA_BUILD_TESTS)
     endif()
 endif()
 
+# --- Benchmarks -------------------------------------------------------------------------------
+# Headless frame times, search, configs and matching: bench/bench.cpp
+if(TESSERA_BUILD_BENCH)
+    add_executable(tessera_bench bench/bench.cpp)
+    target_link_libraries(tessera_bench PRIVATE tessera)
+endif()
+
 # --- Demo hosts -------------------------------------------------------------------------------
 # All of them share examples/demo.cpp; only the window / renderer setup differs.
 function(tessera_demo name)
@@ -108,7 +122,8 @@ function(tessera_demo name)
     target_link_libraries(${name} PRIVATE tessera)
     # the demo's assets beside the binary, so it runs outside the source tree
     add_custom_command(TARGET ${name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/examples/lang $<TARGET_FILE_DIR:${name}>/lang)
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/examples/lang $<TARGET_FILE_DIR:${name}>/lang
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/examples/assets $<TARGET_FILE_DIR:${name}>/assets)
 endfunction()
 
 if(TESSERA_BUILD_EXAMPLES)
@@ -158,7 +173,7 @@ if(TESSERA_BUILD_EXAMPLES)
     # Win32 + Direct3D 11: Windows
     if(WIN32)
         tessera_demo(tessera_demo_dx11 examples/win32_dx11/main.cpp ${IMGUI_DIR}/backends/imgui_impl_win32.cpp ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp)
-        target_link_libraries(tessera_demo_dx11 PRIVATE d3d11 dxgi d3dcompiler dwmapi)
+        target_link_libraries(tessera_demo_dx11 PRIVATE d3d11 dxgi d3dcompiler dwmapi windowscodecs ole32)
     endif()
 
     # SDL3 + OpenGL 3 (opt-in: downloads and builds SDL3)

@@ -2,7 +2,7 @@
 
 Header: `include/tessera/overlay.h` (generated from its comments by `tools/check_api.py --emit`).
 
-ts::overlay: things drawn on screen every frame, menu open or not (a watermark, a keybind list, a graph, a host's control bar). Tessera owns visibility and its toggle in Settings > Overlays, placement (anchor, drag, snapping, saving), fades and the window of interactive overlays; an overlay draws its content.
+ts::overlay: things drawn on screen every frame, menu open or not (a watermark, a keybind list, a graph, a host's control bar). Tessera owns visibility and its toggle in Settings > Overlays, placement (anchor, drag, snapping to the screen and to other overlays, saving), fades, the window of interactive overlays, and each overlay's right-click menu while the menu is open (its own options, size, opacity, lock, reset, hide); an overlay draws its content.
 
 ```cpp
 struct Compass : ts::overlay::Overlay {
@@ -64,9 +64,10 @@ class Overlay {
     // Where it sits (top-left, pixels) when it has no anchor and wasn't moved, on a display of the
     // given size. Default: 16 px in from the top-left corner.
     virtual ImVec2 default_pos(ImVec2 display, ImVec2 size) const;
-    // Its own options, as rows added to g: they're listed right under its toggle in Settings >
-    // Overlays and shown while it's on. Called once, when it's registered (listed overlays only).
-    // Default: none.
+    // Its own options, as rows added to g: users find them in the overlay's right-click menu (open
+    // the menu, right-click the overlay), above the size, opacity and lock every overlay has.
+    // Called once, when it's registered (listed overlays only). Every overlay's rows share one
+    // settings path ("settings.overlays.<row id>"), so start row ids with id(). Default: none.
     virtual void settings(shell::Group& g);
     // Its translatable text besides its name (keys "settings.overlays.<id>.<suffix>"). Default: none.
     virtual void strings(component::Strings& s);
@@ -134,7 +135,8 @@ class Watermark : public Overlay {
 ```cpp
     std::function<std::vector<std::string>()> segments;  // text after the title; empty: user, fps, ping, clock
     std::function<float()> ping;  // round-trip ms for the default segments (< 0 hides it)
-};
+    // Its right-click menu: which default segments show, and in what order (per config).
+    void settings(shell::Group& g) override;
 ```
 
 The binds in effect (or all of them), with their keys. Registered by Tessera once the app has a bind (see shell::KeybindListMode).
@@ -162,23 +164,34 @@ class SpectatorList : public Overlay {
     void set(std::function<std::vector<Spectator>()> fn);  // replace the source
 ```
 
-A line graph of the last n values (overlay::graph). Its title is its name.
+A graph of the last n values (overlay::graph): one series or several, as a line or bars, with an optional threshold line and min / average / max. Its title is its name. Users switch line / bars and the statistics in its right-click menu.
 
 ```cpp
 class Graph : public Overlay {
     // unit: shown after the value (translated by "settings.overlays.<id>.unit"). min / max: the
     // range (max <= min: automatic). samples: how many values it shows.
     Graph(std::string unit, float min = 0.f, float max = 0.f, int samples = 128);
-    void push(float v);  // add a value
+    void push(float v);  // add a value to the first series
+    void push(int series, float v);  // to another one, 0..7 (made on first use)
+    // Name and colour a series (a legend appears with two or more). color: w == 0 picks one.
+    void series(int index, std::string name, ImVec4 color = ImVec4(0, 0, 0, 0));
     ImVec2 draw(Ctx& c) override;
     ImVec2 default_pos(ImVec2 display, ImVec2 size) const override;  // bottom centre
+    void settings(shell::Group& g) override;  // line / bars, min / avg / max
     void strings(component::Strings& s) override;
 ```
 
 ```cpp
     const char* fmt = "%.1f";  // printf format of the current value
     float min = 0.f, max = 0.f;  // the range; max <= min: automatic
-    ImVec2 size = ImVec2(232, 92);  // design px
+    ImVec2 size = ImVec2(232, 92);  // design px (taller with a legend or the statistics)
+    bool bars = false;  // the default style (users can switch it)
+    bool stats = false;  // show min / avg / max by default
+    // A dashed line at this value; the current value turns to the warning colour past it (above
+    // it, or below with threshold_below). has_threshold = false: none.
+    bool has_threshold = false;
+    float threshold = 0.f;
+    bool threshold_below = false;
 ```
 
 An overlay drawn by a function (overlay::custom).

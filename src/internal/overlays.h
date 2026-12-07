@@ -12,6 +12,12 @@ struct ToastItem {
     Toast type;
     float duration, age = 0.f, y = -1.f, in = 0.f;
     bool closing = false;
+    std::vector<shell::ToastAction> actions;   // buttons under the text
+    float progress = -1.f;                     // >= 0: a progress toast
+    float shown_progress = 0.f;                // eased toward progress
+    const char* icon = nullptr;                // instead of the type's
+    int count = 1;                             // merged repeats ("x3")
+    float bump = 0.f;                          // 1 -> 0 after a repeat: the count pops
 };
 
 namespace detail {
@@ -36,10 +42,30 @@ struct ModalState {
     int opened_frame = -1;
     int drawn_frame = -1;            // the last frame begin_modal ran for it
 };
+// Right-to-left layout (style/mirror.cpp): the menu drawn as usual, then mirrored about its centre.
+struct MirrorState {
+    bool active = false;
+    int suspended = 0;               // a popover or modal is drawing: real mouse, nothing recorded
+    float axis2 = 0.f;               // twice the menu's centre x: x -> axis2 - x
+    ImVec2 real_mouse, mouse;        // the mouse as ImGui saw it, and as the menu sees it
+    ImGuiWindow* real_hovered = nullptr;
+    ImGuiWindow* real_hovered_under = nullptr;
+    ImGuiWindow* hovered = nullptr;
+    ImGuiWindow* hovered_under = nullptr;
+    // vertices that move as one block instead of flipping (text, icons, fields)
+    struct Rigid { ImDrawList* dl; int v0, v1; bool has_box; float x0, x1; };
+    std::vector<Rigid> rigid;
+    Rigid open{};
+    int depth = 0;
+    float block_mouse_x = 0.f;       // the mouse before the open block mapped it
+};
 struct PopupState {
     bool open = false;
+    bool mirrored = false;           // opened from the mirrored (right-to-left) menu: placed at the mirrored spot
+    float mirror_axis2 = 0.f;        // the menu's axis then
     float t = 0.f;
     int opened_frame = -1;
+    int drawn_frame = -1;            // last frame its window was drawn (a popup whose opener went away is ignored)
     ImVec2 opener_min, opener_max;   // a press here doesn't close it (the opener toggles it itself)
     float h = 0.f;                   // content height measured last frame
     float scale = 0.f;

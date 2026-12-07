@@ -133,9 +133,18 @@ struct State {
     std::unordered_map<const shell::Group*, float> heights;
     std::unordered_map<std::string, float> search_heights;
     std::vector<shell::RowView> search_items;
+    // which rows match the search, kept while the search (and language) stays the same: matching
+    // every row every frame would cost milliseconds in a big app
+    std::string search_key;
+    std::unordered_map<ImGuiID, bool> search_hits;
     shell::RowView flash;           // a result opened from search pulses for a moment
     float flash_t = 0.f;
     bool flash_scroll = false;
+    // keyboard and gamepad focus on the open page (Options::navigation)
+    bool help_open = false;         // the shortcuts overlay (F1)
+    shell::RowView nav_row;         // the focused row
+    bool nav_visible = false;       // the ring shows (a key was pressed since the mouse last moved)
+    bool nav_scroll = false;        // bring the focused row into view
     // the Configs tab and Settings > Theme
     std::vector<config::Info> config_list, theme_list;
     int config_selected = -1, theme_selected = -1;
@@ -144,6 +153,8 @@ struct State {
     float delete_armed = 0.f, theme_delete_armed = 0.f, reset_armed = 0.f;
     std::string renaming, rename_to;   // the config being renamed inline, and its new name
     std::string config_menu;           // the config whose "..." menu is open
+    std::string config_search;         // the Configs list's filter
+    int config_sort = 0;               // 0 newest, 1 name, 2 author (favourites always first)
     Presence<config::Info> config_rows;   // the rows as drawn: growing in, folding away
     // the Scripts tab
     std::vector<scripts::Script> script_list;
@@ -152,6 +163,9 @@ struct State {
     std::string new_script_name, script_menu;
     float script_delete_armed = 0.f;
     std::string editing, edit_text, edit_saved;   // the script in the editor modal: name, buffer, last saved
+    bool edit_log = false;             // the editor shows the script's log under the code
+    std::string script_search;         // the Scripts list's filter
+    int script_sort = 0;               // 0 name, 1 recently changed, 2 on first
     float discard_armed = 0.f;         // closing with unsaved changes: a second close discards
     bool profile_open = false;
 };
@@ -159,6 +173,8 @@ State& state();
 
 // Open a search result's page, clear the search and pulse the row.
 void reveal(shell::RowView row);
+void remember_search(const char* query);   // a query that found something, for the recent list
+void draw_help();                          // the shortcuts modal (shell::show_help)
 // The scope menu (reset / copy / paste) of a tab or one of its subtabs, at the mouse.
 void request_scope_menu(shell::Tab* tab, shell::Subtab* sub);
 // A card's menu, opened from its header.

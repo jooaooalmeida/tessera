@@ -31,8 +31,13 @@ class Group {
     // Two-handle slider, value is (low, high); lo > hi is swapped.
     Ref<ImVec2> range(std::string_view id, std::string_view label, float min, float max, float lo, float hi, const char* fmt = "%.0f");
     Ref<int> combo(std::string_view id, std::string_view label, std::vector<std::string> options, int def = 0);
+    // With icons, greyed-out options, headings and separators (ui::Option).
+    Ref<int> combo(std::string_view id, std::string_view label, std::vector<ui::Option> options, int def = 0);
+    Ref<int> combo(std::string_view id, std::string_view label, std::initializer_list<const char*> options, int def = 0);
     // Multi-select combo, value is a bitmask (bit i = option i, up to 60 options).
     Ref<uint64_t> multi(std::string_view id, std::string_view label, std::vector<std::string> options, uint64_t def = 0);
+    Ref<uint64_t> multi(std::string_view id, std::string_view label, std::vector<ui::Option> options, uint64_t def = 0);
+    Ref<uint64_t> multi(std::string_view id, std::string_view label, std::initializer_list<const char*> options, uint64_t def = 0);
     // Always-visible list ("select box").
     Ref<int> select(std::string_view id, std::string_view label, std::vector<std::string> options, int def = 0, int rows = 4);
     // Inline pill of 2-5 options with a sliding highlight. Wraps under the label when narrow.
@@ -65,6 +70,10 @@ class Group {
     Ref<std::string> code(std::string_view id, std::string_view label, std::string def = {}, const ui::CodeLanguage* language = nullptr, int lines = 8);
     // A multi-line text field (component::TextArea).
     Ref<std::string> textarea(std::string_view id, std::string_view label, std::string def = {}, std::string hint = {}, int lines = 4);
+    // A colour gradient (component::GradientEditor). Read it with gradient.value().eval(t).
+    Ref<Gradient> gradient(std::string_view id, std::string_view label, Gradient def = {});
+    // A path with a button that opens the system's file dialog (component::FilePath).
+    Ref<std::string> file(std::string_view id, std::string_view label, std::string def = {}, ui::FileOpts opts = {});
     // A switch in the card header that enables or disables the whole group.
     Ref<bool> header_toggle(std::string_view id, bool def = true);
 ```
@@ -81,9 +90,11 @@ A full-width button (icon: TS_ICON_* or nullptr; primary: filled with the accent
     // A tinted callout: icon, bold title, wrapping body (component::Alert).
     Group& alert(std::string_view title, std::string_view body, component::Tone tone = component::Tone::Info, const char* icon = nullptr);
     // A progress bar; value() returns 0..1, or < 0 while unknown (component::Progress).
-    Group& progress(std::string_view label, std::function<float()> value, const char* fmt = "%.0f%%");
+    // cancel: an x after the bar that calls it; nullptr: none.
+    Group& progress(std::string_view label, std::function<float()> value, const char* fmt = "%.0f%%", std::function<void()> cancel = nullptr);
     // A read-only value beside the label, read every frame (component::Info).
-    Group& info(std::string_view label, std::function<std::string()> value, const char* icon = nullptr);
+    // Clicking the value copies it; refresh: a button after it that calls it.
+    Group& info(std::string_view label, std::function<std::string()> value, const char* icon = nullptr, std::function<void()> refresh = nullptr);
     // A row of any component, built-in or yours, editing a setting at this group's path + id with
     // default `def`; args go to C's constructor. The row gets the label (search highlight, modified
     // dot, badge), tooltip, right-click reset / copy / paste (and value binds when C::bindable()),
@@ -104,6 +115,10 @@ A full-width button (icon: TS_ICON_* or nullptr; primary: filled with the accent
     //   g.control<int>("crf", "Quality", 23, [](ts::component::Ctx& c, int& v) { ... return changed; });
     template <class T>
     Ref<T> control(std::string_view id, std::string_view label, T def, std::type_identity_t<component::Fn<T>> draw, component::Opts o = {});
+    // The same with state S kept per row, handed to draw every frame (component::LambdaWithState):
+    //   g.control<int, Scroll>("track", "Track", 0, [](ts::component::Ctx& c, int& v, Scroll& st) { ... });
+    template <class T, class S>
+    Ref<T> control(std::string_view id, std::string_view label, T def, std::type_identity_t<component::StateFn<T, S>> draw, component::Opts o = {});
     // The same row box and colours for display-only content (no value).
     Group& custom_row(std::function<void(component::Ctx&)> fn, component::Opts o = {});
     // An inset canvas you draw into, e.g. a live preview of the settings around it.
@@ -121,6 +136,9 @@ The name the group was created with (its title before translation).
 ```cpp
     const std::string& label() const;  // its title as shown (translated)
     int column() const;  // 0 left, 1 right, -1 whichever is shorter, 2 full width
+    // Drawn somewhere else, not as a card on its page (an overlay's options, in its right-click
+    // menu); search skips it too.
+    bool hidden() const;
     bool actions() const;  // it offers reset / copy / paste: made with actions and has settings
     Var<bool> header() const;  // its header switch (header_toggle), or an invalid Var
     Subtab& subtab() const;  // the page it's on
@@ -238,6 +256,12 @@ class RowView {
     // (case-insensitive).
     bool matches(std::string_view query) const;
     ImGuiID id() const;  // stable while it exists (animation keys)
+    // The keyboard and gamepad (the menu's own focus calls these): whether the row takes the focus
+    // (shown, not greyed out, a value or a button), Left / Right on it, and Enter / A on it. Changes
+    // go through like a click's (undo, on_change, configs). True when something changed.
+    bool focusable() const;
+    bool step(int dir, bool big = false) const;
+    bool press() const;
     Group& group() const;  // the group it's in
     bool operator==(const RowView& o) const;
     bool operator!=(const RowView& o) const;
@@ -255,6 +279,12 @@ enum class KeybindListMode {
 };
 ```
 
+Where toasts stack (Options::toast_corner; users pick it in Settings > Interface).
+
+```cpp
+enum class Corner : uint8_t { BottomRight, BottomLeft, TopRight, TopLeft };
+```
+
 How the menu starts (shell::init).
 
 ```cpp
@@ -265,8 +295,24 @@ struct Options {
     ImVec2 size = ImVec2(800, 560);  // design px: the menu's size until the user resizes it
     float font_size = 14.f;  // design px: body text
     float scale = 1.f;  // default interface scale (users change it in Settings)
-    bool load_fonts = true;  // embed Inter + Lucide; set false to use your own (call ts::font::set)
+    bool load_fonts = true;  // load the text font and Lucide; set false to use your own (call ts::font::set)
+    font::Face text_font = font::Face::Inter;  // the embedded Inter, or the OS's UI font
+    // Fill in scripts the text font lacks (Chinese, Japanese, Korean, Arabic, Hebrew...) from fonts the
+    // OS has, so names and translations in them show. Memory-mapped: costs nothing until used.
+    bool system_fallback = true;
+    // Right-to-left languages (i18n::rtl()) mirror the menu, as platforms do for Arabic and Hebrew:
+    // the sidebar on the right, labels right of their controls, sliders filling from the right.
+    // false: only the text is shaped and ordered; the layout stays left to right.
+    bool rtl_layout = true;
     ImGuiKey menu_key = ImGuiKey_Insert;  // shows and hides the menu (users rebind it in Settings)
+    // The keyboard and a gamepad move a focus ring through the open page: Up / Down (Tab) between
+    // rows, Left / Right change the value (Shift: more), Enter / Space press; Ctrl+Tab changes tab.
+    // Gamepad: the d-pad or left stick, A presses, B steps back (closes the menu last), LB / RB
+    // change tab, LT / RT change subtab. Most backends only feed the gamepad to ImGui with
+    // io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad (Tessera's windows opt out of ImGui's
+    // own navigation, so it doesn't fight this).
+    bool navigation = true;
+    Corner toast_corner = Corner::BottomRight;  // where notifications stack (users change it in Settings)
     bool dark = true;  // start in dark mode (users switch in the top bar)
     ImVec4 accent = ImVec4(0.063f, 0.725f, 0.506f, 1.f);  // #10B981 emerald
     std::string config_dir = "configs";  // configs, themes and the per-machine values file
@@ -275,6 +321,9 @@ struct Options {
     std::string user_name = "Guest";  // the profile at the bottom of the sidebar (see set_user)
     std::string user_status = "Free plan";  // the line under it ("" hides it)
     ImTextureID avatar = ImTextureID_Invalid;  // optional profile picture (your backend's texture)
+    // A profile picture from the web: a URL template whose "{name}" becomes the user's name
+    // (image::url_for), e.g. "https://cdn.example.com/avatars/{name}.png". "" : none (initials).
+    std::string avatar_url;
     bool start_open = true;  // the menu is open on the first frame
     // Built-in screens. Each is opt-in to what it shows; the APIs behind them (ts::config,
     // ts::theme...) work either way.
@@ -284,6 +333,12 @@ struct Options {
     // (these, or your own overlay::graph / custom / spectators).
     bool watermark = true;  // false: no watermark overlay, no setting, no row in Settings > Overlays
     KeybindListMode keybind_list = KeybindListMode::Auto;
+    // F1 (or the ? in the top bar's profile menu) shows every shortcut: the menu's own, the
+    // keyboard / gamepad navigation, and the app's binds. false: neither.
+    bool help = true;
+    // Called when the menu shows / hides (the menu key, set_open, toggle, B on a gamepad): lock or
+    // free the game's cursor here, pause input, and so on. Not called for the first frame's state.
+    std::function<void()> on_open, on_close;
 };
 ```
 
@@ -298,6 +353,10 @@ const Options& options();
 const std::string& user_name();
 std::string user_status();
 ImTextureID avatar();
+// The profile picture as an image (set_avatar, or Options::avatar_url with the user's name); an
+// empty handle when there's none.
+image::Image avatar_image();
+void set_avatar(image::Image picture);
 void shutdown();
 void render();  // call between ImGui::NewFrame() and ImGui::Render()
 ```
@@ -327,6 +386,20 @@ bool settings_open();
 // Add your own entries to the profile menu (a click on the profile at the bottom of the sidebar),
 // after the built-in ones: draw ui::menu_item()s in fn. One function; calling again replaces it.
 void profile_menu(std::function<void()> fn);
+```
+
+Background blur behind the menu and overlays when users make them see-through (Settings > Interface: an opacity below 100% with Background blur on). Tessera can't read the screen, so the app blurs it: the hook runs inside ImGui's renderer (an ImDrawList callback), right before the panel is drawn, with the render target bound. Copy that part of the target, blur it and draw it back inside `rounding`; the backend's render state is restored afterwards. examples/win32_dx11, examples/glfw_opengl3 and examples/glfw_metal each have one to copy.
+
+```cpp
+struct BlurRegion {
+    ImVec2 min, max;  // framebuffer pixels, from the render target's top-left
+    float rounding = 0.f;  // corner radius, framebuffer pixels
+    float radius = 0.f;  // blur radius, framebuffer pixels
+    float alpha = 1.f;  // how much of the blurred copy shows (the panel fading in or out)
+};
+void set_blur_hook(std::function<void(const BlurRegion&)> hook);
+bool blur_hook_set();
+void show_help();  // the shortcuts overlay (Options::help), as F1 opens it
 const std::function<void()>& profile_menu_items();  // what profile_menu() set (for drawing a shell)
 // Profile shown at the bottom of the sidebar. Without an avatar texture, initials are shown.
 void set_user(std::string_view name, std::string_view status = {}, ImTextureID avatar = ImTextureID_Invalid);
@@ -346,5 +419,45 @@ Notifications
 
 ```cpp
 enum class Toast : uint8_t { Info, Success, Warning, Error };
-void notify(std::string_view title, std::string_view body = {}, Toast type = Toast::Info, float seconds = 4.f);
+```
+
+A button on a toast ("Undo", "Open"). Clicking it runs on_click and closes the toast.
+
+```cpp
+struct ToastAction {
+    std::string label;
+    std::function<void()> on_click;
+};
+struct ToastOpts {
+    std::string body;  // the line(s) under the title
+    Toast type = Toast::Info;  // colour and icon
+    float seconds = 4.f;  // how long it stays (not counting hover); 0: until dismissed
+    std::vector<ToastAction> actions;  // up to 3 buttons under the text
+    float progress = -1.f;  // 0..1: a progress toast (it stays while below 1, then counts down)
+    const char* icon = nullptr;  // TS_ICON_* instead of the type's icon
+    bool merge = true;  // the same title, body and type as a toast on screen: that one
+                                       // counts up ("x2") and starts over instead of a second toast
+};
+// A toast on screen, to change or close later. Everything is a no-op once it has gone, so a handle
+// can be kept around safely (a download's toast that the user dismissed early).
+class ToastHandle {
+    ToastHandle() = default;
+    explicit ToastHandle(uint32_t id);
+    bool alive() const;  // still on screen (not closing)
+    const ToastHandle& update(std::string_view title, std::string_view body) const;  // new text
+    const ToastHandle& body(std::string_view body) const;  // new body only
+    const ToastHandle& type(Toast type) const;  // new colour and icon
+    // A progress toast's fraction (0..1). Reaching 1 starts its countdown (ToastOpts::seconds).
+    const ToastHandle& progress(float fraction) const;
+    const ToastHandle& keep() const;  // starts its time over
+    void dismiss() const;  // slides it away
+    uint32_t id() const;
+```
+
+A toast: a title, an optional body, a type and how long it stays (hovering pauses it). The handle updates or closes it later; the ToastOpts form adds buttons, progress and an icon.
+
+```cpp
+ToastHandle notify(std::string_view title, std::string_view body = {}, Toast type = Toast::Info, float seconds = 4.f);  // shorthand
+ToastHandle notify(std::string_view title, const ToastOpts& opts);  // with buttons, progress, an icon...
+void dismiss_toasts();  // every toast on screen
 ```

@@ -56,6 +56,25 @@ std::vector<input::Bind> input::binds() {
     return out;
 }
 
+std::vector<input::Bind> input::bound_to(const Keybind& k) {
+    std::vector<Bind> out;
+    if (k.key == ImGuiKey_None) return out;
+    Context& c = ctx();
+    char kb[48];
+    key_label(k, kb, sizeof kb);
+    for (Bind& b : binds()) if (b.key == kb) out.push_back(b);
+    if (Setting* m = c.menu_key.setting()) {
+        const Keybind& mk = *(Keybind*)m->ptr();
+        std::string label = "Menu key";
+        for (auto& tab : c.tabs)
+            for (auto& sub : tab->subs_)
+                for (auto& g : sub->groups_)
+                    for (auto& it : g->items_) if (it->s == m) label = it->label;
+        if (mk.key == k.key && mk.mods == k.mods) out.insert(out.begin(), Bind{m->path, label, kb, false});
+    }
+    return out;
+}
+
 std::string input::key_name(const Keybind& k) {
     char b[64];
     key_label(k, b, sizeof b);

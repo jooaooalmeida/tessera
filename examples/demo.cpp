@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <string>
 #include <tessera/tessera.h>
@@ -19,12 +20,59 @@
 #endif
 
 namespace {
+// What a scripting runtime would do when a script starts or reloads, minus running it: the demo
+// reads "-- @toggle id Label" and "-- @slider id min max default Label" lines and declares those
+// settings (scripts::group), and logs what it found (scripts::log). Your runtime would do this from
+// the script's own calls instead.
+void demo_script_load(const ts::scripts::Script& s) {
+    using namespace ts;
+    std::string text = scripts::read(s.name);
+    int declared = 0, functions = 0, lines = 0;
+    size_t at = 0;
+    while (at <= text.size()) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        lines++;
+        if (line.find("function ") != std::string::npos) functions++;
+        if (line.find("print(") != std::string::npos) scripts::log(s.name, "print: " + line.substr(line.find("print(")));
+        char id[64] = {}, label[128] = {};
+        float lo = 0, hi = 0, def = 0;
+        if (sscanf(line.c_str(), "-- @toggle %63s %127[^\r\n]", id, label) == 2) {
+            scripts::group(s.name).toggle(id, label, false);
+            declared++;
+        } else if (sscanf(line.c_str(), "-- @slider %63s %f %f %f %127[^\r\n]", id, &lo, &hi, &def, label) == 5) {
+            scripts::group(s.name).slider(id, label, lo, hi, def, "%.0f");
+            declared++;
+        }
+    }
+    char msg[160];
+    snprintf(msg, sizeof msg, "Loaded %d lines: %d functions, %d settings", lines, functions, declared);
+    scripts::log(s.name, msg);
+    if (functions == 0) scripts::log(s.name, "No function to call: the script does nothing", scripts::Level::Warning);
+    scripts::set_error(s.name, s.bytes == 0 ? "Empty file: nothing to run" : "");
+    if (s.bytes == 0) scripts::log(s.name, "Empty file", scripts::Level::Error);
+}
+
 ts::overlay::Graph* g_speed = nullptr;
 ts::Ref<bool>* g_bhop = nullptr;
 float g_time = 0.f;
 // the Components tab's pretend download (Progress rows read it every frame)
 float g_download = 0.f;
+int g_menu_shown = 0, g_menu_hidden = 0;   // Options::on_open / on_close (Components > Feedback)
+float g_toast_progress = -1.f;            // the "Progress" toast's upload (Visuals > World)
+ts::shell::ToastHandle g_progress_toast;
 bool g_downloading = true;
+
+// a muted, wrapping line under plain-value controls
+void demo_hint(const char* text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ts::style::colors().muted);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::CalcItemWidth());   // inside the card
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+}
 
 // the Toolkit tab's player bar overlay and what it controls
 struct Player { bool playing = true, muted = false; float pos = 0.35f; int track = 1; } g_player;
@@ -243,13 +291,45 @@ std::string demo_asset(const char* rel) {
 #endif
 }
 
+void demo_options(ts::shell::Options& o) {
+    // a game frees its cursor while the menu is open and takes it back after (here: just counted)
+    o.on_open = [] { g_menu_shown++; };
+    o.on_close = [] { g_menu_hidden++; };
+}
+
 void demo_build() {
     using namespace ts;
     using namespace ts::shell;
 
+#if defined(_WIN32)
+    // the colour picker's eyedropper: only the app can read the screen. This reads the desktop
+    // under the point (GDI), which covers the app's own window and anything behind it.
+    ui::set_eyedropper([](ImVec2 at, ImVec4* out) {
+        HWND hwnd = GetForegroundWindow();
+        POINT pt{(LONG)at.x, (LONG)at.y};
+        if (!hwnd || !ClientToScreen(hwnd, &pt)) return false;
+        HDC dc = GetDC(nullptr);
+        COLORREF c = GetPixel(dc, pt.x, pt.y);
+        ReleaseDC(nullptr, dc);
+        if (c == CLR_INVALID) return false;
+        *out = ImVec4(GetRValue(c) / 255.f, GetGValue(c) / 255.f, GetBValue(c) / 255.f, 1.f);
+        return true;
+    });
+#endif
+
     // profile: the status is a translatable text, e.g. for a subscription that ends:
     //   set_user("nova", i18n::text("demo.expires", "Expires {0}", {i18n::date(expiry_unix_time)}));
     set_user("nova", i18n::text("demo.plan", "Lifetime access"));
+
+    // Configs: a config keeps only its author's id; your backend says who that is. Here a table
+    // stands in for it (a real resolver would start a request and return false until it's back).
+    config::set_author("u_1001");   // the signed-in user: stamped into configs they create
+    config::set_author_resolver([](const std::string& id, config::Author& out) {
+        if (id == "u_1001") { out.name = "nova"; out.detail = "You"; return true; }
+        if (id == "u_2002") { out.name = "kairo"; out.detail = "Verified"; return true; }
+        if (id == "u_3003") { out.name = "mei"; return true; }
+        return false;
+    });
 
     // ---- Aim -----------------------------------------------------------------------------------
     auto& aim = tab("Aim", TS_ICON_CROSSHAIR);
@@ -318,6 +398,22 @@ void demo_build() {
         n.button("Success", [] { notify("Saved", "Everything went fine.", Toast::Success); }, TS_ICON_CIRCLE_CHECK);
         n.button("Warning", [] { notify("Careful", "Something needs your attention.", Toast::Warning); }, TS_ICON_TRIANGLE_ALERT);
         n.button("Error", [] { notify("Something failed", "The action could not be completed.", Toast::Error); }, TS_ICON_CIRCLE_X);
+        n.buttons({
+            {.label = "Undo", .on_click = [] {
+                 notify("Config deleted", {.body = "\"Legit\" was moved to the bin.", .type = Toast::Warning, .seconds = 8.f,
+                                           .actions = {{"Undo", [] { notify("Restored", "\"Legit\" is back.", Toast::Success, 2.f); }}, {"Details", [] {}}}});
+             }, .icon = TS_ICON_MOUSE_POINTER_CLICK},
+            {.label = "Upload", .on_click = [] {
+                 g_toast_progress = 0.f;
+                 g_progress_toast = notify("Uploading clip", {.body = "clip_0412.mp4", .seconds = 2.5f, .progress = 0.f, .icon = TS_ICON_UPLOAD});
+             }, .icon = TS_ICON_UPLOAD},
+            {.label = "Repeat", .on_click = [] { notify("Enemy spotted", "North-east, 40 m", Toast::Info, 3.f); }, .icon = TS_ICON_COPY},
+        });
+        n.buttons({
+            {.label = "Sticky", .on_click = [] { notify("Stays until closed", {.body = "seconds = 0. Click it, or Dismiss all.", .seconds = 0.f}); }, .icon = TS_ICON_PIN},
+            {.label = "Dismiss all", .on_click = [] { dismiss_toasts(); }, .icon = TS_ICON_X},
+        });
+        n.text("Repeats count up (x2, x3...) instead of piling up. The corner is a user choice: Settings > Interface > Notifications.");
     }
 
     // ---- Movement ------------------------------------------------------------------------------
@@ -350,7 +446,18 @@ void demo_build() {
         in.input("name", "Display name", "nova", "Your name");
         in.textarea("bio", "About you", "", "A few words about yourself...", 4).tooltip("Multi-line text: Enter starts a new line.");
         in.keybind("shortcut", "Shortcut", ImGuiMod_Ctrl | ImGuiKey_K, BindMode::Toggle);
-        in.list("watch", "Watch list", {"Dune", "Arrival", "Blade Runner"}, "Add a film");
+        in.keybind("quick_search", "Search", ImGuiMod_Ctrl | ImGuiKey_K, BindMode::Toggle)
+            .tooltip("Shares Ctrl+K with Shortcut on purpose: the warning sign lists the other row, and both keep working. "
+                     "Binding a key that's taken shows a toast. Gamepad buttons bind too (Pad A, LB, D-pad...).");
+        in.list("watch", "Watch list", {"Dune", "Arrival", "Blade Runner"}, "Add a film")
+            .validate([](const std::string& s) { return s.size() > 40 ? "Keep titles under 40 characters" : ""; })
+            .tooltip("Double-click an entry to edit it. Paste several lines to add them all. Entries are unique.");
+        in.input("api_key", "API key", "", "sk-...").password().local().tooltip("password(): dots, with an eye to peek. local(): never in shared configs.");
+        in.input("tag", "Clan tag", "", "4 letters").max_length(4).allow_chars("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+            .validate([](const std::string& s) { return !s.empty() && s.size() < 2 ? "At least 2 characters" : ""; })
+            .tooltip("max_length(4), allow_chars(A-Z 0-9) and validate(): try typing one letter.");
+        in.file("skybox", "Skybox image", "", {.filters = {{"Pictures", "*.png;*.jpg"}}, .title = "Pick a skybox", .hint = "No file"})
+            .tooltip("The system's file dialog, on its own thread so the frame never waits.");
         auto& code = lib.subtab("Inputs").group("Code", 0);
         code.code("shader", "Fragment shader",
                   "#version 330 core\n// tint everything with the accent\nuniform vec4 accent;\nout vec4 color;\n\nvoid main() {\n    color = mix(vec4(1.0), accent, 0.35);\n}\n",
@@ -363,6 +470,11 @@ void demo_build() {
         num.range("hours", "Working hours", 0.f, 24.f, 9.f, 17.f, "%.0f:00");
         num.stepper("copies", "Copies", 1, 99, 2).tooltip("Click or hold - and +, or hover and use the arrow keys.");
         num.stepper("margin", "Margin", 0, 64, 8, 4, "%d px");
+        num.slider("quality", "Quality", 0.f, 100.f, 50.f, "%.0f").stop(0.f, "Low").stop(50.f, "Medium").stop(100.f, "High").step(5.f)
+            .tooltip("Named stops: the knob snaps to them when dragged close. step(5): values move in fives.");
+        num.slider("frequency", "Cutoff frequency", 20.f, 20000.f, 1000.f, "%.0f Hz").log_scale().ticks(4)
+            .tooltip("log_scale(): 20 Hz to 20 kHz, with as much room for the low end as the high end.");
+        num.slider("gain", "Gain", 0.f, 2.f, 1.f, "%.2fx").soft_range().tooltip("soft_range(): click the value and type 3 to go past the end.");
         auto& dates = lib.subtab("Inputs").group("Dates and colours", 1);
         dates.date("release", "Release date", -1000000).tooltip("A calendar in the language's own month names and date format.");
         dates.date("deadline", "Deadline", component::date_days(2026, 12, 24), component::date_days(2026, 1, 1), component::date_days(2027, 12, 31))
@@ -376,6 +488,13 @@ void demo_build() {
         one.toggle("wifi", "Wi-Fi", true);
         one.checkbox("remember", "Remember me", true);
         one.combo("region", "Region", {"Europe", "North America", "South America", "Asia", "Oceania"}, 0);
+        one.combo("weapon", "Weapon", std::vector<ui::Option>{ui::Option::heading("Close range"), {"Knife", TS_ICON_SWORD}, {"Shotgun", TS_ICON_TARGET},
+                                                              ui::Option::heading("Long range"), {"Rifle", TS_ICON_CROSSHAIR}, {"Sniper", TS_ICON_SCAN, false},
+                                                              ui::Option::separator(), {"Grenade", TS_ICON_BOMB}}, 1)
+            .tooltip("ui::Option: icons, headings, a separator and a greyed-out option. Open it and use the arrow keys, or type a letter.");
+        one.combo("country", "Country", {"Argentina", "Australia", "Brazil", "Canada", "Deutschland", "Espa\xc3\xb1" "a", "France", "India", "Italia", "Japan",
+                                         "M\xc3\xa9xico", "Nederland", "Norge", "Polska", "Portugal", "S\xc3\xa3o Tom\xc3\xa9", "Sverige", "T\xc3\xbcrkiye", "United Kingdom", "United States"}, 4)
+            .tooltip("More than 10 options: a search field. Accents and small typos don't matter (try \"mexco\" or \"sao\").");
         one.segmented("align", "Alignment", {"Left", "Centre", "Right"}, 1);
         one.radio("plan", "Plan", {"Free", "Pro", "Team"}, 1).tooltip("Radio buttons: every option visible at once.");
         one.select("server", "Server", {"Frankfurt", "London", "New York", "Sao Paulo", "Singapore", "Sydney"}, 1, 4);
@@ -385,8 +504,10 @@ void demo_build() {
         many.chips("genres", "Genres", {"Action", "Comedy", "Drama", "Horror", "Sci-fi", "Romance", "Thriller", "Documentary"}, 0b10010)
             .tooltip("Chips: a visible alternative to a multi-select combo. Right-click to bind keys to a set.");
         many.chips("weekdays", "Active days", {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}, 0b0011111);
-        auto& curve = lib.subtab("Choices").group("Curves", 1);
+        auto& curve = lib.subtab("Choices").group("Curves and gradients", 1);
         curve.curve("ease", "Fade-in curve", ImVec4(0.42f, 0.f, 0.58f, 1.f));
+        curve.gradient("health", "Health colours", Gradient{{0.f, ImVec4(0.94f, 0.27f, 0.27f, 1.f)}, {0.5f, ImVec4(0.98f, 0.75f, 0.14f, 1.f)}, {1.f, ImVec4(0.06f, 0.73f, 0.51f, 1.f)}})
+            .tooltip("Drag a stop, click the bar to add one, click a stop for its colour, drag it off to remove it. Read it with value().eval(t).");
 
         // telling the user things
         auto& fb = lib.subtab("Feedback").group("Alerts", 0);
@@ -394,11 +515,18 @@ void demo_build() {
         fb.alert("Config saved", "Your changes are stored in configs/default.", component::Tone::Success);
         fb.alert("Unsaved changes", "Some settings differ from the loaded config.", component::Tone::Warning);
         fb.alert("Connection lost", "Retrying in 5 seconds. Check your network if this keeps happening.", component::Tone::Danger, TS_ICON_WIFI);
+        fb.alert("\xe4\xb8\x96\xe7\x95\x8c \xc2\xb7 \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e \xc2\xb7 \xed\x95\x9c\xea\xb5\xad\xec\x96\xb4",   // CJK
+                 "\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 \xd8\xa8\xd8\xa7\xd9\x84\xd8\xb9\xd8\xa7\xd9\x84\xd9\x85 2026 \xc2\xb7 "   // Arabic, with a number
+                 "\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d \xd7\xa2\xd7\x95\xd7\x9c\xd7\x9d \xc2\xb7 names in any script show, from the system's fonts.",   // Hebrew
+                 component::Tone::Info, TS_ICON_LANGUAGES);
 
         auto& st = lib.subtab("Feedback").group("Status", 1);
-        st.progress("Downloading assets", [] { return g_download; });
+        st.progress("Downloading assets", [] { return g_download; }, "%.0f%%", [] { g_downloading = false; notify("Download cancelled", {}, Toast::Warning, 2.f); });
         st.progress("Checking for updates", [] { return -1.f; }, "");
         st.info("Version", [] { return std::string(TESSERA_VERSION); }, TS_ICON_TAG);
+        st.info("Menu shown / hidden", [] { return std::to_string(g_menu_shown) + " / " + std::to_string(g_menu_hidden); }, TS_ICON_EYE);   // Options::on_open / on_close
+        st.info("Server ping", [] { static int ping = 38; static double at = 0; if (ImGui::GetTime() - at > 2.0) { at = ImGui::GetTime(); ping = 30 + (int)(at * 7) % 25; } return std::to_string(ping) + " ms"; }, TS_ICON_ACTIVITY,
+                [] { notify("Pinging...", {}, Toast::Info, 1.5f); });
         st.info("Frame rate", [] {
             char b[32];
             snprintf(b, sizeof b, "%.0f fps", ImGui::GetIO().Framerate);
@@ -410,6 +538,17 @@ void demo_build() {
 
         auto& act = lib.subtab("Feedback").group("Actions", 1);
         act.button("Restart download", [] { g_download = 0.f; g_downloading = true; notify("Download restarted", {}, Toast::Info, 2.f); }, TS_ICON_REFRESH_CW, true);
+        act.button("Add sample configs from others", [] {
+            // as if downloaded from other users: each keeps its author's id (see set_author_resolver)
+            const char* names[] = {"kairo - rage", "mei - legit"};
+            const char* ids[] = {"u_2002", "u_3003"};
+            std::string loaded = ts::config::current();
+            for (int i = 0; i < 2; i++) { ts::config::set_author(ids[i]); ts::config::save(names[i]); }
+            ts::config::set_author("u_1001");
+            ts::config::set_favourite("mei - legit", true);
+            if (!loaded.empty()) ts::config::load(loaded);
+            ts::shell::notify("Sample configs added", "See them in Configs: authors, a favourite, search and sort.", Toast::Success);
+        }, TS_ICON_USERS);
         act.buttons({
             {.label = "Import", .on_click = [] { notify("Imported", "Settings read from the clipboard.", Toast::Success); }, .icon = TS_ICON_DOWNLOAD},
             {.label = "Export", .on_click = [] { notify("Exported", "Settings copied to the clipboard.", Toast::Success); }, .icon = TS_ICON_UPLOAD},
@@ -422,6 +561,8 @@ void demo_build() {
 
         // what every row gets for free
         auto& rf = lib.subtab("Row features").group("On any row", 0);
+        rf.text("Keyboard: Up / Down (or Tab) move a focus ring, Left / Right change the value (Shift: more), Enter or Space "
+                "presses, Ctrl+Tab changes tab. Gamepad: d-pad or left stick, A presses, B steps back, LB / RB tabs, LT / RT subtabs.");
         auto master = rf.toggle("master", "Master switch", true).tooltip("Rows below depend on this one.");
         rf.slider("strength", "Strength", 0.f, 1.f, 0.5f, "%.2f")
             .enabled_if([master] { return master.value(); }, "Turn on the master switch first")
@@ -436,6 +577,9 @@ void demo_build() {
             .menu_item("Paste example", TS_ICON_CLIPBOARD, [] { settings::get<std::string>("components.row_features.webhook").set("https://example.com/hook"); })
             .tooltip("menu_item(): an app action in the row's right-click menu.");
         rf.input("device", "Device name", "This PC").local().tooltip("local(): saved per machine, never in shared configs.");
+        rf.toggle("telemetry", "Share usage data", false).keywords("analytics privacy tracking")
+            .confirm("Usage data is sent to our servers once a day.", [](const bool& on) { return on; })
+            .tooltip("confirm(): asks before turning on. keywords(): search finds it as \"privacy\".");
 
         auto& hg = lib.subtab("Row features").group("Card header switch", 1);
         hg.header_toggle("enabled", true);
@@ -501,6 +645,38 @@ void demo_build() {
             return true;
         }, {.min_width = 176}).tooltip("Right-click to bind keys to speeds, like any built-in slider.");
 
+        // pictures: an animated GIF from a file, a profile picture from the web (ts::image)
+        auto& pics = kit.group("Pictures", 1);
+        pics.custom_row([](component::Ctx& c) {
+            static image::Image gif = image::load(demo_asset("assets/orbit.gif").c_str());
+            const style::Colors& t = style::colors();
+            Box b = c.row;
+            Box pic = b.take_left(b.h(), style::dp(12));
+            draw::image(pic, gif, {.rounding = -1.f, .dl = c.dl});
+            Box title = b.take_top(b.h() * 0.5f);
+            draw::text_in(title, "An animated GIF from a file", {.weight = style::Weight::Bold, .dl = c.dl});
+            char info[96];
+            if (gif.ready()) snprintf(info, sizeof info, "%dx%d, %d frames  \xC2\xB7  image::load", (int)gif.size().x, (int)gif.size().y, gif.frames());
+            else snprintf(info, sizeof info, "%s", gif.state() == image::State::Failed ? gif.error().c_str() : "Loading...");
+            draw::text_in(b, info, {.color = t.muted, .size = style::TextSize::Small, .dl = c.dl});
+        }, {.height = 56, .full_width = true});
+        auto gh = pics.input("github", "GitHub user", "octocat")
+                      .tooltip("The picture comes from https://github.com/<user>.png: image::url_for() puts the name in the URL percent-encoded, so it can't change the path.");
+        pics.custom_row([gh](component::Ctx& c) {
+            const style::Colors& t = style::colors();
+            image::Image img = image::from_url(image::url_for("https://github.com/{name}.png", gh.value()));   // cached by URL
+            Box b = c.row;
+            Box pic = b.take_left(b.h(), style::dp(12));
+            draw::image(pic, img, {.rounding = pic.h() * 0.5f, .dl = c.dl});
+            const char* state = img.state() == image::State::Loading ? "Fetching in the background..." : img.state() == image::State::Ready ? "Ready: drawn with draw::image" : img.error().c_str();
+            draw::text_in(b.take_top(b.h() * 0.5f), "From the web (image::from_url)", {.weight = style::Weight::Bold, .dl = c.dl});
+            draw::text_in(b, state, {.color = img.state() == image::State::Failed ? t.danger : t.muted, .size = style::TextSize::Small, .dl = c.dl});
+        }, {.height = 48, .full_width = true});
+        pics.button("Use as profile picture", [gh] {
+            shell::set_avatar(image::from_url(image::url_for("https://github.com/{name}.png", gh.value())));
+            notify("Profile picture", "The sidebar shows it now.", Toast::Success);
+        }, TS_ICON_CIRCLE_USER);
+
         auto& r = kit.group("Drawn with the toolkit", 1);
         // display-only content in the same row box
         r.custom_row([](component::Ctx& c) {
@@ -519,6 +695,70 @@ void demo_build() {
             draw::badge(ImVec2(title.min.x + tw + style::dp(8), title.center().y), "NEW", 1.f, c.dl);
             draw::text_in(in, "Season 2  \xC2\xB7  47 min", {.color = t.muted, .size = style::TextSize::Small, .dl = c.dl});
         }, {.height = 64, .full_width = true});
+
+        // loading states, a divider, rich text and a spring, drawn with ts::draw and ts::animation
+        r.custom_row([](component::Ctx& c) {
+            const style::Colors& t = style::colors();
+            Box b = c.row;
+            Box head = b.take_top(style::dp(28));
+            draw::spinner(ImVec2(head.min.x + style::dp(10), head.center().y), style::dp(8), ImVec4(0, 0, 0, -1), 2.f, c.dl);
+            draw::text_in(Box(ImVec2(head.min.x + style::dp(28), head.min.y), head.max), "Loading episodes", {.color = t.muted, .size = style::TextSize::Small, .dl = c.dl});
+            Box sk = b.take_top(style::dp(40), style::dp(8));
+            Box art = sk.take_left(sk.h(), style::dp(10));
+            draw::skeleton(art, -1.f, c.dl);
+            draw::skeleton(sk.take_top(style::dp(14), style::dp(8)).take_left_frac(0.7f), -1.f, c.dl);
+            draw::skeleton(sk.take_top(style::dp(12)).take_left_frac(0.45f), -1.f, c.dl);
+            draw::divider(b.take_top(style::dp(22), style::dp(6)), "rich text", false, c.dl);
+            draw::rich(b.min, "**Bold**, `code`, [accent]accent[/], [danger]danger[/] and icons :heart: :zap: in one string.",
+                       {.size = style::TextSize::Small, .dl = c.dl}, b.w());
+        }, {.height = 150, .full_width = true});
+        r.custom_row([](component::Ctx& c) {
+            // a spring: the dot follows the mouse across the row, overshooting a little as it lands
+            const style::Colors& t = style::colors();
+            Box b = c.row.inset(style::dp(10), 0.f);
+            float y = std::round(b.center().y);
+            c.dl->AddLine(ImVec2(b.min.x, y), ImVec2(b.max.x, y), style::col(t.border), 1.f);
+            bool hov = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(c.row.min, c.row.max);
+            float target = hov ? std::clamp((ImGui::GetIO().MousePos.x - b.min.x) / b.w(), 0.f, 1.f) : 0.5f;
+            float x = b.min.x + b.w() * animation::spring("spring_dot", target, 220.f, 12.f);
+            c.dl->AddCircleFilled(ImVec2(x, y), style::dp(7), style::col(style::accent()));
+            draw::text_in(Box(c.row.min, ImVec2(c.row.max.x, c.row.min.y + style::dp(14))), "hover: a spring follows the mouse",
+                          {.color = t.faint, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = c.dl});
+        }, {.height = 44, .full_width = true});
+        r.custom_row([](component::Ctx& c) {
+            // a click replays: a tween slides the bar, five dots pop in one after another (stagger),
+            // and the ring beats through keyframes; reduce motion finishes them at once
+            static animation::Tween intro;
+            const style::Colors& t = style::colors();
+            bool hov = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(c.row.min, c.row.max);
+            if (intro.start < 0.0 || (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left))) intro.play(1.2f);
+            Box b = c.row.inset(style::dp(10), style::dp(16));
+            b.max.y = b.min.y + style::dp(22);
+            float k = intro.t();
+            Box bar = b.take_left(b.w() * 0.4f, style::dp(14));
+            c.dl->AddRectFilled(bar.min, bar.max, style::col(t.raised), style::dp(6));
+            c.dl->AddRectFilled(bar.min, ImVec2(bar.min.x + bar.w() * k, bar.max.y), style::col(style::accent()), style::dp(6));
+            Box dots = b.take_left(b.w() * 0.55f, style::dp(14));
+            for (int i = 0; i < 5; i++) {
+                float e = animation::stagger(intro.linear(), i, 5, 0.6f);
+                ImVec2 p(dots.min.x + dots.w() * (i + 0.5f) / 5.f, dots.center().y);
+                c.dl->AddCircleFilled(p, style::dp(6) * animation::ease_out(e), style::col(style::accent(), 0.4f + 0.6f * e));
+            }
+            static const std::vector<animation::Keyframe> beat = {{0.f, 1.f}, {0.15f, 1.35f, ImVec4(0.3f, 0.f, 0.3f, 1.f)}, {0.3f, 1.f}, {0.45f, 1.2f}, {0.7f, 1.f}, {1.6f, 1.f}};
+            float s = animation::reduced() ? 1.f : animation::keyframes(beat, std::fmod((float)animation::time(), 1.6f));
+            if (!animation::reduced()) animation::moving();
+            c.dl->AddCircle(b.center(), style::dp(7) * s, style::col(t.danger), 0, style::dp(2));
+            draw::text_in(Box(c.row.min, ImVec2(c.row.max.x, c.row.min.y + style::dp(14))), "click: a tween, a stagger and keyframes",
+                          {.color = t.faint, .size = style::TextSize::Tiny, .align = draw::Align::Center, .dl = c.dl});
+        }, {.height = 54, .full_width = true});
+        r.custom_row([](component::Ctx& c) {
+            // plural forms and relative time, both following the language file
+            static const int64_t started = (int64_t)std::time(nullptr);
+            int64_t now = (int64_t)std::time(nullptr);
+            std::string line = i18n::plural("demo.files", (int64_t)(now - started) % 7, "{0} file", "{0} files") +
+                               "  -  " + i18n::ago(started - 3 * 3600) + "  -  " + i18n::ago(started - 9 * 86400, true);
+            draw::text_in(c.row.inset(style::dp(10), 0.f), line.c_str(), {.color = style::colors().muted, .size = style::TextSize::Small, .dl = c.dl});
+        }, {.height = 26, .full_width = true});
 
         // a component of the app's own (Stars, above): a peer of the built-in components
         r.add<Stars>("rating", "Rating", 3).tooltip("A component class of the app's own: hover previews, click sets, right-click resets or binds keys.");
@@ -553,8 +793,13 @@ void demo_build() {
             if (ui::begin_popover("more", {.width = 210, .align = 1.f})) {
                 ui::menu_header("Document", "3 pages");
                 if (ui::menu_item("Pin to top", {.icon = TS_ICON_BOOKMARK, .checked = pinned, .keep_open = true})) pinned = !pinned;
-                if (ui::menu_item("Copy link", {.icon = TS_ICON_LINK, .hint = "Ctrl+L"})) ts::shell::notify("Link copied", {}, ts::shell::Toast::Success, 2.f);
+                if (ui::menu_item("Copy link", {.icon = TS_ICON_LINK, .shortcut = ImGuiMod_Ctrl | ImGuiKey_L})) ts::shell::notify("Link copied", {}, ts::shell::Toast::Success, 2.f);
                 ui::menu_item("Share", {.icon = TS_ICON_SHARE, .enabled = false});
+                if (ui::begin_submenu("Export as", TS_ICON_DOWNLOAD)) {
+                    for (const char* f : {"PDF", "Markdown", "Plain text"})
+                        if (ui::menu_item(f)) ts::shell::notify("Exported", f, ts::shell::Toast::Success, 2.f);
+                    ui::end_submenu();
+                }
                 ui::menu_separator();
                 const char* sorts[] = {"Newest first", "Oldest first", "By name"};
                 for (int i = 0; i < 3; i++) if (ui::menu_item(sorts[i], {.checked = sort == i})) sort = i;
@@ -606,16 +851,23 @@ void demo_build() {
                 ui::segmented("How is it going?", &mood, {"Bad", "Fine", "Great"});
                 ImGui::Dummy(ImVec2(1, style::dp(4)));
                 ui::code_editor("##fbtext", &feedback, {.height = 150, .line_numbers = false});
-                ImGui::Dummy(ImVec2(1, style::dp(4)));
-                float w = ImGui::GetContentRegionAvail().x, bw = style::dp(110);
-                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + w - bw);
-                if (ui::button("Send##send", {.icon = TS_ICON_SEND, .primary = true, .size_px = ImVec2(bw, style::metrics().field)})) {
+                int k = ui::modal_footer({{.label = "Cancel"}, {.label = "Send", .icon = TS_ICON_SEND, .primary = true, .enabled = !feedback.empty()}});
+                if (k == 1) {
                     ts::shell::notify("Thanks!", "Your feedback was sent to nowhere.", ts::shell::Toast::Success, 2.5f);
                     feedback.clear();
-                    ui::close_modal();
                 }
+                if (k >= 0) ui::close_modal();
                 ui::end_modal();
             }
+        }, {.height = 32, .full_width = true});
+        u.custom_row([](component::Ctx& c) {
+            // a ready-made question: open it, then ask every frame
+            Box b = c.row;
+            ImGui::SetCursorScreenPos(b.min);
+            if (ui::button("Wipe saved data...##wipe", {.icon = TS_ICON_TRASH_2, .danger = true, .size_px = b.size()})) ui::open_modal("wipe");
+            ui::Answer a = ui::confirm("wipe", {.title = "Wipe saved data?", .message = "Every config, script and saved colour on this machine goes. This can't be undone (it's a demo: nothing goes).",
+                                                .yes = "Wipe", .danger = true, .icon = TS_ICON_TRIANGLE_ALERT});
+            if (a == ui::Answer::Yes) ts::shell::notify("Wiped (not really)", {}, ts::shell::Toast::Warning, 2.f);
         }, {.height = 32, .full_width = true});
         u.custom_row([](component::Ctx& c) {
             // ui::calendar on a plain int, outside any setting
@@ -630,6 +882,71 @@ void demo_build() {
             }
         }, {.height = 32, .full_width = true});
         u.text("Toolbars, popover menus, context menus, modals and calendars are plain ts::ui calls: they work in any ImGui window, not just the menu.");
+
+        // every ts::ui control on plain values: what an app uses in windows of its own
+        auto& pv = kit.group("Plain-value controls", 1);
+        pv.custom([](float) {
+            static float pos[3] = {12.5f, 0.f, -4.f}, size[2] = {320.f, 180.f}, sens = 1.25f;
+            static int tab = 0, steps = 3, plan = 1, day = component::today_days(), from = component::today_days() - 6, to = component::today_days();
+            static uint64_t tags = 0b101;
+            static std::vector<std::string> items = {"alpha", "beta"};
+            static Gradient heat;
+            static Curve ease;
+            static std::string path, notes, lua = "local speed = 10\nfunction tick(dt)\n    pos = pos + speed * dt\n    return pos +\nend\n";
+            ui::tabs("##pvtabs", &tab, {"Numbers", "Rows", "Layout", "Code"});
+            if (tab == 0) {
+                ui::drag("Sensitivity", &sens, {.min = 0.f, .max = 10.f});
+                ui::vec3("Position", pos, {.speed = 0.1f});
+                ui::vec2("Size", size, {.speed = 1.f, .min = 0.f, .fmt = "%.0f"});
+                ui::gradient("Heat", &heat);
+                demo_hint("Drag a number sideways (Shift: finer, Ctrl: faster), or click it to type.");
+            } else if (tab == 1) {
+                ui::stepper("Steps", &steps, 0, 10);
+                ui::radio("Plan", &plan, {"Free", "Pro", "Team"});
+                ui::chips("Tags", &tags, {"red", "green", "blue", "gold"});
+                ui::date("Day", &day);
+                ui::date_range("Period", &from, &to);
+                ui::list("Items", &items, "Add an item");
+                ui::curve("Ease", &ease);
+                ui::textarea("Notes", &notes, "Anything...", 3);
+                ui::file_field("Export to", &path, {.save = true, .filters = {{"Text", "*.txt"}}});
+                ui::progress("Syncing", std::fmod((float)ImGui::GetTime() * 0.1f, 1.f));
+                ui::alert("Plain values", "Each of these edits a variable of the app's own: no setting, no config.", ui::Tone::Success);
+            } else if (tab == 2) {
+                if (ui::begin_section("Display", true, TS_ICON_MONITOR)) {
+                    if (ui::begin_table("##modes", {"Mode", "Size", "Hz"}, {.sortable = true})) {
+                        ui::table_row({"Fullscreen", "2560x1440", "165"});
+                        ui::table_row({"Borderless", "2560x1440", "144"});
+                        ui::table_row({"Windowed", "1920x1080", "60"});
+                        ui::end_table();
+                    }
+                    ui::end_section();
+                }
+                if (ui::begin_section("Files", false, TS_ICON_FOLDER)) {
+                    static int picked = 2;
+                    bool clicked = false;
+                    if (ui::tree_node("configs", {.icon = TS_ICON_FOLDER, .default_open = true})) {
+                        const char* files[] = {"default.cfg", "legit.cfg", "rage.cfg"};
+                        for (int i = 0; i < 3; i++) {
+                            ui::tree_node(files[i], {.icon = TS_ICON_FILE, .leaf = true, .selected = picked == i}, &clicked);
+                            if (clicked) picked = i;
+                        }
+                        ui::tree_pop();
+                    }
+                    ui::tree_node("scripts", {.icon = TS_ICON_FOLDER});
+                    ui::end_section();
+                }
+            } else {
+                static int go = 0;
+                ui::CodeEditorOpts o{.language = &ui::CodeLanguage::lua(), .height = 150};
+                o.marks.push_back({.line = 4, .column = 16, .length = 1, .message = "unexpected 'end' after '+'"});
+                o.marks.push_back({.line = 1, .column = 7, .message = "'speed' could be a constant", .warning = true});
+                o.go_to_line = &go;
+                ui::code_editor("##lua", &lua, o);
+                if (ui::button("Go to the error##goerr", {.icon = TS_ICON_CIRCLE_ALERT})) go = 4;
+                demo_hint("Ctrl+F find, Ctrl+H replace, Ctrl+G go to line, Ctrl+/ comment, brackets highlight their match.");
+            }
+        });
     }
 
     // ---- Scripts: the opt-in Scripts tab. Tessera keeps the files and switches; the app runs them
@@ -637,16 +954,20 @@ void demo_build() {
     scripts::enable({
         .dir = "scripts",
         .extension = ".lua",
-        .new_script = "-- runs while it's switched on\nlocal frames = 0\n\nfunction on_frame()\n    frames = frames + 1\nend\n",
+        // the header (@name, @description, @author, @version) shows in the list; a name with a
+        // slash ("aim/new") makes the script in a subfolder
+        .new_script = "-- @name New script\n-- @description Runs while it's switched on.\n-- @author nova\n-- @version 0.1\n-- @toggle verbose Print every frame\n\nlocal frames = 0\n\nfunction on_frame()\n    frames = frames + 1\nend\n",
         .on_enable = [](const scripts::Script& s) {
-            scripts::set_error(s.name, s.bytes == 0 ? "Empty file: nothing to run" : "");
+            demo_script_load(s);
             shell::notify(s.name, "Started (the demo doesn't run Lua, but your app would here)", Toast::Success, 2.f);
         },
-        .on_disable = [](const scripts::Script& s) { shell::notify(s.name, "Stopped", Toast::Info, 2.f); },
-        .on_save = [](const scripts::Script& s) { shell::notify(s.name, "Reloaded after saving", Toast::Info, 2.f); },
+        .on_disable = [](const scripts::Script& s) { scripts::log(s.name, "Stopped"); shell::notify(s.name, "Stopped", Toast::Info, 2.f); },
+        // saved in the editor, or changed on disk by another editor (Options::watch)
+        .on_save = [](const scripts::Script& s) { scripts::log(s.name, "Reloaded"); demo_script_load(s); },
     });
-    if (scripts::list().empty()) {   // a first script to look at
-        scripts::write("welcome", "-- Scripts live in the scripts folder. Switch them on and off here;\n-- the app decides what running one means.\n\nlocal greeting = \"Hello from Lua\"\n\nfunction on_load()\n    print(greeting)\n    for i = 1, 3 do\n        print(\"tick\", i * 0.5)\n    end\nend\n");
+    if (scripts::list().empty()) {   // first scripts to look at: one in the folder, one in a subfolder
+        scripts::write("welcome", "-- @name Welcome\n-- @description Scripts live in the scripts folder. Switch them on and off here; the app decides what running one means.\n-- @author Tessera\n-- @version 1.0\n-- @toggle greet Greet on load\n-- @slider ticks 1 10 3 Ticks\n\nlocal greeting = \"Hello from Lua\"\n\nfunction on_load()\n    print(greeting)\n    for i = 1, 3 do\n        print(\"tick\", i * 0.5)\n    end\nend\n");
+        scripts::write("movement/auto_strafe", "-- @name Auto strafe\n-- @description Steers in the air for you. Its settings appear under the list while it's on.\n-- @author kairo\n-- @version 2.3\n-- @slider smooth 0 100 40 Smoothing\n-- @toggle only_air Only in the air\n\nfunction on_frame()\nend\n");
     }
 
     // the profile menu (a click on the profile at the bottom of the sidebar) takes the app's own items
@@ -661,6 +982,13 @@ void demo_build() {
     // ---- Overlays --------------------------------------------------------------------------------
     g_speed = &overlay::graph("speed", "Speed", "u/s", 0.f, 0.f, 160);
     g_speed->fmt = "%.0f";
+    // two series (a legend appears), a threshold the value turns amber past, and min / avg / max;
+    // right-click it (menu open) to switch to bars
+    g_speed->series(0, "Speed");
+    g_speed->series(1, "Average");
+    g_speed->has_threshold = true;
+    g_speed->threshold = 320.f;
+    g_speed->stats = true;
     overlay::watermark_ping([] { return 24.f + 6.f * std::sin(g_time * 0.7f); });
     overlay::spectators([] {
         // people come and go every few seconds
@@ -682,7 +1010,15 @@ void demo_frame() {
     if (g_bhop && g_bhop->active()) v += 60.f;
     static float acc = 0.f;
     acc += ImGui::GetIO().DeltaTime;
-    while (acc > 1.f / 60.f) { acc -= 1.f / 60.f; g_speed->push(v); }
+    static float avg = 250.f;
+    while (acc > 1.f / 60.f) { acc -= 1.f / 60.f; g_speed->push(v); avg += (v - avg) * 0.02f; g_speed->push(1, avg); }
+
+    // the "Progress" toast's upload: a few seconds, then the toast says it's done and counts down
+    if (g_toast_progress >= 0.f && g_progress_toast.alive()) {
+        g_toast_progress = std::min(1.f, g_toast_progress + ImGui::GetIO().DeltaTime / 3.f);
+        g_progress_toast.progress(g_toast_progress);
+        if (g_toast_progress >= 1.f) { g_progress_toast.update("Uploaded", "clip_0412.mp4 is online").type(ts::shell::Toast::Success); g_toast_progress = -1.f; }
+    }
 
     // the Components tab's download fills in about 20 s, then waits for "Restart download"
     if (g_downloading) {

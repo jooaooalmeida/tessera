@@ -4,6 +4,17 @@
 
 namespace ts {
 namespace font {
+// Where the text font comes from (shell::Options::text_font).
+enum class Face {
+    Inter,    // the embedded Inter: the same look on every machine, tabular digits (the default)
+    System,   // the OS's own UI font (Segoe UI, SF Pro, Noto Sans...); Inter where none is found
+};
+// Add a font file whose glyphs fill in what the text font lacks (a script, symbols), tried before the
+// system's own fallbacks. face_index picks a face in a .ttc collection. Works before and after
+// shell::init(). The file is memory-mapped, not read. false: the file doesn't exist.
+bool add_fallback(const char* path, int face_index = 0);
+// The fallback font files merged into the text font, in the order they're tried.
+std::vector<std::string> fallbacks();
 // Use your own fonts instead of the embedded Inter (set Options::load_fonts = false). bold may be
 // null: the body font is used for both.
 void set(ImFont* body, ImFont* bold);

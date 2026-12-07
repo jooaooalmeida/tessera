@@ -30,6 +30,13 @@ inline void polyline(ImDrawList* dl, const ImVec2* pts, int n, ImU32 c, float th
 // Layout: ts::Box (public, in tessera.h).
 enum Align { AlignLeft, AlignCenter, AlignRight };
 
+// bidi.cpp: text with right-to-left letters in display order (Arabic joined), or nullptr when s..e
+// (e nullptr: to the terminator) has none and draws as is. The result lives in tmp.
+const char* display_text(const char* s, const char* e, std::string& tmp);
+bool has_rtl(const char* s, const char* e);         // s..e has Hebrew or Arabic letters
+bool rtl_paragraph(const char* s, const char* e);
+int text_direction(const char* s, const char* e);   // 1: has right-to-left letters, 0: left-to-right ones, -1: neither (numbers, punctuation)   // it reads right to left (the language, or its first strong letter)
+
 // drawing helpers (core.cpp)
 // Text vertically centred on the font's cap height (optical centre), aligned horizontally,
 // shortened with an ellipsis when it doesn't fit.
@@ -51,6 +58,10 @@ void icon_centered(ImDrawList* dl, ImVec2 center, float size, ImU32 c, const cha
 inline void icon_in(ImDrawList* dl, const Box& b, float size, ImU32 c, const char* icon) { icon_centered(dl, b.center(), size, c, icon); }
 void draw_shadow(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha, float spread = 1.f);
 void draw_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float alpha, float rounding = 10.f);
+// The app's blur (shell::set_blur_hook) behind a see-through panel about to be drawn at a..b.
+void request_blur(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float opacity);
+float overlay_opacity();   // Settings > Interface, 0..1
+std::function<void(const shell::BlurRegion&)>& blur_hook();   // shell::set_blur_hook
 // checkerboard clipped to a rounded rect (for translucent colour swatches)
 void checker(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float cell = 5.f);
 // rect r0..r1 cut to a rounded rect (sa..sb): bars that hug a card's edge
@@ -75,6 +86,8 @@ float draw_badge(ImDrawList* dl, ImVec2 left_center, const char* text, float alp
 // search: does `text` contain any of the current search words; draw highlights behind matches
 bool search_words(std::vector<std::string>& out);
 void highlight_matches(ImDrawList* dl, ImFont* f, float size, const Box& text_box, const char* text);
+// the same for a query of your own (a combo's search)
+void highlight_spans(ImDrawList* dl, ImFont* f, float size, const Box& text_box, const char* text, const char* query);
 
 // widgets.cpp
 float item_height(Row& it, float width);
@@ -91,6 +104,13 @@ struct RowCarve {
 RowCarve carve_row(Row& it, float w);
 void draw_item(Row& it, float width);
 bool item_visible(Row& it);
+bool is_enabled(Row& it);                       // enabled_if() holds
+float label_tail(Row& it);                      // pixels after the label text: info icon, binds icon, badge
+void tooltip_for(Row& it, bool hovered);        // the row's tooltip
+struct RowSpec;
+void row_tip(const RowSpec& r, bool hovered);   // a RowSpec's tooltip
+int fmt_decimals(const std::string& fmt);       // digits after the point in a printf format (-1: none given)
+float quantize(float v, const std::string& fmt);   // rounded to the precision fmt shows
 bool item_modified(Row& it);
 void key_label(const Keybind& k, char* buf, size_t n);
 void process_keybinds();
@@ -150,10 +170,12 @@ void row_label(ImDrawList* dl, const RowSpec& r, ImVec2 p, float h, float hover,
 RowSpec item_row(Row& it);   // a group row's label, tooltip and decorations
 bool toggle_core(const RowSpec& r, bool* v, float w, bool checkbox, float reserved = 0.f);
 enum { SliderFloat = 0, SliderInt = 1, SliderRange = 2 };
-bool slider_core(const RowSpec& r, int kind, void* v, float mn, float mx, const char* fmt, detail::SliderState& st, float w, bool compact);
-bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<std::string>& options, float w, bool field_only, bool* opened = nullptr);
-bool input_core(const RowSpec& r, std::string* s, const char* hint, float w, bool on_enter = false);
+bool slider_core(const RowSpec& r, int kind, void* v, float mn, float mx, const char* fmt, const ui::SliderOpts& o, detail::SliderState& st, float w, bool compact);
+struct ComboState;
+bool combo_core(const RowSpec& r, int* sel, uint64_t* mask, const std::vector<ui::Option>& options, float w, bool field_only, ComboState& st, bool* opened = nullptr);
+bool input_core(const RowSpec& r, std::string* s, const ui::InputOpts& o, float w);
 bool key_row_core(const RowSpec& r, Keybind* k, const void* id, float w);
+std::vector<std::string> key_conflicts(const Keybind& k, const void* id);   // other rows' labels on the same key
 bool segmented_core(const RowSpec& r, int* v, const std::vector<std::string>& options, float w);
 float segmented_core_height(const RowSpec& r, const std::vector<std::string>& options, float w);
 // what a colour control edits
@@ -167,6 +189,12 @@ struct ColorEdit {
     bool alpha = true;
 };
 int color_button_core(ColorEdit& e, detail::ColorState& cs, const void* id, ImVec2 a, ImVec2 size);
+// the picker in its popup (id), under anchor (flips above when there's no room)
+int color_popup(ColorEdit& e, detail::ColorState& cs, const char* id, Box anchor);
+void sync_picker_hsv(detail::ColorState& cs, const ImVec4& c);   // before opening a picker on c
+bool gradient_core(const RowSpec& r, Gradient* g, float w, UiControlState& st);
+bool draw_hosted(Row& it, float w, void* value);
+void dialogs_frame();   // file dialogs' answers, on the main thread   // a component drawn on a plain value (ts::ui::stepper...)
 // more widgets (widgets_more.cpp)
 int segment_control(const char* id, const char* const* labels, int n, int sel, ImVec2 pos, ImVec2 size, float font_size);
 
@@ -194,6 +222,8 @@ void apply_palettes_to_theme();
 
 // i18n.cpp
 const char* ui_text(const char* key);   // built-in UI string by key ("ui.search")
+std::string ui_count(const char* key, long long n);   // a counted built-in string in n's plural form, n filled in
+int64_t unix_seconds(std::filesystem::file_time_type t);   // a file time as seconds since 1970 (file clocks have other epochs)
 // The key ImGui's Ctrl shortcuts use, by name: Cmd on macOS (ConfigMacOSXBehaviors), Ctrl elsewhere
 bool mac_keys();
 const char* shortcut_mod();
@@ -215,6 +245,7 @@ void shell_ui_reset();   // Tessera shut down: the shell forgets its pages
 // own height (shell/configs_page.cpp)
 std::unique_ptr<component::Base> page_row(float (*fn)(float width));
 float configs_page_ui(float w);    // the Configs tab: the library; returns its height
+std::unique_ptr<component::Base> contrast_check_row();   // Settings > Theme > Colours: WCAG contrast of the palette
 void configs_footer_ui(float w);   // and its reset / folder line
 float scripts_page_ui(float w);    // the Scripts tab (scripts::enable); returns its height
 void scripts_open_editor(std::string_view name);   // scripts::edit: the page's editor modal
@@ -223,10 +254,43 @@ void accent_presets_ui(float w);
 void theme_files_ui(float w);
 void apply_language_setting();                // load the language picked in Settings > Interface
 std::string lower_utf8(std::string_view s);   // case folding that keeps byte offsets (search)
+// accent and case folding for fuzzy matching: at[i] is the source byte offset of text[i]
+// (at.size() == text.size() + 1)
+struct Folded { std::string text; std::vector<uint32_t> at; };
+Folded fold_text(std::string_view s);
+// how well every word of query matches text (accents, case and small typos don't matter): -1 when
+// a word doesn't match, higher is better. spans: the matched byte ranges of text.
+int fuzzy_score(std::string_view text, std::string_view query, std::vector<std::pair<int, int>>* spans = nullptr);
 // config files (foundation/config.cpp)
 bool read_file(const std::filesystem::path& p, std::vector<uint8_t>& out);
+bool write_file(const std::filesystem::path& p, const std::vector<uint8_t>& bytes);   // atomically (a temporary, then renamed)
 std::filesystem::path local_path();           // the per-machine values file
 namespace detail { Setting* color_companion(Setting* s); }
+
+// mirror.cpp: right-to-left layout of the menu
+bool mirror_wanted();                 // the language reads right to left
+bool mirroring();                     // the menu is being drawn mirrored right now (not inside a popover)
+Box mirror_box(const Box& b);         // b as it's seen while mirroring (unchanged otherwise)
+void mirror_begin(const Box& menu);   // before the menu window begins (last frame's rect)
+void mirror_apply(ImGuiWindow* root); // flip what the menu and its child windows drew
+void mirror_end();                    // after the menu window ends: the real mouse back
+void mirror_suspend();                // a popover / modal draws in its own window: real mouse
+void mirror_resume();
+void rigid_begin(ImDrawList* dl, const Box* box);   // what follows moves as one block (box: its logical extent; the mouse maps onto it)
+void rigid_end();
+
+// image*.cpp: pictures as textures, decoding (stb_image) and fetching
+struct DecodedImage { int w = 0, h = 0; std::vector<std::vector<uint8_t>> frames; std::vector<int> delays; std::string error; };
+DecodedImage decode_image(const uint8_t* data, size_t size, int max_pixels, int max_frames);   // any thread
+bool check_image_url(const std::string& url, bool allow_http, std::string* error);
+void fetch_image_bytes(const std::string& url, std::function<void(std::vector<uint8_t>, std::string)> done);   // background
+image::Options image_fetch_options();   // thread-safe copies
+image::Fetcher image_fetcher();
+void images_frame();      // apply finished decodes, free destroyed textures (every render)
+void images_shutdown();
+
+// fonts.cpp: the text fonts (Inter or the system's), Lucide and the system fallbacks
+void load_fonts(const Options& o);
 
 // overlay.cpp
 void overlays_init();

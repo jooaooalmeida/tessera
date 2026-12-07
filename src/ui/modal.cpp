@@ -49,6 +49,7 @@ bool begin_modal(const char* id, const ModalOpts& o) {
     st.drawn_frame = frame;
     if (!st.open && st.t < 0.01f) { st.t = 0.f; return false; }
     float e = ease_out(st.t);
+    mirror_suspend();   // its own window: real mouse, not mirrored (end_modal resumes)
 
     // the area it covers: the menu while it's shown, else the screen
     ImVec2 disp = ImGui::GetIO().DisplaySize;
@@ -74,7 +75,7 @@ bool begin_modal(const char* id, const ModalOpts& o) {
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
     bool backdrop_click = st.open && frame != st.opened_frame && ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
     float round = area.min.x == 0.f && area.min.y == 0.f ? 0.f : 12_dp;
-    ImGui::GetWindowDrawList()->AddRectFilled(area.min, area.max, ImGui::GetColorU32(ImVec4(0, 0, 0, (raw(c.dark) ? 0.55f : 0.32f) * e)), round);
+    ImGui::GetWindowDrawList()->AddRectFilled(area.min, area.max, ImGui::GetColorU32(with_alpha(T().scrim, T().scrim.w * e)), round);
     ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
@@ -101,10 +102,10 @@ bool begin_modal(const char* id, const ModalOpts& o) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     Box card(pos, pos + size);
     dl->PushClipRectFullScreen();
-    draw_shadow(dl, card.min, card.max, 14_dp, 1.f, 0.8f);
+    draw_shadow(dl, card.min, card.max, 14_rd, 1.f, 0.8f);
     dl->PopClipRect();
-    dl->AddRectFilled(card.min, card.max, panel_col(T().surface), 12_dp);
-    stroke_rect(dl, card.min, card.max, panel_col(T().edge.w > T().border.w ? T().edge : T().border), 12_dp, 1.f);
+    dl->AddRectFilled(card.min, card.max, panel_col(T().surface), 12_rd);
+    stroke_rect(dl, card.min, card.max, panel_col(T().edge.w > T().border.w ? T().edge : T().border), 12_rd, 1.f);
 
     // header: icon, title, subtitle, close
     const float hh = 52_dp, pad = dp(o.padding);
@@ -118,7 +119,7 @@ bool begin_modal(const char* id, const ModalOpts& o) {
     }
     if (o.icon && *o.icon) {
         Box ib = head.take_left(30_dp, 10_dp).left(30_dp, 30_dp);
-        dl->AddRectFilled(ib.min, ib.max, col(with_alpha(T().accent, 0.14f)), 8_dp);
+        dl->AddRectFilled(ib.min, ib.max, col(with_alpha(T().accent, 0.14f)), 8_rd);
         draw::icon_in(ib, o.icon, {.color = T().accent_text, .px = 16_dp, .dl = dl});
     }
     if (o.title) {
@@ -141,6 +142,78 @@ bool begin_modal(const char* id, const ModalOpts& o) {
     return true;
 }
 
+int modal_footer(std::initializer_list<FooterButton> buttons) {
+    Context& c = ctx();
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    ImVec2 cur = ImGui::GetCursorScreenPos();
+    const float bh = 32_dp, gap = 8_dp;
+    float y = std::round(cur.y + std::max(0.f, avail.y - bh));
+    std::vector<float> widths;
+    float total = 0.f;
+    int enter = -1, i = 0;
+    for (const FooterButton& b : buttons) {
+        const char* label = b.label ? b.label : "";
+        float w = std::ceil((b.icon && *b.icon ? 23_dp : 0.f) + text_w(c.body, c.fs - 0.5_dp, label) + 28_dp);
+        w = std::max(w, 84_dp);
+        widths.push_back(w);
+        total += w + (i ? gap : 0.f);
+        if (b.primary && b.enabled) enter = i;
+        i++;
+    }
+    float x = std::round(cur.x + avail.x - total);
+    int hit = -1;
+    i = 0;
+    for (const FooterButton& b : buttons) {
+        ImGui::SetCursorScreenPos(ImVec2(x, y));
+        ImGui::PushID(i);
+        if (!b.enabled) ImGui::BeginDisabled();
+        char id[96];
+        snprintf(id, sizeof id, "%s##footer", b.label ? b.label : "");
+        if (button(id, {.icon = b.icon, .primary = b.primary, .danger = b.danger, .size_px = ImVec2(widths[(size_t)i], bh)}) && b.enabled) hit = i;
+        if (!b.enabled) ImGui::EndDisabled();
+        ImGui::PopID();
+        x += widths[(size_t)i] + gap;
+        i++;
+    }
+    if (hit < 0 && enter >= 0 && !ImGui::IsAnyItemActive() && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))) hit = enter;
+    ImGui::SetCursorScreenPos(ImVec2(cur.x, y + bh));
+    ImGui::Dummy(ImVec2(0.f, 0.f));
+    return hit;
+}
+
+Answer confirm(const char* id, const ConfirmOpts& o) {
+    Context& c = ctx();
+    static std::unordered_map<ImGuiID, bool> was_open;   // a close without an answer (X, Esc, backdrop) is a No
+    ImGuiID key = ImHashStr(id);
+    bool open_now = modal_open(id);
+    Answer a = Answer::None;
+    const float w = 400.f, pad = 18.f;
+    float text_h = 0.f;
+    if (o.message && *o.message && c.body) text_h = c.body->CalcTextSizeA(c.fs, FLT_MAX, dp(w - pad * 2.f), o.message).y / dp(1.f);
+    float h = 52.f + pad * 2.f + text_h + 18.f + 32.f;
+    ModalOpts mo;
+    mo.title = o.title ? o.title : i18n::builtin("ui.confirm");
+    mo.icon = o.icon;
+    mo.size = ImVec2(w, h);
+    mo.padding = pad;
+    if (begin_modal(id, mo)) {
+        if (o.message && *o.message) {
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            float tw = ImGui::GetContentRegionAvail().x;
+            add_text(ImGui::GetWindowDrawList(), c.body, c.fs, p, col(T().muted), o.message, nullptr, tw);
+            ImGui::Dummy(ImVec2(tw, dp(text_h)));
+        }
+        int k = modal_footer({{.label = o.no ? o.no : i18n::builtin("ui.cancel")},
+                              {.label = o.yes ? o.yes : i18n::builtin("ui.confirm"), .icon = o.danger ? TS_ICON_TRASH_2 : nullptr, .primary = !o.danger, .danger = o.danger}});
+        if (k >= 0) { a = k == 1 ? Answer::Yes : Answer::No; close_modal(); }
+        end_modal();
+    }
+    bool& was = was_open[key];
+    if (was && !open_now && a == Answer::None) a = Answer::No;
+    was = modal_open(id);
+    return a;
+}
+
 void end_modal() {
     Context& c = ctx();
     ImGui::PopID();
@@ -148,6 +221,7 @@ void end_modal() {
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
     ImGui::End();
+    mirror_resume();
     ImGui::PopStyleVar(2);
     pop_fade();
     c.current_modal = 0;

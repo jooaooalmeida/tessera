@@ -22,6 +22,7 @@ struct SettingsState {
     std::unordered_map<uint32_t, Setting*> by_key;
     bool in_widget = false;         // inside draw_item: value changes there are the user's edits
     double last_change = -10.0;     // when a setting last changed (configs and per-machine values save shortly after)
+    int render_seq = 0;             // bumped as each shell::render() begins (Var::changed)
     // undo
     std::vector<Value> shadow;
     std::vector<HistoryEntry> undo, redo;
@@ -41,6 +42,13 @@ struct ConfigState {
     int files_epoch = 0;                    // bumped when the config / theme / language folders may have changed
     bool app_focused = true;
     std::string config_name_seen;           // config_name as last copied into last_config
+    Var<std::string> config_author;         // "config.author": the id stored in the config
+    Var<std::vector<std::string>> config_favourites;   // per machine
+    Var<bool> config_autosave;              // per machine (Configs > Options)
+    std::string author_id;                  // config::set_author
+    std::function<bool(const std::string&, config::Author&)> author_resolver;
+    struct AuthorEntry { config::Author author; bool known = false; double asked = -100.0; };
+    std::unordered_map<std::string, AuthorEntry> authors;   // the resolver's answers
 };
 
 // foundation/i18n.cpp: translations
@@ -67,6 +75,7 @@ struct StyleState {
     std::vector<ImVec2> fade_stack; // (fade, panel) to restore
     // animation
     std::unordered_map<ImGuiID, float> anims;
+    std::unordered_map<ImGuiID, ImVec2> springs;   // animation::spring: (value, velocity)
     float dt = 1.f / 60.f;          // animation delta: io.DeltaTime clamped to kMaxDt (kIdleDt after a quiet frame)
     double time = 0.0;              // real seconds since init
     // needs_frame(): the ImGui frame in which something last moved, and the frame of the last render
@@ -82,6 +91,10 @@ struct ScriptsState {
     std::vector<std::string> applied;           // what the callbacks were last told
     std::unordered_map<std::string, std::string> errors;   // scripts::set_error
     Tab* tab = nullptr;
+    std::unordered_map<std::string, std::vector<scripts::LogLine>> logs;   // scripts::log
+    std::unordered_map<std::string, Group*> groups;          // scripts::group
+    std::unordered_map<std::string, int64_t> watched;        // modified times of scripts that are on
+    double watch_at = 0.0;                                   // last check
 };
 
 // ui/*: popups, tooltips, control state, key capture
@@ -113,12 +126,25 @@ struct UiState {
     int capture_seen = -1;
     ImGuiKey capture_mod = ImGuiKey_None;   // a modifier pressed alone: bound on release
     bool capture_in_menu = false;           // the capturing chip is in the menu (not a host window)
+    MirrorState mirror;                     // right-to-left layout of the menu
+    std::vector<SectionFrame> sections;     // ui::begin_section frames
+    std::vector<bool> tables;               // ui::begin_table: whether each pushed Tessera's style
+    int color_tab = 1;                      // the colour picker's tab: 0 palette, 1 custom
+    std::vector<ImVec4> recent_colors;      // picked lately (newest first)
+    std::vector<ImVec4> saved_colors;       // the user's swatches (saved per machine)
+    bool saved_colors_loaded = false;
+    ui::Eyedropper eyedropper;              // ui::set_eyedropper
+    bool eyedropping = false;               // the picker's eyedropper is waiting for a click
+    ImGuiID eyedrop_owner = 0;              // the picker that asked
+    ImVec4 eyedrop_color = ImVec4(0, 0, 0, 0);   // what it picked (taken by the owner)
+    bool eyedrop_done = false;
 };
 
 // overlays/*: overlays and toasts
 struct OverlayState {
     std::vector<ToastItem> toasts;
     ImGuiID toast_counter = 0;
+    int open_seen = -1;             // the menu's open state last frame (-1: none yet): on_open / on_close
     bool toast_hovered = false;     // wants_mouse(): Tessera-drawn things that aren't ImGui windows
     std::vector<std::unique_ptr<Overlay>> overlays;
     int overlays_sub_at = -1;               // where Settings > Overlays goes once an overlay exists
@@ -150,6 +176,7 @@ struct ShellState {
     std::string user_name, user_status;
     Text user_status_text;          // when set (key non-empty), shown instead of user_status
     ImTextureID avatar = ImTextureID_Invalid;
+    image::Image avatar_image;      // shell::set_avatar / Options::avatar_url
     // window
     Var<ImVec2> menu_size;          // fraction of the display x10000 per axis, (-1,-1) = Options::size
     Var<ImVec2> menu_pos;           // fraction of the free space x10000, (-1,-1) = centred
@@ -168,8 +195,18 @@ struct ShellState {
     Var<bool> sidebar_collapsed;
     Var<float> anim_speed;
     Var<int> scale_pct;
+    Var<int> toast_corner;          // shell::Corner
+    Var<int> menu_opacity;          // percent: the menu's panels (Settings > Interface)
+    Var<int> overlay_opacity;       // percent: overlay cards
+    Var<bool> blur;                 // blur behind see-through panels (needs the app's hook)
+    bool in_overlay = false;        // drawing an overlay: cards take the overlay opacity
+    float overlay_own_opacity = 1.f;   // the overlay being drawn's own (its right-click menu)
+    Var<int> overlay_scale;         // percent: every overlay's size (Settings > Interface)
+    overlay::Overlay* overlay_menu = nullptr;   // the overlay whose right-click menu is open
     Var<bool> reduced_motion;
     Var<bool> high_contrast;
+    Var<int> density;               // style::Density (theme)
+    Var<int> roundness;             // corner roundness in percent, 0..200 (theme)
     Var<std::string> language;
     Var<std::string> last_config;   // name of the config loaded or saved last (per machine)
     Var<bool> load_last;            // load it on start
